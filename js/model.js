@@ -21,7 +21,7 @@
   TK.AGES = { gelbling: 'Gelbling', kueken: 'Küken', jung: 'Jungtaube', adult: 'Adult', unbekannt: 'Unbekannt' };
   // Stufen des Schiebereglers für das geschätzte Alter: [Einzahl, Mehrzahl, von, bis, Tage je Einheit].
   // Gespeichert wird der Text („etwa 4 Wochen“). So bleiben freie Angaben aus früheren Versionen gültig.
-  const SCALE = [['Tag', 'Tage', 1, 13, 1], ['Woche', 'Wochen', 2, 12, 7], ['Monat', 'Monate', 4, 11, 30.4], ['Jahr', 'Jahre', 1, 15, 365]];
+  const SCALE = [['Tag', 'Tage', 1, 28, 1], ['Woche', 'Wochen', 5, 12, 7], ['Monat', 'Monate', 4, 11, 30.4], ['Jahr', 'Jahre', 1, 15, 365]];
   TK.AGE_STEPS = [{ text: '', days: 0 }, ...SCALE.flatMap(([one, many, from, to, d]) => Array.from({ length: to - from + 1 }, (_, i) => ({ text: `etwa ${from + i} ${from + i === 1 ? one : many}`, days: (from + i) * d }))),
     { text: 'über 15 Jahre', days: 16 * 365 }];
   TK.AGE_UNITS = SCALE.map(([, many, from, to]) => [many, to - from + 1]);

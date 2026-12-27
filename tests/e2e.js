@@ -205,7 +205,9 @@ if (PART) (async () => {
     assert.deepEqual(await age(), ['Keine Angabe', 'Keine Angabe', '']);
     await p.click('[data-age="-1"]'); assert.equal((await age())[0], 'Keine Angabe'); await p.click('[data-age="1"]'); assert.deepEqual(await age(), ['etwa 1 Tag', 'etwa 1 Tag', 'etwa 1 Tag']);
     await p.locator('#f-age').focus(); await p.keyboard.press('End'); assert.equal((await age())[0], 'über 15 Jahre');
-    for (const t of ['etwa 13 Tage', 'etwa 2 Wochen', 'etwa 12 Wochen', 'etwa 4 Monate', 'etwa 1 Jahr']) { await slide(t); assert.equal((await age())[2], t); }
+    for (const t of ['etwa 14 Tage', 'etwa 28 Tage', 'etwa 5 Wochen', 'etwa 12 Wochen', 'etwa 4 Monate', 'etwa 1 Jahr']) { await slide(t); assert.equal((await age())[2], t); }
+    await slide('etwa 28 Tage'); await p.click('[data-age="1"]'); assert.equal((await age())[0], 'etwa 5 Wochen'); // lückenlos, ohne „4 Wochen“ doppelt
+    assert.deepEqual(await p.evaluate(() => ['etwa 2 Wochen', 'etwa 3 Wochen', 'etwa 4 Wochen'].map((t) => TK.AGE_STEPS[TK.ageStep(t)].text)), ['etwa 14 Tage', 'etwa 21 Tage', 'etwa 28 Tage']); // Angaben aus 0.10.0
     // Reihenfolge stimmt über die Grenzen der Einheiten hinweg
     assert(await p.evaluate(() => TK.AGE_STEPS.every((s, i, l) => !i || s.days > l[i - 1].days)));
     await slide('etwa 9 Tage'); await chips.filter({ hasText: 'Gelbling' }).click(); await p.fill('#f-name', 'Flaum'); await p.click('.savebar .btn'); await p.waitForSelector('h1:has-text("Flaum")');
