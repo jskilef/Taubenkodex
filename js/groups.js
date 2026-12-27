@@ -49,8 +49,8 @@
 
   // --- Kette der Gruppenschritte ---
   const opHash = (op) => b64url(hash(op.d));
-  const signOp = (sk, body) => {
-    const d = JSON.stringify(body);
+  const signOp = (sk, body, plain) => {
+    const d = plain ? body : JSON.stringify(body);
     return { d, s: b64url(N.schnorr.sign(hash(d), N.hexToBytes(sk))) };
   };
   const okCache = new Map();
@@ -63,6 +63,10 @@
     }
     return okCache.get(k);
   };
+  // Unterschriebene Austrittserklärung: Damit darf jede Admin-Person jemanden austragen, auch Ranghöhere.
+  // Sie gilt nur für die laufende Mitgliedschaft (since = Schritt der Aufnahme), nicht nach einem späteren Wiedereintritt.
+  const exitText = (st, pk) => `austritt|${st.id}|${st.since.get(pk)}`;
+  const validExit = (st, pk, s) => typeof s === 'string' && st.members.has(pk) && verifyOp({ d: exitText(st, pk), s }, pk);
   // Wendet einen Schritt an oder gibt null zurück, wenn die Rechte fehlen.
   // Rangfolge der Admins: Gründer:in zuerst, dann in der Reihenfolge der Ernennung. Nur Ranghöhere dürfen Admins entfernen.
   const apply = (st, op) => {
@@ -73,23 +77,23 @@
     const name = TK.str(o.n, 60);
     if (!st) {
       if (o.t !== 'gruendung' || !name) return null;
-      return { id: h, name, members: new Map([[o.b, TK.str(o.m, 60)]]), admins: [o.b], removed: new Set(), keyId: h.slice(0, 16), tip: h, len: 1 };
+      return { id: h, name, members: new Map([[o.b, TK.str(o.m, 60)]]), founder: o.b, since: new Map([[o.b, h]]), admins: [o.b], removed: new Set(), keyId: h.slice(0, 16), tip: h, len: 1 };
     }
     if (o.p !== st.tip || !st.admins.includes(o.b)) return null;
-    const n = { ...st, members: new Map(st.members), admins: [...st.admins], removed: new Set(st.removed), tip: h, len: st.len + 1 };
+    const n = { ...st, members: new Map(st.members), since: new Map(st.since), admins: [...st.admins], removed: new Set(st.removed), tip: h, len: st.len + 1 };
     const rank = (pk) => { const i = st.admins.indexOf(pk); return i < 0 ? Infinity : i; };
     const outranks = rank(o.b) < rank(o.m);
     if (o.t === 'name') { if (!name) return null; n.name = name; return n; }
     if (!HEX64.test(o.m || '')) return null;
     if (o.t === 'aufnahme') {
       if (st.members.has(o.m)) return null;
-      n.members.set(o.m, name); n.removed.delete(o.m);
+      n.members.set(o.m, name); n.since.set(o.m, h); n.removed.delete(o.m);
       return n;
     }
     if (!st.members.has(o.m)) return null;
     if (o.t === 'ausschluss') {
-      if (!outranks) return null;
-      n.members.delete(o.m); n.admins = n.admins.filter((x) => x !== o.m); n.removed.add(o.m);
+      if (!outranks && !validExit(st, o.m, o.a)) return null;
+      n.members.delete(o.m); n.since.delete(o.m); n.admins = n.admins.filter((x) => x !== o.m); n.removed.add(o.m);
       n.keyId = h.slice(0, 16); // ab hier gilt ein neuer Schlüssel
       return n;
     }
@@ -242,8 +246,13 @@
     if (mine.length === n && mine.every((r) => r.h === st.tip && r.ev.created_at > now() - 30 * DAY)) return mine.map((r) => [tag(r.ev, 'd'), { current: true }]);
     return split(await packState(g, S.settings.sk)).map((c, i) => [listTags(g)[i], { t: topic(g), h: st.tip, current: false, make: async () => c }]);
   };
-  // Setzt eine geteilte Liste zusammen: { content, parts } oder null, solange noch Teile fehlen
+  // Einträge unter dem eigenen Schlüssel, die ein anderes Gerät geschrieben hat (Umzug per Backup): rowKey -> { gid, d, at, empty }
+  const twin = new Map();
+  // Zählen in der Gruppe gerade die Tauben eines anderen Geräts? Was vor Umzug oder Beitritt liegt, ist kein zweites Gerät.
+  TK.twinCounts = (g) => [...twin].some(([key, x]) => x.gid === g.id && key.startsWith(`${g.id}|${S.me}|`) && x.at > (rows.get(key)?.ev.created_at || 0) &&
+    x.at * 1000 > Math.max(S.settings.since || 0, g.createdAt) + 10000);
   const pending = new Map(); // Teile unvollständiger Listen, nur im Arbeitsspeicher
+  // Setzt eine geteilte Liste zusammen: { content, parts } oder null, solange noch Teile fehlen
   const assemble = (g, ev) => {
     const m = PAGE.exec(ev.content);
     if (!m) return { content: ev.content, parts: [ev] };
@@ -328,24 +337,40 @@
     lists.forEach((list, i) => { if (list.length) add(dTag(g, `anonym|${i * 200}`), { k: 'anonym', list }); });
     return out;
   };
-  const refresh = async (g) => {
+  const leaving = new Set(); // Abschied ist unterwegs: nichts mehr schreiben, sonst überschriebe es ihn
+  // claim: Zahlen dieses Geräts wieder vor die eines zweiten setzen
+  const refresh = async (g, claim = false) => {
+    if (leaving.has(g.id)) return 0;
     const want = await desired(g);
     const mine = new Map(rowsOf(g).filter((r) => r.ev.pubkey === S.me).map((r) => [tag(r.ev, 'd'), r]));
     const list = [];
+    const others = new Map([...twin.values()].filter((x) => x.gid === g.id).map((x) => [x.d, x]));
+    const after = (d, old) => Math.max(old?.ev.created_at || 0, others.get(d)?.at || 0); // die letzte Änderung soll gelten
+    const taken = (d) => others.get(d)?.at > (mine.get(d)?.ev.created_at || 0); // gerade gilt die Fassung des anderen Geräts
+    const isCurrent = (d, w) => { const old = mine.get(d); return w.current ?? (!!old && old.h === w.h && tag(old.ev, 't') === w.t && old.ev.created_at > now() - 30 * DAY); };
+    // Schreibt dieses Gerät neue Zahlen, dann alle: Vom anderen darf nichts daneben stehen bleiben.
+    const all = claim || [...want].some(([d, w]) => w.current === undefined && !isCurrent(d, w)) || [...mine].some(([d, r]) => !want.has(d) && r.ev.content && !isList(g, r.ev));
     for (const [d, w] of want) {
       const old = mine.get(d);
-      if (w.current ?? (old && old.h === w.h && tag(old.ev, 't') === w.t && old.ev.created_at > now() - 30 * DAY)) continue;
+      if (isCurrent(d, w) && !(all && w.current === undefined && taken(d))) continue;
       let content = await w.make();
       if (content.length > MAX_CONTENT) { console.warn('Eintrag zu groß für den Abgleich'); continue; }
       // Höchstens 20 Ereignisse je Sekunde, sonst bliebe der seitenweise Abruf an gleichen Zeitstempeln hängen
-      const ev = makeEvent(S.settings.sk, w.t, d, content, old?.ev.created_at, Math.floor(list.length / 20));
+      const ev = makeEvent(S.settings.sk, w.t, d, content, after(d, old), Math.floor(list.length / 20));
       list.push({ key: rowKey(g, ev), gid: g.id, ev, h: w.h });
     }
     // Nicht mehr Freigegebenes wird durch ein leeres Ereignis ersetzt, damit Relays die alte Fassung verwerfen.
     for (const [d, r] of mine) {
       if (want.has(d) || !r.ev.content) continue;
-      const ev = makeEvent(S.settings.sk, tag(r.ev, 't'), d, '', r.ev.created_at);
+      const ev = makeEvent(S.settings.sk, tag(r.ev, 't'), d, '', after(d, r));
       list.push({ key: r.key, gid: g.id, ev, h: '' });
+    }
+    if (all) {
+      for (const [d, x] of others) {
+        if (want.has(d) || x.empty || !taken(d) || list.some((r) => tag(r.ev, 'd') === d)) continue;
+        const ev = makeEvent(S.settings.sk, topic(g), d, '', x.at);
+        list.push({ key: rowKey(g, ev), gid: g.id, ev, h: '' });
+      }
     }
     if (list.length) await keep(list);
     return list.length;
@@ -376,8 +401,8 @@
     const have = new Set(next.map((o) => o.d));
     for (const o of before) {
       if (have.has(o.d)) continue;
-      const { t, m, n, b } = JSON.parse(o.d);
-      if (b === S.me && t !== 'gruendung') append(g, { t, m, n });
+      const { t, m, n, a, b } = JSON.parse(o.d);
+      if (b === S.me && t !== 'gruendung') append(g, { t, m, n, a });
     }
     return true;
   };
@@ -386,24 +411,30 @@
     const fresh = events.filter((e) => {
       const old = e?.tags && Array.isArray(e.tags) && rows.get(rowKey(g, e));
       return !(old && (old.ev.id === e.id || old.ev.created_at >= e.created_at));
-    }).filter((e) => validEvent(e) && e.pubkey !== S.me);
+    }).filter(validEvent);
     let changed = false;
     const list = [];
+    const tips = new Map(); // eigene Listen eines zweiten Geräts: Ereignis-ID -> letzter Schritt darin
+    const counted = TK.twinCounts(g);
     for (const ev of fresh.filter((e) => tag(e, 't') === mainTopic && isList(g, e)).sort((a, b) => a.created_at - b.created_at)) {
       const st = TK.groupState(g);
-      if (!ev.content) { if (st?.members.has(ev.pubkey)) list.push(ev); continue; }
+      const own = ev.pubkey === S.me;
+      // Eigene Listen zählen nur mit bestehender Mitgliedschaft. Sonst nähme sich auf, wer nach einem Austritt neu anfragt.
+      if (own && g.status !== 'aktiv') continue;
+      if (!ev.content) { if (st?.members.has(ev.pubkey)) { list.push(ev); tips.set(ev.id, ''); } continue; }
       const whole = assemble(g, ev);
       if (!whole) continue;
       const { content, parts } = whole;
       const at = parts[0].created_at;
       const got = await unpackState(g, { pubkey: ev.pubkey, content });
-      if (got === 'kein-fach') {
+      if (got === 'kein-fach' && !own) {
         // Liste einer bekannten Admin-Person ohne Fach für mich: ausgeschlossen
-        const own = rows.get(`${g.id}|${S.me}|${listTags(g)[0]}`)?.ev.created_at || 0;
-        if (g.status === 'aktiv' && st?.admins.includes(ev.pubkey) && JSON.parse(content).k !== st.keyId && at > Math.max(g.listAt, own)) {
+        const sent = rows.get(`${g.id}|${S.me}|${listTags(g)[0]}`)?.ev.created_at || 0;
+        if (g.status === 'aktiv' && st?.admins.includes(ev.pubkey) && JSON.parse(content).k !== st.keyId && at > Math.max(g.listAt, sent)) {
           g.status = 'draussen'; g.outAt = at; changed = true; list.push(...parts);
         }
-      } else if (got) {
+      } else if (got && got !== 'kein-fach') {
+        for (const p of parts) tips.set(p.id, opHash(got.log.at(-1)));
         if (await adopt(g, got)) changed = true;
         g.listAt = Math.max(g.listAt, at);
         const state = TK.groupState(g).members.has(S.me) ? (at >= g.outAt ? 'aktiv' : g.status) : 'draussen';
@@ -415,11 +446,16 @@
     const secret = inviteSecret(g);
     for (const ev of fresh) {
       if (isList(g, ev)) continue;
+      if (ev.pubkey === S.me) { // nicht übernehmen, nur merken
+        const d = tag(ev, 'd');
+        if (tag(ev, 't') === mainTopic && !(twin.get(rowKey(g, ev))?.at >= ev.created_at)) twin.set(rowKey(g, ev), { gid: g.id, d, at: ev.created_at, empty: !ev.content });
+        continue;
+      }
       if (tag(ev, 't') === mainTopic ? st?.members.has(ev.pubkey) : secret && tag(ev, 't') === askTopic(secret) && !st?.members.has(ev.pubkey)) list.push(ev);
     }
-    if (list.length) await keep(list.map((ev) => ({ key: rowKey(g, ev), gid: g.id, ev })));
+    if (list.length) await keep(list.map((ev) => ({ key: rowKey(g, ev), gid: g.id, ev, ...(ev.pubkey === S.me && { h: tips.get(ev.id) }) })));
     if (changed) await saveGroup(g);
-    return { changed, any: list.length > 0 };
+    return { changed, any: list.length > 0 || TK.twinCounts(g) !== counted };
   };
 
   // --- Ansichtsdaten aus den Ereignissen ableiten ---
@@ -447,13 +483,13 @@
         const p = byPk.get(ev.pubkey) || { groupId: g.id, senderId: ev.pubkey, senderName: st.members.get(ev.pubkey), createdAt: 0, birds: [], anon: [] };
         byPk.set(ev.pubkey, p);
         p.createdAt = Math.max(p.createdAt, ev.created_at * 1000);
-        if (v?.k === 'profil') { p.senderName = TK.str(v.name, 60) || p.senderName; p.left = v.left === true && ev.content.startsWith(`${st.keyId}.`); } // ein Abschied gilt nur bis zum nächsten Schlüsselwechsel
+        if (v?.k === 'profil') { p.senderName = TK.str(v.name, 60) || p.senderName; p.exit = v.left === true && validExit(st, ev.pubkey, v.a) ? v.a : ''; p.left = !!p.exit || (v.left === true && ev.content.startsWith(`${st.keyId}.`)); } // ohne Erklärung (bis 0.9.1) gilt ein Abschied nur bis zum nächsten Schlüsselwechsel
         if (v?.k === 'taube' && v.bird) { if (TK.FEATURES.steckbriefe) p.birds.push(v.bird); else p.anon.push(TK.anonView(TK.cleanBird(v.bird))); }
         if (v?.k === 'anonym' && Array.isArray(v.list)) p.anon.push(...v.list);
       }
       for (const p of byPk.values()) {
         const c = TK.cleanPackage(p);
-        if (c) packages.push({ ...c, left: p.left === true });
+        if (c) packages.push({ ...c, left: p.left === true, exit: p.exit || '' });
       }
     }
     S.packages = packages;
@@ -464,7 +500,8 @@
   const tidy = async (g) => {
     if (g.status !== 'aktiv') return;
     for (const p of S.packages.filter((x) => x.groupId === g.id && x.left)) {
-      if (append(g, { t: 'ausschluss', m: p.senderId })) await saveGroup(g);
+      const step = { t: 'ausschluss', m: p.senderId };
+      if (append(g, step) || (p.exit && append(g, { ...step, a: p.exit }))) await saveGroup(g);
     }
   };
   const settle = async (g) => { // Beispielmitglied antworten lassen, aufräumen, eigene Ereignisse erneuern
@@ -532,6 +569,7 @@
       await saveGroup(g);
       await settle(g);
     }),
+    claimGroup: (gid) => queue(async () => { await refresh(S.groups.find((x) => x.id === gid), true); TK.sync?.wake(); }),
     declineAsk: (gid, pk) => queue(async () => {
       const g = S.groups.find((x) => x.id === gid);
       g.declined = [...g.declined, pk].slice(-200);
@@ -539,25 +577,30 @@
       await derive();
     }),
     updateGroup: (gid, patch) => queue(async () => { const g = S.groups.find((x) => x.id === gid); Object.assign(g, patch); await saveGroup(g); TK.sync?.wake(true); }),
-    // Hinterlässt nur ein Abschiedsprofil; alles andere wird zurückgezogen.
+    // Hinterlässt nur ein Abschiedsprofil; alles andere wird zurückgezogen. Danach folgt dropGroup oder, wenn niemand erreichbar war, stay.
+    stay: (gid) => leaving.delete(gid),
     sayGoodbye: (gid) => queue(async () => {
+      leaving.add(gid);
       const g = S.groups.find((x) => x.id === gid);
       const st = TK.groupState(g);
       const out = [];
       for (const r of rowsOf(g).filter((x) => x.ev.pubkey === S.me)) {
         const d = tag(r.ev, 'd');
         let content = '';
-        if (d === dTag(g, 'profil') && g.status === 'aktiv') content = `${st.keyId}.${await sealJSON(unb64url(g.keys[st.keyId]), { k: 'profil', name: S.settings.memberName, left: true }, `${g.id}|${S.me}|${d}`)}`;
+        if (d === dTag(g, 'profil') && g.status === 'aktiv') content = `${st.keyId}.${await sealJSON(unb64url(g.keys[st.keyId]), { k: 'profil', name: S.settings.memberName, left: true, a: signOp(S.settings.sk, exitText(st, S.me), true).s }, `${g.id}|${S.me}|${d}`)}`;
         // Die letzte Mitgliederliste bleibt stehen, sonst fänden neue Geräte die Gruppe nicht mehr.
         if (isList(g, r.ev)) continue;
-        out.push(makeEvent(S.settings.sk, tag(r.ev, 't'), d, content, r.ev.created_at));
+        out.push(makeEvent(S.settings.sk, tag(r.ev, 't'), d, content, Math.max(r.ev.created_at, twin.get(r.key)?.at || 0)));
       }
+      for (const [key, x] of twin) if (x.gid === g.id && !x.empty && !rows.has(key)) out.push(makeEvent(S.settings.sk, topic(g), x.d, '', x.at));
       return out;
     }),
     dropGroup: (gid) => queue(async () => {
       const g = S.groups.find((x) => x.id === gid);
       await TK.store.write([['groups', 'delete', gid], ['kv', 'delete', TK.groupFolderKey(g)], ...rowsOf(g).map((r) => ['events', 'delete', r.key])]);
       for (const r of rowsOf(g)) rows.delete(r.key);
+      for (const [key, x] of twin) if (x.gid === gid) twin.delete(key);
+      leaving.delete(gid);
       S.groups = S.groups.filter((x) => x.id !== gid);
       await derive();
       TK.sync?.wake(true);

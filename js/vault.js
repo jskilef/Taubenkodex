@@ -107,6 +107,20 @@
       return p.enc ? await unseal(o.key, p, `foto:${id}`) : p;
     } catch { return null; }
   };
+  // Vergibt beim Zusammenführen doppelte Nummern neu: Vorhandenes behält seine, nur Beispieltauben machen Platz.
+  // Gibt die Beispieltauben zurück, die dadurch eine andere Nummer haben.
+  const settleNumbers = (o, incoming) => {
+    const ids = new Set(incoming.map((b) => b.id));
+    const owner = new Map(S.birds.filter((b) => b.nr && !ids.has(b.id)).map((b) => [b.nr, b]));
+    let next = Math.max(0, ...S.birds.map((b) => b.nr), ...incoming.map((b) => b.nr)) + 1;
+    const moved = [];
+    for (const b of incoming.filter((x) => x.nr)) {
+      const other = owner.get(b.nr);
+      if (other?.demo && !b.demo) { const n = { ...other, nr: next++ }; owner.set(n.nr, n); moved.push(n); } else if (other) { b.nr = next++; o.renumbered++; }
+      owner.set(b.nr, b);
+    }
+    return moved.filter((b) => !ids.has(b.id));
+  };
   // mode 'merge': je Taube gewinnt der neuere Stand · 'replace': alles Bisherige wird ersetzt
   TK.restoreBackup = async (o, mode) => {
     if (!Array.isArray(o.birds)) throw new Error('Das Backup enthält keine Tauben.');
@@ -114,7 +128,9 @@
     if (mode === 'replace') for (const s of ['birds', 'photos', 'groups', 'events']) ops.push([s, 'clear']);
     let n = 0;
     o.missing = 0;
+    o.renumbered = 0;
     const seen = new Set();
+    const todo = [];
     for (const raw of o.birds) {
       if (!raw || typeof raw !== 'object') continue;
       const b = TK.cleanBird(raw);
@@ -122,14 +138,21 @@
       seen.add(b.id);
       const mine = mode === 'merge' && TK.store.bird(b.id);
       if (mine && mine.updatedAt >= b.updatedAt) continue;
+      todo.push(b);
+    }
+    if (mode === 'merge') for (const b of settleNumbers(o, todo)) ops.push(['birds', 'put', b]);
+    for (const b of todo) {
+      const mine = mode === 'merge' && TK.store.bird(b.id);
       const p = b.photoId ? await photoOf(o, b.photoId) : null;
-      if (b.photoId && !p) o.missing++;
-      if (b.photoId && !p && mine?.photoId) { b.photoId = mine.photoId; ops.push(['birds', 'put', b]); n++; continue; } // vorhandenes Foto nicht verlieren
-      if (mine?.photoId) ops.push(['photos', 'delete', mine.photoId]);
       const full = await TK.cleanPhoto(TK.dataURLToBlob(p?.full), 1280);
-      const thumb = await TK.cleanPhoto(TK.dataURLToBlob(p?.thumb), 480) || full;
-      b.photoId = full ? TK.uuid() : null;
-      if (full) ops.push(['photos', 'put', { id: b.photoId, full, thumb }]);
+      if (b.photoId && !full) { // fehlt oder ist beschädigt: vorhandenes Foto nicht verlieren
+        o.missing++;
+        b.photoId = (mine && mine.photoId) || null;
+      } else {
+        if (mine?.photoId) ops.push(['photos', 'delete', mine.photoId]);
+        b.photoId = full ? TK.uuid() : null;
+        if (full) ops.push(['photos', 'put', { id: b.photoId, full, thumb: await TK.cleanPhoto(TK.dataURLToBlob(p.thumb), 480) || full }]);
+      }
       ops.push(['birds', 'put', b]);
       n++;
     }
@@ -137,7 +160,7 @@
     if (mode === 'replace') {
       const groups = (Array.isArray(o.groups) ? o.groups : []).map(TK.cleanGroup).filter(Boolean);
       ops.push(...groups.map((g) => ['groups', 'put', g]));
-      if (o.settings) ops.push(['kv', 'put', { ...TK.cleanSettings(o.settings), seeded: true }]);
+      if (o.settings) ops.push(['kv', 'put', { ...TK.cleanSettings(o.settings), seeded: true, since: Date.now() }]);
     }
     await TK.store.write(ops);
     await TK.store.reload();

@@ -112,7 +112,13 @@
       $('#view').innerHTML = TK.h`<div class="wrap empty"><h2>Die Datenbank lässt sich nicht öffnen</h2><p>${e.message}</p><p>Bitte andere Tabs mit dem Taubenkodex schließen und neu laden.</p></div>`;
     }
     if ('serviceWorker' in navigator && location.protocol.startsWith('http') && self === top) {
-      navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch((e) => console.warn('Offline-Modus nicht verfügbar', e));
+      // Diese Seite ist fertig geladen: Eine neue Version darf übernehmen und gilt ab dem nächsten Öffnen.
+      const takeOver = (w) => { if (w?.state === 'installed') w.postMessage('uebernehmen'); };
+      navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((reg) => {
+        const watch = (w) => { takeOver(w); w?.addEventListener('statechange', () => takeOver(w)); };
+        watch(reg.waiting); watch(reg.installing);
+        reg.addEventListener('updatefound', () => watch(reg.installing));
+      }).catch((e) => console.warn('Offline-Modus nicht verfügbar', e));
     }
   })();
 }

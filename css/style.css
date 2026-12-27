@@ -2,29 +2,33 @@
 @font-face { font-family: Rubik; src: url(../fonts/rubik.woff2) format('woff2'); font-weight: 300 900; font-display: swap; }
 :root {
   color-scheme: light dark;
-  --bg: light-dark(#e3eadf, #141c22);
-  --card: light-dark(#fff, #1e2a33);
-  --sunk: light-dark(#f0f4ed, #17212a);
-  --ink: light-dark(#1d2a36, #e8eee9);
-  --soft: light-dark(#52616d, #a9b8bf);
-  --btn: light-dark(#d6e2e3, #31434f);
-  --line: light-dark(#cdd8ca, #33434e);
-  --blue: light-dark(#3a5672, #243a4e);
-  --blue-deep: light-dark(#2d455d, #1b2d3d);
-  --link: light-dark(#2b5f8f, #8fc0ea);
-  --accent: light-dark(#c4481a, #f0834b);
-  --on-accent: light-dark(#fff, #20110a);
-  --danger: light-dark(#a8323a, #f2969b);
+  /* Hell und dunkel ohne light-dark(), das ältere Browser nicht kennen (iPhones vor iOS 17.5). Von --L und --D ist
+     immer einer leer und einer ungültig: Leer ergibt nichts, ungültig den Ersatzwert, also die Farbe. */
+  --L: initial; --D: ;
+  --bg: var(--L, #e3eadf) var(--D, #141c22);
+  --card: var(--L, #fff) var(--D, #1e2a33);
+  --sunk: var(--L, #f0f4ed) var(--D, #17212a);
+  --ink: var(--L, #1d2a36) var(--D, #e8eee9);
+  --soft: var(--L, #52616d) var(--D, #a9b8bf);
+  --btn: var(--L, #d6e2e3) var(--D, #31434f);
+  --line: var(--L, #cdd8ca) var(--D, #33434e);
+  --blue: var(--L, #3a5672) var(--D, #243a4e);
+  --blue-deep: var(--L, #2d455d) var(--D, #1b2d3d);
+  --link: var(--L, #2b5f8f) var(--D, #8fc0ea);
+  --accent: var(--L, #c4481a) var(--D, #f0834b);
+  --on-accent: var(--L, #fff) var(--D, #20110a);
+  --danger: var(--L, #a8323a) var(--D, #f2969b);
   /* Statusfarben, geprüft auf Farbfehlsichtigkeit; stets mit Icon oder Text */
-  --pflege: light-dark(#2f74b5, #4a90d8);
-  --entlassen: light-dark(#5c9e31, #6aa838);
-  --haustaube: light-dark(#8a6fd0, #8a72de);
-  --verstorben: light-dark(#c2607f, #cf6d93);
+  --pflege: var(--L, #2f74b5) var(--D, #4a90d8);
+  --entlassen: var(--L, #5c9e31) var(--D, #6aa838);
+  --haustaube: var(--L, #8a6fd0) var(--D, #8a72de);
+  --verstorben: var(--L, #c2607f) var(--D, #cf6d93);
   --r: 18px;
   --nav: 68px;
 }
-:root[data-theme=light] { color-scheme: light; }
-:root[data-theme=dark] { color-scheme: dark; }
+@media (prefers-color-scheme: dark) { :root { --L: ; --D: initial; } }
+:root[data-theme=light] { color-scheme: light; --L: initial; --D: ; }
+:root[data-theme=dark] { color-scheme: dark; --L: ; --D: initial; }
 * { box-sizing: border-box; min-width: 0; }
 html { scroll-padding: 80px 0 160px; -webkit-text-size-adjust: 100%; }
 body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 Rubik, system-ui, sans-serif; overflow-x: clip; padding-bottom: calc(var(--nav) + 28px + env(safe-area-inset-bottom, 0px)); }
@@ -50,7 +54,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; padding: 8px 18px; border: 0; border-radius: 14px; background: var(--btn); color: var(--ink); font-weight: 500; text-decoration: none; text-align: center; line-height: 1.2; }
 :root .btn.primary { background: var(--accent); color: var(--on-accent); }
-.btn.danger { background: light-dark(#a8323a, #b8434b); color: #fff; }
+.btn.danger { background: var(--L, #a8323a) var(--D, #b8434b); color: #fff; }
 .btn.quiet { background: none; }
 .btn.small { min-height: 44px; padding: 6px 14px; font-size: 15px; }
 .btn:active, .round:active { transform: scale(.98); }
@@ -82,7 +86,7 @@ legend { padding: 0 0 6px; font-size: 14px; font-weight: 500; color: var(--soft)
 .segment input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
 .segment label:has(:checked) { background: var(--blue); color: #fff; font-weight: 500; }
 .switch { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 48px; cursor: pointer; }
-.switch input { appearance: none; position: relative; flex: none; width: 50px; height: 30px; margin: 0; border-radius: 15px; background: light-dark(#a9b6ad, #50616c); cursor: pointer; transition: background .15s; }
+.switch input { appearance: none; position: relative; flex: none; width: 50px; height: 30px; margin: 0; border-radius: 15px; background: var(--L, #a9b6ad) var(--D, #50616c); cursor: pointer; transition: background .15s; }
 .switch input::after { content: ''; position: absolute; inset: 3px auto 3px 3px; width: 24px; border-radius: 50%; background: #fff; transition: translate .15s; }
 .switch input:checked { background: var(--pflege); }
 .switch input:checked::after { translate: 20px; }
@@ -95,7 +99,7 @@ legend { padding: 0 0 6px; font-size: 14px; font-weight: 500; color: var(--soft)
 .privacy:not(:has([value=gruppe]:checked)) .when-group { display: none; }
 .note { margin: 0 0 14px; padding: 12px 16px; border-radius: 14px; background: var(--btn); font-size: 15px; }
 .note .link { padding: 0; }
-.note.warn { background: light-dark(#fbe0d2, #4a2a1c); }
+.note.warn { background: var(--L, #fbe0d2) var(--D, #4a2a1c); }
 .form-error { color: var(--danger); font-weight: 500; }
 .form-error:empty { display: none; }
 
@@ -249,9 +253,9 @@ form#privacy-form { display: grid; gap: 16px; }
 .lines span { color: var(--soft); font-size: 14px; text-align: right; }
 
 /* Bottom-Sheet */
-.sheet { width: 100%; max-width: 560px; max-height: 88dvh; margin: auto auto 0; padding: 0; border: 0; border-radius: 26px 26px 0 0; background: var(--card); color: var(--ink); overflow: hidden; }
+.sheet { width: 100%; max-width: 560px; max-height: 88vh; max-height: 88dvh; margin: auto auto 0; padding: 0; border: 0; border-radius: 26px 26px 0 0; background: var(--card); color: var(--ink); overflow: hidden; }
 .sheet::backdrop { background: #0b1218a6; }
-.sheet form { display: flex; flex-direction: column; max-height: 88dvh; }
+.sheet form { display: flex; flex-direction: column; max-height: 88vh; max-height: 88dvh; }
 .sheet header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 12px 6px 20px; }
 .sheet h2 { font-size: 20px; }
 .sheet-body { flex: 1; display: grid; gap: 16px; align-content: start; padding: 8px 20px 16px; overflow-y: auto; overscroll-behavior: contain; }
@@ -313,6 +317,15 @@ form#privacy-form { display: grid; gap: 16px; }
 #nav a { position: relative; }
 #nav .dot::after { content: ''; position: absolute; top: 9px; left: calc(50% + 11px); width: 11px; height: 11px; border-radius: 50%; background: var(--accent); }
 
+/* Geschätztes Alter: große Anzeige, Regler über die ganze Breite, darunter die Einheiten */
+.age { margin: 0 0 14px; }
+.age-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.age-row .round { background: var(--btn); }
+.age-row output { font-size: 18px; font-weight: 500; color: var(--ink); text-align: center; overflow-wrap: anywhere; }
+.age input[type=range] { display: block; width: 100%; height: 44px; margin: 4px 0 0; accent-color: var(--pflege); cursor: pointer; touch-action: pan-y; }
+.age-scale { display: grid; font-size: 12px; color: var(--soft); text-align: center; }
+.age-scale span { border-top: 2px solid var(--line); padding-top: 4px; margin: 0 1px; }
+
 /* Ausgänge: Abstufungen innerhalb der Statusfarbe, ohne Angabe schraffiert */
 .t0 { --t: var(--c); }
 .t1 { --t: color-mix(in oklab, var(--c) 72%, var(--ink)); }
@@ -349,3 +362,16 @@ form#privacy-form { display: grid; gap: 16px; }
 .check input { width: 22px; height: 22px; flex: none; accent-color: var(--blue); }
 
 .about { margin-top: 8px; font-size: 14px; line-height: 1.9; color: var(--soft); text-align: center; }
+
+/* Ältere Browser: ohne :has() die Auswahl sichtbar ankreuzen, ohne color-mix() einfache Flächen */
+@supports not selector(:has(a)) {
+  .chip input, .segment input, .level input { position: static; flex: none; width: 20px; height: 20px; opacity: 1; accent-color: var(--blue); }
+}
+@supports not (color: color-mix(in srgb, red, red)) {
+  .badge, .live, .ask, .level { background: var(--sunk); }
+  .badge .icon { stroke: var(--ink); }
+  .t1, .t2, .t3, .t4 { --t: var(--c); }
+  .t1, .t3 { filter: brightness(.75); }
+  .t2, .t4 { filter: opacity(.55); }
+  .tx { --t: repeating-linear-gradient(135deg, var(--c) 0 3px, var(--card) 3px 7px); }
+}

@@ -29,7 +29,7 @@
     const d = TK.careDays(b);
     const misc = [row('Merkmale', b.traits), row('Charakter', b.character), row('Fußring', b.ring), row('Notizen', b.notes)].filter(Boolean);
     return h`${section('Steckbrief', h`<dl>${row('Aufgenommen am', TK.fmt(b.intakeDate))}${d != null && (b.status === 'pflege' ? row('In Pflege seit', TK.sinceDays(d)) : row('Pflegedauer', TK.nDays(d)))}${row('Situation', TK.situation(b))}${end(b)}
-        ${row('Alter', [TK.AGES[b.ageClass], b.ageEst].filter(Boolean).join(', '))}${row('Gefieder', TK.PLUMAGE[b.plumage])}
+        ${row('Alter', TK.AGES[b.ageClass])}${row('Geschätzt bei Aufnahme', b.ageEst)}${row('Gefieder', TK.PLUMAGE[b.plumage])}
         ${row('Fundort', [b.area, b.exact].filter(Boolean).join(', '))}</dl>`)}
       ${(b.tags.length > 0 || b.findings || own) && section('Erkrankungen und Befunde', h`${b.tags.length > 0 && h`<div class="chips">${b.tags.map((t) => h`<span class="chip tag">${t}</span>`)}</div>`}
         ${b.findings ? h`<p class="pre">${b.findings}</p>` : !b.tags.length && h`<p class="hint">Noch nichts eingetragen.</p>`}`)}
@@ -153,7 +153,7 @@
       TK.sheet({
         title: 'Das sehen andere in der Gruppe',
         body: p.level === 'privat' ? h`<p>Nichts. Diese Taube fließt in keine Gruppenstatistik ein.</p>`
-          : p.level === 'statistik' ? h`<p>Nur diese Werte, ohne Bezug zur Taube:</p><dl>${row('Aufnahmemonat', `${TK.MONTHS[a.month.slice(5) - 1]} ${a.month.slice(0, 4)}`)}${row('Alter', TK.AGES[a.ageClass])}${row('Status', TK.STATUS[a.status].label)}${row('Situation', TK.situation(a))}${row('Pflegedauer', a.careDays == null ? 'unbekannt' : TK.nDays(a.careDays))}${row('Befunde', a.tags.join(', ') || 'keine')}</dl>`
+          : p.level === 'statistik' ? h`<p>Nur diese Werte. Die App zeigt sie in Summen, technisch bleibt erkennbar, dass sie von deiner Pflegestelle kommen.</p><dl>${row('Aufnahmemonat', `${TK.MONTHS[a.month.slice(5) - 1]} ${a.month.slice(0, 4)}`)}${row('Alter', TK.AGES[a.ageClass])}${row('Status', TK.STATUS[a.status].label)}${row('Situation', TK.situation(a))}${row('Pflegedauer', a.careDays == null ? 'unbekannt' : TK.nDays(a.careDays))}${row('Befunde', a.tags.join(', ') || 'keine')}</dl>`
             : h`<div class="mini-portrait">${TK.portrait(TK.cleanBird(v))}<div><b>${TK.nr(v.nr)} ${TK.birdName(v)}</b><br>${TK.badge(v.status)}</div></div>${TK.sheetBody(TK.cleanBird(v), false)}`,
       });
     },
@@ -163,7 +163,8 @@
   TK.views.form = (el, id) => {
     const old = id && TK.store.bird(id);
     if (id && !old) { TK.go(TK.home, true); return; }
-    const b = old || TK.cleanBird({ nr: TK.store.nextNr(), ageClass: 'unbekannt' });
+    // Gespeichert wird aus einem Beispiel eine echte Taube. Sie folgt dann dem Profil-Standard, nicht der Freigabe des Beispiels.
+    const b = old ? { ...old, ...(old.demo && { privacy: null }) } : TK.cleanBird({ nr: TK.store.nextNr(), ageClass: 'unbekannt' });
     let { meds } = b;
     let photo; // siehe store.saveBird
     let photoURL = old && TK.store.photoURL(old, 'full');
@@ -173,6 +174,7 @@
 
     el.innerHTML = h`<form class="wrap form" id="bird-form" novalidate data-status="${b.status}">
       <div class="topbar"><a class="round" href="${old ? `#taube-${b.id}` : `#${TK.home}`}" aria-label="Abbrechen">${icon('x')}</a><h1 class="grow">${old ? `${TK.birdName(b)} bearbeiten` : 'Neue Taube'}</h1></div>
+      ${b.demo && h`<p class="note">Das ist eine Beispieltaube. Wenn du sie speicherst, wird sie eine echte Taube und zählt mit.</p>`}
       <section class="panel photo-panel"><div class="art" id="photo-view"></div>
         <div class="photo-btns"><label class="btn primary cam">${icon('camera')}Foto machen<input type="file" id="f-camera" accept="image/*" capture="environment"></label>
         <label class="btn">${icon('image')}Bild wählen<input type="file" id="f-gallery" accept="image/*"></label>
@@ -187,7 +189,10 @@
       <section class="panel"><h2>Fundort</h2><label class="field">Stadtteil oder Gegend<input id="f-area" name="area" value="${b.area}" maxlength="120" list="areas"></label><datalist id="areas">${[...new Set(S.birds.map((x) => x.area).filter(Boolean))].map((a) => h`<option value="${a}">`)}</datalist>
         <label class="field">Genaue Stelle (getrennt gespeichert, damit sie privat bleiben kann)<input id="f-exact" name="exact" value="${b.exact}" maxlength="300"></label></section>
       <section class="panel"><h2>Alter und Gefieder</h2><fieldset><legend>Altersstufe</legend><div class="chips">${Object.entries(TK.AGES).map(([k, l]) => h`<label class="chip"><input type="radio" name="ageClass" value="${k}" ${checked(b.ageClass === k)}>${l}</label>`)}</div></fieldset>
-        <label class="field">Geschätztes Alter<input id="f-age" name="ageEst" value="${b.ageEst}" maxlength="80" placeholder="z. B. etwa 4 Wochen"></label>
+        <fieldset class="age"><legend>Geschätztes Alter bei der Aufnahme</legend><input type="hidden" name="ageEst" value="${b.ageEst}">
+          <div class="age-row"><button type="button" class="round" data-age="-1" aria-label="Jünger">${icon('minus')}</button><output id="age-out" for="f-age"></output><button type="button" class="round" data-age="1" aria-label="Älter">${icon('plus')}</button></div>
+          <input type="range" id="f-age" min="0" max="${TK.AGE_STEPS.length - 1}" value="${TK.ageStep(b.ageEst)}" aria-label="Geschätztes Alter bei der Aufnahme">
+          <div class="age-scale" aria-hidden="true" style="grid-template-columns:${TK.AGE_UNITS.map(([, n]) => `${n}fr`).join(' ')}">${TK.AGE_UNITS.map(([l]) => h`<span>${l}</span>`)}</div></fieldset>
         <fieldset><legend>Gefieder</legend><div class="chips">${Object.entries(TK.PLUMAGE).map(([k, l]) => h`<label class="chip"><input type="radio" name="plumage" value="${k}" ${checked(b.plumage === k)}>${l}</label>`)}</div></fieldset></section>
       <section class="panel"><h2>Erkrankungen und Befunde</h2><div class="chips" id="tag-chips">${tags.map((t) => chip(t, b.tags.includes(t)))}</div>
         <div class="inline"><label class="field">Eigener Tag<input id="new-tag" maxlength="40" autocomplete="off"></label><button type="button" class="btn" id="tag-add">Hinzufügen</button></div>
@@ -209,7 +214,12 @@
     const showMeds = () => { $('#form-meds').innerHTML = meds.length ? h`${meds.map((m) => medItem(m, 'form-med'))}` : h`<li class="hint">Keine Behandlung eingetragen.</li>`; };
     const editMed = (m) => medSheet(m, (n, mid) => { meds = mergeMed(meds, n, mid); dirty(); showMeds(); });
     TK.actions['form-med'] = (x) => editMed(meds.find((m) => m.id === x.dataset.med));
-    showPhoto(); showMeds();
+    const age = $('#f-age');
+    const showAge = () => { const t = form.elements.ageEst.value || 'Keine Angabe'; $('#age-out').textContent = t; age.setAttribute('aria-valuetext', t); };
+    const setAge = () => { form.elements.ageEst.value = TK.AGE_STEPS[age.value].text; showAge(); };
+    age.addEventListener('input', setAge);
+    TK.$$('[data-age]', form).forEach((x) => x.addEventListener('click', () => { age.value = Number(age.value) + Number(x.dataset.age); setAge(); dirty(); }));
+    showPhoto(); showMeds(); showAge();
 
     const addTag = () => {
       const i = $('#new-tag'); const t = i.value.trim();

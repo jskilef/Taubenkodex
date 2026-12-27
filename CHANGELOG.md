@@ -6,6 +6,22 @@ Versionen folgen dem Schema `HAUPT.NEBEN.FEHLER`:
 - **NEBEN** (0.9.0 → 0.10.0): neue oder geänderte Funktionen
 - **HAUPT** (→ 1.0.0): erste Fassung, die im Pflegealltag auf echten Handys erprobt ist; danach nur bei großen Umbrüchen
 
+## 0.10.0 (27.12.2026)
+
+- Altersstufen: Gelbling, Küken, Jungtaube und Adult. „Ästling“ entfällt, weil Tauben keine solche Phase haben. Vorhandene Einträge mit „Ästling“ werden zu „Küken“.
+- Geschätztes Alter: ein Schieberegler von Tagen über Wochen und Monate bis zu Jahren, mit Knöpfen für die Feineinstellung. Gemeint ist das Alter bei der Aufnahme. Bisherige freie Angaben bleiben stehen, bis jemand den Regler bewegt.
+
+## 0.9.2 (27.12.2026)
+
+- Privatsphäre: Die Zahlen für die Gruppenstatistik heißen nicht mehr „anonym“. Die App zeigt nur Summen, aber technisch bleibt in jeder Gruppe erkennbar, von welcher Pflegestelle ein Eintrag stammt. An dem, was übertragen wird, ändert sich nichts.
+- Gruppen: Wer austritt, wird jetzt immer ausgetragen, auch die Person, die die Gruppe gegründet hat. Bisher tauchte sie nach dem nächsten Ausschluss wieder auf und bekam den neuen Schlüssel. **Bitte alle in der Gruppe die App aktualisieren:** Ältere Versionen verstehen diesen Schritt nicht und bleiben sonst auf dem alten Stand.
+- Gruppen: Nutzen zwei Geräte dasselbe Backup, zählen nur noch die Tauben des Geräts, auf dem zuletzt etwas geändert wurde, statt einer Mischung aus beiden. Die App weist darauf hin.
+- Beispieltauben: Wer eine bearbeitet und speichert, gibt sie nicht mehr ungefragt für die Gruppe frei. Es gilt die eigene Voreinstellung.
+- Backup zusammenführen: Doppelte Nummern werden neu vergeben, und ein beschädigtes Foto im Backup löscht nicht mehr das gute auf dem Gerät.
+- Ältere Browser (zum Beispiel iPhones mit iOS 16) zeigen wieder alle Farben.
+- Updates: Bei langsamer Verbindung konnten alte und neue Dateien durcheinandergeraten. Eine neue Version wird jetzt erst vollständig geladen und gilt ab dem nächsten Öffnen.
+- Lässt sich ein Foto nicht speichern, zum Beispiel im privaten Modus, sagt die App das.
+
 ## 0.9.1 (27.12.2026)
 
 - Backup: Sehr große Backups mit Passwort (ab etwa 1.000 Tauben mit Foto) wurden leer gespeichert und trotzdem als gesichert gemeldet. Die Größe ist jetzt nicht mehr begrenzt, und jede Datei wird vor der Erfolgsmeldung probeweise geöffnet. **Bitte einmal neu sichern.** Ältere Backups lassen sich weiter einspielen, neue Dateien brauchen zum Einspielen mindestens diese Version.
