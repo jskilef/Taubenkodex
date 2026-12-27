@@ -1,15 +1,16 @@
-// Persistenz in IndexedDB plus Zustand im Speicher. Kein Netzwerkzugriff.
+// Persistenz in IndexedDB plus Zustand im Speicher.
 {
-  const STORES = { birds: 'id', photos: 'id', kv: 'k', groups: 'id', packages: 'id' };
+  const STORES = { birds: 'id', photos: 'id', kv: 'k', groups: 'id', events: 'key' };
   let db = null;
   const mem = Object.fromEntries(Object.keys(STORES).map((s) => [s, new Map()])); // Fallback, z. B. strenger Privatmodus
 
   const open = () => new Promise((resolve, reject) => {
-    const r = indexedDB.open('taubenkodex', 1);
+    const r = indexedDB.open('taubenkodex', 2);
     r.onupgradeneeded = () => {
       for (const [name, keyPath] of Object.entries(STORES)) {
         if (!r.result.objectStoreNames.contains(name)) r.result.createObjectStore(name, { keyPath });
       }
+      if (r.result.objectStoreNames.contains('packages')) r.result.deleteObjectStore('packages'); // Vorversion
     };
     r.onsuccess = () => { r.result.onversionchange = () => r.result.close(); resolve(r.result); };
     r.onerror = () => reject(r.error);
@@ -44,12 +45,12 @@
     });
   };
 
-  const DEFAULTS = () => ({ k: 'settings', memberId: TK.uuid(), memberName: '', privacy: TK.cleanPrivacy(null), remindDays: 14, lastBackup: 0, driveClientId: '', seeded: false });
+  const DEFAULTS = () => ({ k: 'settings', sk: TK.newSecret(), memberName: '', privacy: TK.cleanPrivacy(null), remindDays: 14, lastBackup: 0, driveClientId: '', seeded: false });
   const cleanSettings = (s) => {
     const d = DEFAULTS();
     return {
       ...d,
-      memberId: /^[\w-]{1,64}$/.test(s?.memberId || '') ? s.memberId : d.memberId,
+      sk: TK.validSecret(s?.sk) ? s.sk : d.sk, // Geräteschlüssel, verlässt das Gerät nur in einem Backup
       memberName: TK.str(s?.memberName, 60),
       privacy: TK.cleanPrivacy(s?.privacy),
       remindDays: [0, 7, 14, 30].includes(s?.remindDays) ? s.remindDays : d.remindDays,
@@ -57,10 +58,6 @@
       driveClientId: TK.str(s?.driveClientId, 200),
       seeded: s?.seeded === true,
     };
-  };
-  const cleanGroup = (g) => {
-    if (!/^[\w-]{1,64}$/.test(g?.id || '') || !/^[\w-]{43}$/.test(g?.secret || '')) return null;
-    return { id: g.id, name: TK.str(g.name, 60) || 'Gruppe', secret: g.secret, createdAt: Number(g.createdAt) || Date.now() };
   };
   const cleanPackage = (p) => {
     if (!/^[\w-]{1,64}$/.test(p?.groupId || '') || !/^[\w-]{1,64}$/.test(p?.senderId || '')) return null;
@@ -76,10 +73,13 @@
       anon: (Array.isArray(p.anon) ? p.anon : []).slice(0, 5000).map((a) => (a?.anon ? a : TK.cleanAnon(a))),
     };
   };
-  Object.assign(TK, { cleanSettings, cleanGroup, cleanPackage });
+  Object.assign(TK, { cleanSettings, cleanPackage });
 
-  const S = TK.state = { birds: [], groups: [], packages: [], settings: null, persistent: true };
+  const S = TK.state = { birds: [], groups: [], packages: [], asks: {}, me: '', settings: null, persistent: true };
   const urls = new Map(); // photoId -> { full, thumb } Objekt-URLs
+
+  // Freigegebenes in den Gruppen nachziehen
+  const changed = () => { TK.touchGroups().catch((e) => console.warn('Abgleich nicht möglich', e)); };
 
   const store = TK.store = {
     all, get, write,
@@ -88,15 +88,23 @@
       await store.reload();
       if (!S.settings.seeded) {
         const settings = { ...S.settings, seeded: true };
-        const birds = S.birds.length ? [] : TK.demoBirds();
+        // Wer über eine Einladung kommt, startet ohne Beispiele
+        const birds = S.birds.length || location.hash.startsWith('#beitritt') ? [] : TK.demoBirds();
         await write([['kv', 'put', settings], ...birds.map((b) => ['birds', 'put', b])]);
         await store.reload();
       }
+      await TK.loadGroups();
+      changed();
     },
     async reload() {
-      const [birds, groups, packages, settings] = await Promise.all([all('birds'), all('groups'), all('packages'), get('kv', 'settings')]);
-      Object.assign(S, { birds, groups, packages });
+      const [birds, settings] = await Promise.all([all('birds'), get('kv', 'settings')]);
+      S.birds = birds;
       S.settings = settings || S.settings || DEFAULTS();
+      if (!TK.validSecret(S.settings.sk)) { // erster Start oder Vorversion
+        S.settings = cleanSettings(S.settings);
+        await write([['kv', 'put', S.settings]]);
+      }
+      S.me = TK.publicKey(S.settings.sk);
       const known = new Set(birds.map((b) => b.photoId).filter(Boolean));
       for (const [id, u] of urls) if (!known.has(id)) { URL.revokeObjectURL(u.full); URL.revokeObjectURL(u.thumb); urls.delete(id); }
       for (const id of known) {
@@ -121,23 +129,23 @@
       ops.push(['birds', 'put', bird]);
       await write(ops);
       await store.reload();
+      changed();
       navigator.storage?.persist?.().catch(() => {}); // schützt vor automatischem Aufräumen
       return bird;
     },
     async deleteBird(b) {
       await write([['birds', 'delete', b.id], ...(b.photoId ? [['photos', 'delete', b.photoId]] : [])]);
       await store.reload();
+      changed();
     },
     async removeDemo() {
-      await write([
-        ...S.birds.filter((b) => b.demo).flatMap((b) => [['birds', 'delete', b.id], ...(b.photoId ? [['photos', 'delete', b.photoId]] : [])]),
-        ...S.packages.filter((p) => p.senderId === 'demo').map((p) => ['packages', 'delete', p.id]),
-      ]);
+      await write(S.birds.filter((b) => b.demo).flatMap((b) => [['birds', 'delete', b.id], ...(b.photoId ? [['photos', 'delete', b.photoId]] : [])]));
       await store.reload();
     },
     async saveSettings(patch) {
       await write([['kv', 'put', { ...S.settings, ...patch }]]);
       S.settings = { ...S.settings, ...patch };
+      if (patch.privacy || patch.memberName) changed();
     },
   };
 

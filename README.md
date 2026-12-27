@@ -1,6 +1,6 @@
 # Taubenkodex
 
-Digitales Pflegebuch für Taubenschützer:innen und Pflegestellen, im Stil eines Pokédex. Alles läuft im Browser: kein Konto, kein Server, keine fremden Bibliotheken, kein Tracking.
+Digitales Pflegebuch für Taubenschützer:innen und Pflegestellen, im Stil eines Pokédex. Alles läuft im Browser: kein Konto, kein eigener Server, kein Tracking. Zwei kleine Bibliotheken liegen in `vendor/` bei, nachgeladen wird nichts.
 
 ## Starten
 
@@ -17,18 +17,37 @@ Daten gehören immer zu einem Browser und einer Adresse. Wer die App umzieht, ni
 | `js/util.js` | Maskiertes HTML, Datum, Dialoge, Dateiausgabe |
 | `js/model.js` | Datenmodell, Prüfung, Privatsphäre-Filter, Statistik |
 | `js/store.js` | IndexedDB, Einstellungen, Beispieltauben |
-| `js/vault.js` | Backup, Verschlüsselung, Gruppenpakete, Ordner, Google Drive |
+| `js/groups.js` | Gruppen: signierte Mitgliederliste, Admin-Rechte, Schlüsselwechsel |
+| `js/relay.js` | Automatischer Abgleich über Nostr-Relays |
+| `js/vault.js` | Backup, Gruppendateien, Ordner, Google Drive |
 | `js/images.js` | Fotoverkleinerung, gezeichnete Platzhalter |
 | `js/view-*.js`, `js/app.js` | Ansichten und Navigation |
 | `sw.js`, `manifest.webmanifest` | Installation und Offline-Modus |
 
 Neue Dateien auch in `sw.js` in die Liste `FILES` eintragen.
 
-## Privatsphäre und Gruppen
+## Gruppen
 
-- Jede Taube folgt dem Profil-Standard oder einer eigenen Einstellung: *nur für mich*, *nur anonyme Statistik* oder *in der Gruppe sichtbar*, Letzteres mit Freigabe pro Feld. Voreingestellt ist *nur für mich*.
-- Eine Gruppe ist ein zufälliger 256-Bit-Schlüssel im Einladungscode. Pakete sind mit AES-256-GCM verschlüsselt und gehen per Messenger oder über einen gemeinsamen Cloud-Ordner an die anderen.
-- Alle Mitglieder teilen denselben Schlüssel. Man kann niemanden nachträglich ausschließen und innerhalb der Gruppe nicht beweisen, wer ein Paket erstellt hat. Bei Bedarf neue Gruppe gründen.
+**So geht es:** Eine Person gründet die Gruppe und zeigt den QR-Code oder verschickt den Link. Die andere tippt darauf, gibt einen Namen ein und fragt an. Eine Admin-Person tippt auf „Aufnehmen“. Ab dann gleichen sich die Geräte von selbst ab, auch wenn nie zwei gleichzeitig online sind. Einladungslinks setzen voraus, dass die App unter einer Webadresse läuft.
+
+**Admins** nehmen auf, schließen aus, benennen um und ernennen weitere Admins. Wer die Gruppe gegründet hat, steht ganz oben und kann nicht ausgeschlossen werden. Unter Admins gilt: Wer früher ernannt wurde, darf spätere entmachten oder ausschließen, nicht umgekehrt.
+
+**Ausschluss** erzeugt sofort einen neuen Gruppenschlüssel, den nur die Verbliebenen bekommen. Alte Einladungslinks verfallen. Was die ausgeschlossene Person bereits empfangen hat, lässt sich nicht zurückholen. Mitglieder, deren Gerät noch nichts vom Ausschluss weiß, erfahren davon beim nächsten Verbinden, bevor sie selbst etwas senden.
+
+### Technik und Grenzen
+
+- Es gibt keinen zentralen Server. Zwischenspeicher sind mehrere unabhängige öffentliche [Nostr](https://github.com/nostr-protocol/nips)-Relays (voreingestellt in `js/relay.js`, pro Gruppe änderbar, auch ein eigenes ist möglich). Fällt eines aus, übernehmen die anderen. Jedes Gerät hält eine vollständige Kopie und füllt Lücken wieder auf.
+- Inhalte sind mit AES-256-GCM verschlüsselt und signiert (BIP-340). Relays sehen IP-Adresse, Zeitpunkt, Anzahl und Größe der Einträge und einen zufälligen Geräteschlüssel, aber keine Namen, Orte oder Tauben.
+- Zurückgezogenes wird auf den Relays durch einen leeren Eintrag ersetzt, und alles trägt ein Ablaufdatum von 90 Tagen. Öffentliche Relays sind nicht verpflichtet, sich daran zu halten.
+- Die Mitgliederliste ist eine Kette signierter Schritte. Handeln zwei Admins gleichzeitig, setzt sich der ranghöhere Zweig durch, und das Gerät der anderen Person wiederholt ihre Schritte darauf. Nach etwa 100 Aufnahmen und Ausschlüssen stößt die Liste an die Nachrichtengröße der Relays. Dann hilft eine neue Gruppe.
+- Ein Gerät entspricht einem Mitglied. Wer Handy und Tablet nutzt, tritt mit beiden bei. Dasselbe Backup nicht auf zwei Geräten gleichzeitig weiterverwenden.
+- Der Abgleich läuft, solange die App geöffnet ist.
+- Ohne Relays geht es auch: per Gruppendatei oder über einen gemeinsamen Cloud-Ordner („Weitere Einstellungen“ in der Gruppe).
+- Eine unabhängige Sicherheitsprüfung gab es nicht. Getestet ist der Abgleich gegen nachgebaute Relays.
+
+## Privatsphäre
+
+- Jede Taube folgt dem Profil-Standard oder einer eigenen Einstellung: *nur für mich*, *nur anonyme Statistik* oder *in der Gruppe sichtbar*, Letzteres mit Freigabe pro Feld. Voreingestellt ist *nur für mich*. Beim Gründen und Beitreten fragt die App einmal nach.
 - Freitexte werden nicht durchsucht: Steht eine Adresse in den Notizen, wird sie mit den Notizen geteilt. Die Vorschau im Steckbrief zeigt genau, was andere sehen.
 - Die Daten auf dem Gerät selbst sind nicht verschlüsselt. Schutz bietet die Gerätesperre.
 
@@ -51,6 +70,6 @@ Erst beim Tippen auf „Zu Drive sichern“ wird Google kontaktiert. Die App sie
 node tests/e2e.js
 ```
 
-Braucht [Playwright](https://playwright.dev/) mit Chromium.
+Zwei Teile laufen gleichzeitig (`allein`, `gruppen`), einzeln per Argument. Braucht [Playwright](https://playwright.dev/) mit Chromium.
 
 Die App ersetzt keine tierärztliche Beratung. Schrift: Rubik, SIL Open Font License (`fonts/OFL.txt`).

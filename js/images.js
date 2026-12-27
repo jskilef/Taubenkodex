@@ -23,6 +23,19 @@
     } finally { URL.revokeObjectURL(url); }
   };
 
+  // Kleines Bild für Gruppen: muss samt Steckbrief in eine Relay-Nachricht passen
+  TK.miniPhoto = async (blob) => {
+    const url = URL.createObjectURL(blob);
+    const img = new Image();
+    try {
+      img.src = url;
+      await img.decode();
+      let out;
+      for (const [max, q] of [[360, 0.7], [320, 0.6], [240, 0.55], [160, 0.5]]) { out = await shrink(img, max, q); if (out.size < 20000) break; }
+      return out;
+    } finally { URL.revokeObjectURL(url); }
+  };
+
   const LOOK = {
     //           Grund      Kreis      Körper     Schatten   Kopf       Flügel     Binden
     blau:       ['#c9d8c5', '#dfe9d9', '#8fa3b5', '#75899c', '#566a80', '#a9bac8', '#33424f'],

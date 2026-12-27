@@ -1,8 +1,9 @@
 // Start, Navigation und Ereignisverteilung.
 {
   const { $ } = TK;
-  const NAV = { kodex: 'kodex', taube: 'kodex', bearbeiten: 'kodex', neu: 'neu', statistik: 'statistik', gruppen: 'gruppen', gast: 'gruppen', privatsphaere: 'gruppen', backup: 'gruppen' };
-  const TITLE = { neu: 'Neue Taube', statistik: 'Statistik', gruppen: 'Gruppen', privatsphaere: 'Privatsphäre', backup: 'Backup' };
+  const S = TK.state;
+  const NAV = { kodex: 'kodex', taube: 'kodex', bearbeiten: 'kodex', neu: 'neu', statistik: 'statistik', gruppen: 'gruppen', beitritt: 'gruppen', gast: 'gruppen', privatsphaere: 'gruppen', backup: 'gruppen' };
+  const TITLE = { beitritt: 'Einladung', neu: 'Neue Taube', statistik: 'Statistik', gruppen: 'Gruppen', privatsphaere: 'Privatsphäre', backup: 'Backup' };
   let route = '';
   let drawn = 0;
   let kodexScroll = 0;
@@ -11,6 +12,7 @@
     const r = location.hash.slice(1);
     let m;
     if ((m = /^(taube|bearbeiten)-([\w-]+)$/.exec(r))) return [m[1], m[2]];
+    if ((m = /^beitritt-([\w-]+)$/.exec(r))) return ['beitritt', m[1]];
     if ((m = /^gast-([\w-]+)\.([\w-]+)$/.exec(r))) return ['gast', m[1], m[2]];
     return [NAV[r] ? r : 'kodex'];
   };
@@ -23,11 +25,27 @@
     document.title = TITLE[name] ? `${TITLE[name]} · Taubenkodex` : 'Taubenkodex';
     TK.$$('#nav a').forEach((x) => (x.dataset.nav === NAV[name] ? x.setAttribute('aria-current', 'page') : x.removeAttribute('aria-current')));
     document.body.dataset.route = name;
+    TK.stale = false;
+    navDot();
     if (name === 'neu') return TK.views.form(el);
     if (name === 'bearbeiten') return TK.views.form(el, a);
     if (name === 'gast') return TK.views.gast(el, a, b);
+    if (name === 'beitritt') return TK.views.beitritt(el, a);
     if (name === 'taube') return TK.views.taube(el, a);
     return TK.views[name](el, null, live);
+  };
+
+  // Punkt am Menü, wenn jemand auf Aufnahme wartet
+  const navDot = () => {
+    const n = S.groups.reduce((x, g) => x + (TK.canManage(g) ? S.asks[g.id]?.length || 0 : 0), 0);
+    $('#nav [data-nav=gruppen]').classList.toggle('dot', n > 0);
+  };
+  // Neues aus einer Gruppe: Ansicht erneuern, aber nie mitten in einer Eingabe
+  TK.onSync = () => {
+    navDot();
+    if (!['gruppen', 'gast', 'statistik'].includes(parse()[0])) return;
+    if ($('dialog') || document.activeElement?.matches('input, select, textarea')) { TK.stale = true; return; }
+    TK.render();
   };
 
   const arrive = async () => {
@@ -67,8 +85,10 @@
 
   // Zweiter Tab oder Rückkehr zur App: Stand neu einlesen, außer mitten in einer Eingabe.
   document.addEventListener('visibilitychange', async () => {
-    if (document.visibilityState !== 'visible' || !route || $('dialog') || ['neu', 'bearbeiten', 'backup'].includes(parse()[0])) return;
+    if (document.visibilityState !== 'visible' || !route || $('dialog') || ['neu', 'bearbeiten', 'backup', 'beitritt', 'privatsphaere'].includes(parse()[0])) return;
+    TK.sync.retryNow();
     await TK.store.reload();
+    await TK.loadGroups();
     if (document.activeElement?.id !== 'q') TK.render();
   });
 

@@ -1,10 +1,23 @@
-// End-to-End-Test im echten Browser. Aufruf: node tests/e2e.js (braucht Playwright mit Chromium)
+// End-to-End-Test im echten Browser. Aufruf: node tests/e2e.js [allein|gruppen] (braucht Playwright mit Chromium)
+// Ohne Angabe laufen beide Teile gleichzeitig.
 const { chromium } = require('playwright');
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const assert = require('assert');
+
+const PART = process.argv[2];
+if (!PART) {
+  const { spawn } = require('child_process');
+  const runs = ['allein', 'gruppen'].map((p) => new Promise((r) => {
+    let out = '';
+    const c = spawn(process.execPath, [__filename, p]);
+    c.stdout.on('data', (x) => { out += x; }); c.stderr.on('data', (x) => { out += x; });
+    c.on('close', (code) => { console.log(`--- ${p}\n${out}`); r(code); });
+  }));
+  Promise.all(runs).then((codes) => process.exit(codes.some(Boolean) ? 1 : 0));
+}
 
 const ROOT = path.join(__dirname, '..');
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json' };
@@ -14,19 +27,53 @@ const server = http.createServer((q, r) => {
   r.writeHead(200, { 'Content-Type': TYPES[path.extname(f)] || 'application/octet-stream' }).end(fs.readFileSync(f));
 });
 
-(async () => {
+// Nachgebautes Nostr-Relay (NIP-01, ersetzbare Ereignisse) je Adresse
+const relays = new Map();
+const relayDown = new Set();
+const mockRelay = (ws) => {
+  const url = ws.url().replace(/\/$/, '');
+  if (relayDown.has(url)) { ws.close(); return; }
+  if (!relays.has(url)) relays.set(url, { events: new Map(), clients: new Set(), log: [] });
+  const r = relays.get(url);
+  const subs = new Map();
+  const fits = (f, e) => (!f['#t'] || f['#t'].includes(e.tags.find((t) => t[0] === 't')[1])) && (!f.since || e.created_at >= f.since) && (!f.until || e.created_at <= f.until);
+  const client = { offer: (e) => { for (const [id, f] of subs) if (fits(f, e)) ws.send(JSON.stringify(['EVENT', id, e])); } };
+  r.clients.add(client);
+  ws.onClose(() => r.clients.delete(client));
+  ws.onMessage((m) => {
+    r.log.push(m);
+    assert(m.length < 65536, 'Nachricht zu groß');
+    const [type, a, f] = JSON.parse(m);
+    if (type === 'CLOSE') subs.delete(a);
+    if (type === 'REQ') {
+      subs.set(a, f);
+      [...r.events.values()].filter((e) => fits(f, e)).sort((x, y) => y.created_at - x.created_at).slice(0, 60).forEach((e) => ws.send(JSON.stringify(['EVENT', a, e])));
+      ws.send(JSON.stringify(['EOSE', a]));
+    }
+    if (type === 'EVENT') {
+      const k = a.pubkey + a.tags[0][1]; const old = r.events.get(k);
+      if (old && old.created_at >= a.created_at) { ws.send(JSON.stringify(['OK', a.id, false, 'replaced: have newer event'])); return; }
+      r.events.set(k, a);
+      ws.send(JSON.stringify(['OK', a.id, true, '']));
+      r.clients.forEach((c) => c.offer(a));
+    }
+  });
+};
+
+if (PART) (async () => {
   await new Promise((r) => { server.listen(0, r); });
   const URL_ = `http://localhost:${server.address().port}/`;
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kodex-'));
   const browser = await chromium.launch();
   const problems = [];
-  const device = async (opts = {}) => {
+  const device = async ({ hash = '', ...opts } = {}) => {
     const c = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, locale: 'de-DE', acceptDownloads: true, ...opts });
+    await c.routeWebSocket(/^wss:/, mockRelay);
     const p = await c.newPage();
     p.on('pageerror', (e) => problems.push(e.message));
     p.on('console', (m) => m.type() === 'error' && problems.push(m.text()));
-    await p.goto(URL_);
-    await p.waitForSelector('.hero');
+    await p.goto(URL_ + hash);
+    await p.waitForSelector(hash ? '#join-form' : '.hero');
     return p;
   };
   const go = async (p, r) => { await p.evaluate((x) => { location.hash = x; }, r); await p.waitForFunction((x) => document.body.dataset.route === x.split('-')[0], r); await p.waitForTimeout(80); };
@@ -66,6 +113,7 @@ const server = http.createServer((q, r) => {
     assert.match(await a.textContent('.facts'), /Geheimgasse 7[\s\S]*PMV[\s\S]*Eigenbefund[\s\S]*Elektrolyte/);
   });
 
+  if (PART === 'allein') {
   await step('Foto verkleinert und ohne EXIF gespeichert', async () => {
     const r = await a.evaluate(async () => { const [p] = await TK.store.all('photos'); const b = await createImageBitmap(p.full); return { w: b.width, size: p.full.size, text: await p.full.text() }; });
     assert.equal(r.w, 1280);
@@ -161,35 +209,6 @@ const server = http.createServer((q, r) => {
   });
 
   const c = await device();
-  await step('Gruppe: gründen, beitreten, Paket austauschen, Privates bleibt privat', async () => {
-    await go(a, 'gruppen');
-    await a.click('[data-act=new-group]'); await a.fill('#g-name', 'Nord'); await a.fill('#g-me', 'Station A'); await sheet(a, 'Gründen');
-    const code = await a.inputValue('#invite');
-    await a.locator('dialog footer .btn').last().click(); await gone(a);
-    // Testtaube: Gruppe, Ort nur Stadtteil, Ring verborgen, Befunde aus
-    await a.evaluate(async (i) => { const x = TK.store.bird(i); const p = TK.cleanPrivacy({ level: 'gruppe', ort: 'stadtteil', felder: { befunde: false } }); await TK.store.saveBird({ ...x, privacy: p }); }, await id());
-    const pack = await download(a, () => a.click('[data-act=send-pack]'));
-    assert.doesNotMatch(fs.readFileSync(pack, 'utf8'), /Test|Hafen/);
-    await go(c, 'gruppen');
-    await c.click('[data-act=join-group]'); await c.fill('#g-code', `Hier der Code: ${code}`); await c.fill('#g-me', 'Station C'); await sheet(c, 'Beitreten'); await gone(c);
-    await upload(c, () => c.click('[data-act=import]'), pack);
-    await c.waitForSelector('.member');
-    const got = await c.evaluate(() => JSON.stringify(TK.state.packages));
-    assert.match(got, /Station A[\s\S]*Hafen/); assert.match(got, /data:image\/jpeg/);
-    assert.doesNotMatch(got, /Geheimgasse|RING-42|Eigenbefund|Pünktchen|Bahnhofsviertel/);
-    await c.locator('.member .card', { hasText: 'Test' }).click();
-    await c.waitForSelector('.detail'); assert.match(await c.textContent('.detail'), /Geteilt von Station A/);
-    await go(c, 'statistik'); await c.selectOption('#s-scope', { index: 1 });
-    // c teilt selbst 2 + 1 Demo-Tauben, dazu 3 + 1 aus dem Paket
-    assert.equal(await c.locator('.kpi b').nth(1).textContent(), '7');
-  });
-  await step('Fremdes Paket ohne Gruppenschlüssel wird abgelehnt', async () => {
-    const other = await b.evaluate(async () => { const g = TK.newGroup('Fremd'); const o = await TK.demoPackage(g); return JSON.stringify(o); });
-    const f = path.join(tmp, 'fremd.json'); fs.writeFileSync(f, other);
-    await go(c, 'gruppen'); await upload(c, () => c.locator('[data-act=import]').first().click(), f);
-    await c.waitForSelector('#toast.error'); assert.match(await c.textContent('#toast'), /noch nicht beigetreten/);
-  });
-
   await step('Manipulierter Import führt keinen Code aus', async () => {
     const evil = { app: 'taubenkodex', kind: 'backup', version: 1, createdAt: 1, birds: [{ id: '"><img src=x onerror=window.HACK=1>', name: '<img src=x onerror=window.HACK=1>', status: '__proto__', tags: ['<script>window.HACK=1</script>'], intakeDate: '2026-99-99', photoId: 'p', meds: 'x', nr: '1e9' }], photos: { p: { full: 'data:image/svg+xml;base64,PHN2Zy8+' } }, groups: [{ id: 'x', secret: 'kurz' }] };
     const f = path.join(tmp, 'evil.json'); fs.writeFileSync(f, JSON.stringify(evil));
@@ -197,7 +216,7 @@ const server = http.createServer((q, r) => {
     await c.waitForSelector('[name=mode]', { state: 'attached' }); await sheet(c, 'Einspielen'); await gone(c);
     await go(c, 'kodex'); await c.waitForTimeout(200);
     assert.equal(await c.evaluate(() => window.HACK), undefined);
-    assert.equal(await c.evaluate(() => TK.state.groups.length), 1);
+    assert.equal(await c.evaluate(() => TK.state.groups.length), 0);
   });
 
   await step('Google Drive (simuliert): hochladen und zurückholen', async () => {
@@ -216,19 +235,6 @@ const server = http.createServer((q, r) => {
     await b.click('[data-act=d-up]'); await b.waitForSelector('#toast.show:has-text("Google Drive gesichert")');
     assert.match(meta, /taubenkodex-backup/); assert(stored.length > 1000);
     await b.click('[data-act=d-down]'); await b.waitForSelector('[name=mode]', { state: 'attached' }); await sheet(b, 'Abbrechen'); await gone(b);
-  });
-
-  await step('Ordner-Abgleich zwischen zwei Mitgliedern', async () => {
-    // Der System-Dialog lässt sich nicht fernsteuern, daher das echte Dateisystem-API des Browsers (OPFS) als Ordner.
-    const r = await a.evaluate(async () => {
-      const root = await navigator.storage.getDirectory(); const dir = await root.getDirectoryHandle('gruppe', { create: true });
-      dir.queryPermission = async () => 'granted'; window.showDirectoryPicker = async () => dir;
-      const [g] = TK.state.groups; const get = TK.store.get;
-      const h = await dir.getFileHandle('taubenpaket-nord-x.json', { create: true }); const w = await h.createWritable(); await w.write(JSON.stringify(await TK.demoPackage(g))); await w.close();
-      const out = await TK.syncGroupFolder(g, true); const names = []; for await (const e of dir.keys()) names.push(e);
-      return { ...out, n: names.length, packs: TK.state.packages.length, get: !!get };
-    });
-    assert.deepEqual([r.fresh, r.n, r.packs], [1, 2, 1]);
   });
 
   await step('Offline nutzbar über Service Worker', async () => {
@@ -251,6 +257,181 @@ const server = http.createServer((q, r) => {
     const s = await device({ viewport: { width: 360, height: 740 } });
     for (const r of ['kodex', 'neu', 'statistik', 'gruppen', 'privatsphaere', 'backup']) { await go(s, r); assert.equal(await s.evaluate(() => document.documentElement.scrollWidth), 360, r); }
   });
+
+  } else {
+  const b = await device();
+  let link; let c; let d; let gid;
+  const wait = (p, fn, arg) => p.waitForFunction(fn, arg, { timeout: 15000 });
+  const act = (p, body) => p.evaluate(([i, x]) => TK.groupAct(i, x), [gid, body]);
+  const pk = (p) => p.evaluate(() => TK.state.me);
+  const join = async (name) => {
+    const p = await device({ hash: link.slice(link.indexOf('#')) });
+    assert.equal(await p.evaluate(() => TK.state.birds.length), 0); // keine Beispiele für Eingeladene
+    await p.fill('#g-me', name); await p.locator('.level', { hasText: 'Steckbriefe' }).click();
+    await p.click('#join-form .btn');
+    await p.waitForSelector('text=Deine Anfrage ist unterwegs');
+    return p;
+  };
+
+  await step('Gruppe gründen und per Link beitreten, Aufnahme durch Admin', async () => {
+    await a.evaluate(async (i) => { const x = TK.store.bird(i); await TK.store.saveBird({ ...x, privacy: TK.cleanPrivacy({ level: 'gruppe', ort: 'stadtteil', felder: { befunde: false } }) }); }, await id());
+    await go(a, 'gruppen');
+    await a.click('[data-act=new-group]'); await a.fill('#g-name', 'Nord'); await a.fill('#g-me', 'Station A'); await sheet(a, 'Gründen');
+    link = await a.inputValue('#invite');
+    assert.equal(await a.locator('.qr').count(), 1);
+    gid = await a.evaluate(() => TK.state.groups[0].id);
+    c = await join('Station C');
+    await wait(a, () => TK.stale); // Sheet ist offen, daher erst danach sichtbar
+    await a.locator('dialog footer .btn').last().click(); await gone(a);
+    await a.waitForSelector('.ask:has-text("Station C")');
+    assert(await a.locator('#nav .dot').count());
+    await c.waitForTimeout(300); assert.equal(await c.locator('.people').count(), 0); // Link allein genügt nicht
+    await a.click('[data-act=accept]');
+    await c.waitForSelector('.member .card:has-text("Test")');
+  });
+  await step('Automatisch geteilt wird nur Freigegebenes, das Relay sieht nur Verschlüsseltes', async () => {
+    const got = await c.evaluate(() => JSON.stringify(TK.state.packages));
+    assert.match(got, /Station A[\s\S]*Hafen/); assert.match(got, /data:image\/jpeg/);
+    assert.doesNotMatch(got, /Geheimgasse|RING-42|Eigenbefund|Pünktchen|Krümel/);
+    const wire = [...relays.values()].flatMap((r) => r.log).join('\n');
+    assert(relays.size === 4 && wire.length > 5000);
+    assert.doesNotMatch(wire, /Station|Hafen|Nord|Taube|jpeg/);
+    await c.locator('.member .card', { hasText: 'Test' }).click();
+    await c.waitForSelector('.detail'); assert.match(await c.textContent('.detail'), /Geteilt von Station A/);
+    await go(c, 'gruppen');
+  });
+  await step('Änderungen erscheinen live, Zurückgezogenes verschwindet überall', async () => {
+    await c.evaluate(() => TK.store.saveBird(TK.cleanBird({ nr: 5, name: 'Lotte', tags: ['PMV'] })));
+    await a.waitForSelector('.member .card:has-text("Lotte")');
+    await c.evaluate(async () => { const x = TK.state.birds.find((y) => y.name === 'Lotte'); await TK.store.saveBird({ ...x, privacy: TK.cleanPrivacy({ level: 'privat' }) }); });
+    await wait(a, () => !TK.state.packages.some((p) => p.birds.length));
+    await c.evaluate(async () => { const x = TK.state.birds.find((y) => y.name === 'Lotte'); await TK.store.saveBird({ ...x, privacy: null }); });
+    await a.waitForSelector('.member .card:has-text("Lotte")');
+  });
+  await step('Viele Einträge kommen trotz gekürzter Relay-Antworten vollständig an', async () => {
+    await c.evaluate(async () => { const ops = []; for (let i = 0; i < 130; i++) ops.push(['birds', 'put', TK.cleanBird({ nr: 100 + i, name: `Masse ${i}` })]); await TK.store.write(ops); await TK.store.reload(); await TK.touchGroups(); });
+    await wait(a, () => TK.state.packages[0]?.birds.length === 131);
+  });
+  await step('Zweites Mitglied, Admin ernennen, Rangfolge der Admins', async () => {
+    d = await join('Station D');
+    await a.waitForSelector('.ask:has-text("Station D")'); await a.click('[data-act=accept]');
+    await wait(d, () => TK.state.packages.some((p) => p.birds.length === 131) && TK.state.packages.length === 2);
+    assert.equal(await d.locator('[data-act=member]').count(), 0);
+    await assert.rejects(act(d, { t: 'ausschluss', m: await pk(c) })); // ohne Rechte
+    await a.click(`[data-act=member][data-pk="${await pk(c)}"]`); await a.click('[data-do=admin]');
+    await wait(c, () => TK.canManage(TK.state.groups[0]));
+    await assert.rejects(act(c, { t: 'ausschluss', m: await pk(a) })); // Gründung steht höher
+    await assert.rejects(act(c, { t: 'kein-admin', m: await pk(a) }));
+  });
+  await step('Ausschluss: neuer Schlüssel, nichts Neues mehr lesbar, alter Link ungültig', async () => {
+    const pkD = await pk(d);
+    await a.waitForSelector(`[data-act=member][data-pk="${pkD}"]`);
+    await a.click(`[data-act=member][data-pk="${pkD}"]`); await a.click('[data-do=ausschluss]');
+    await a.locator('dialog footer').getByRole('button', { name: 'Ausschließen' }).click(); await gone(a);
+    await d.waitForSelector('text=Du gehörst nicht mehr zu dieser Gruppe');
+    assert.equal(await d.evaluate(() => TK.state.packages.length), 0);
+    await wait(c, () => TK.groupState(TK.state.groups[0]).members.size === 2);
+    await c.evaluate(() => TK.store.saveBird(TK.cleanBird({ nr: 900, name: 'Nach dem Ausschluss' })));
+    await wait(a, () => TK.state.packages.some((p) => p.birds.some((b) => b.name === 'Nach dem Ausschluss')));
+    // Selbst ein veränderter Client: Keiner der Schlüssel von D passt auf aktuelle Inhalte der anderen
+    const keysD = await d.evaluate(() => Object.keys(TK.state.groups[0].keys));
+    const keyNow = await c.evaluate(() => TK.groupState(TK.state.groups[0]).keyId);
+    assert(!keysD.includes(keyNow));
+    await wait(c, () => TK.sync.status().online > 0); await c.waitForTimeout(1500);
+    const [p0, p1] = [await pk(a), await pk(c)];
+    const live = [...relays.get('wss://nos.lol').events.values()].filter((e) => [p0, p1].includes(e.pubkey) && e.content && !e.content.startsWith('{'));
+    assert(live.length > 100); assert(live.every((e) => e.content.startsWith(`${keyNow}.`)));
+    const late = await join('Mit altem Link'); await a.waitForTimeout(800);
+    assert.equal(await a.locator('.ask').count(), 0); await late.context().close();
+  });
+  await step('Wiederaufnahme nach Ausschluss mit neuem Link', async () => {
+    const fresh = await a.evaluate(() => TK.inviteCode(TK.state.groups[0]));
+    await go(d, 'gruppen'); await d.click('[data-act=join-group]'); await d.fill('#g-code', `TK2-${fresh}`); await sheet(d, 'Beitritt anfragen'); await gone(d);
+    await a.waitForSelector('.ask:has-text("schon einmal ausgetragen")'); /*SHOT*/ await a.click('[data-act=accept]');
+    await wait(d, () => TK.state.groups[0].status === 'aktiv' && TK.state.packages.some((p) => p.birds.some((x) => x.name === 'Nach dem Ausschluss')));
+    await act(a, { t: 'ausschluss', m: await pk(d) });
+    await wait(d, () => TK.state.groups[0].status === 'draussen');
+    await wait(c, () => TK.groupState(TK.state.groups[0]).members.size === 2);
+  });
+  await step('Entmachteter Admin kann den Entzug nicht durch einen Seitenzweig umgehen', async () => {
+    const pkC = await pk(c); const before = await c.evaluate(() => TK.state.groups[0].log.length);
+    relays.forEach((_, u) => relayDown.add(u));
+    // C handelt offline weiter, während A die Rechte entzieht
+    await c.context().route('**', (r) => r.continue());
+    await c.evaluate(async (g) => { await TK.updateGroup(g, { auto: false }); }, gid); await c.waitForTimeout(400);
+    await act(a, { t: 'kein-admin', m: pkC });
+    await act(c, { t: 'name', n: 'Gekapert 1' }); await act(c, { t: 'name', n: 'Gekapert 2' }); await act(c, { t: 'name', n: 'Gekapert 3' });
+    assert(before + 3 === await c.evaluate(() => TK.state.groups[0].log.length));
+    const file = async (p) => JSON.parse((await p.evaluate(() => TK.groupFile(TK.state.groups[0]))).text);
+    const [fa, fc] = [await file(a), await file(c)];
+    await a.evaluate((o) => TK.importGroupFile(o), fc); await c.evaluate((o) => TK.importGroupFile(o), fa);
+    for (const p of [a, c]) assert.deepEqual(await p.evaluate((x) => { const s = TK.groupState(TK.state.groups[0]); return [s.name, s.admins.includes(x)]; }, pkC), ['Nord', false]);
+    relayDown.clear();
+  });
+  await step('Gleichzeitige Schritte zweier Admins gehen beide auf', async () => {
+    const pkC = await pk(c);
+    await act(a, { t: 'admin', m: pkC });
+    const file = async (p) => JSON.parse((await p.evaluate(() => TK.groupFile(TK.state.groups[0]))).text);
+    await c.evaluate((o) => TK.importGroupFile(o), await file(a));
+    const [x, y] = ['1'.repeat(64), '2'.repeat(64)];
+    const other = await b.evaluate(() => { const s = TK.newSecret(); return TK.publicKey(s); });
+    const more = await b.evaluate(() => { const s = TK.newSecret(); return TK.publicKey(s); });
+    assert(x !== y);
+    await act(a, { t: 'aufnahme', m: other, n: 'E' }); await act(c, { t: 'aufnahme', m: more, n: 'F' }); await act(c, { t: 'ausschluss', m: more });
+    await act(c, { t: 'aufnahme', m: more, n: 'F' });
+    await c.evaluate((o) => TK.importGroupFile(o), await file(a)); await a.evaluate((o) => TK.importGroupFile(o), await file(c));
+    const st = (p) => p.evaluate(() => { const s = TK.groupState(TK.state.groups[0]); return [s.tip, [...s.members.values()].sort().join()]; });
+    assert.deepEqual(await st(a), await st(c)); assert.match((await st(a))[1], /E,F/);
+    await act(a, { t: 'ausschluss', m: other }); await act(a, { t: 'ausschluss', m: more });
+    await c.evaluate((g) => TK.updateGroup(g, { auto: true }), gid);
+    await wait(c, () => TK.groupState(TK.state.groups[0]).members.size === 2);
+  });
+  await step('Gruppe übersteht Neustart und Umzug per Backup', async () => {
+    await a.reload(); await a.waitForSelector('.people'); await wait(a, () => TK.sync.status().online === 4);
+    const text = await c.evaluate(async () => (await TK.makeBackup('')).text);
+    const e = await device();
+    await e.evaluate(async (t) => { await TK.restoreBackup(TK.parseFile(t), 'replace'); }, text);
+    assert.deepEqual(await e.evaluate(() => [TK.state.groups[0].status, TK.state.me, TK.state.packages.length]), ['aktiv', await pk(c), 1]);
+    await e.context().close();
+  });
+  await step('Verlassen zieht Geteiltes zurück und trägt automatisch aus', async () => {
+    await go(c, 'gruppen'); await c.click('[data-group] summary'); await c.click('[data-act=leave]'); await sheet(c, 'Verlassen');
+    await wait(c, () => !TK.state.groups.length);
+    await wait(a, () => TK.groupState(TK.state.groups[0]).members.size === 1 && !TK.state.packages.length);
+  });
+  await step('Beispielmitglied zum Ausprobieren: aufnehmen und ausschließen', async () => {
+    await go(a, 'gruppen'); await a.click('[data-act=demo-member]'); await a.click('[data-act=accept]');
+    await a.waitForSelector('.member .card:has-text("Olga")');
+    await go(a, 'statistik'); await a.selectOption('#s-scope', { index: 1 });
+    assert.equal(await a.locator('.kpi b').nth(1).textContent(), '4'); // eigene Testtaube + Olga + 2 anonyme
+    await go(a, 'gruppen'); await a.click('[data-act=member]'); await a.click('[data-do=ausschluss]'); await a.locator('dialog footer').getByRole('button', { name: 'Ausschließen' }).click(); await gone(a);
+    await wait(a, () => !TK.state.packages.length);
+  });
+  await step('Gefälschte Ereignisse und fremde Gruppendateien werden verworfen', async () => {
+    const r = await a.evaluate(async (g) => {
+      const n = (await TK.store.all('events')).length; const [e] = TK.ownEvents(TK.state.groups[0]);
+      await TK.receive(g, [{ ...e, content: 'x', created_at: e.created_at + 9 }, null, { tags: 'x' }, { ...e, pubkey: '0'.repeat(64) }]);
+      let msg = ''; try { await TK.importGroupFile({ groupId: 'x', events: [] }); } catch (x) { msg = x.message; }
+      return [(await TK.store.all('events')).length - n, msg];
+    }, gid);
+    assert.equal(r[0], 0); assert.match(r[1], /noch nicht beigetreten/);
+  });
+
+  await step('Ordner-Abgleich ohne Relays', async () => {
+    // Der System-Dialog lässt sich nicht fernsteuern, daher das echte Dateisystem-API des Browsers (OPFS) als Ordner.
+    const r = await a.evaluate(async () => {
+      const root = await navigator.storage.getDirectory(); const dir = await root.getDirectoryHandle('gruppe', { create: true });
+      dir.queryPermission = async () => 'granted'; window.showDirectoryPicker = async () => dir;
+      const [g] = TK.state.groups; await TK.updateGroup(g.id, { auto: false });
+      const f = await TK.groupFile(g);
+      const h = await dir.getFileHandle('taubengruppe-nord-x.json', { create: true }); const w = await h.createWritable(); await w.write(f.text); await w.close();
+      const out = await TK.syncGroupFolder(g, true); const names = []; for await (const e of dir.keys()) names.push(e);
+      return { ...out, n: names.length };
+    });
+    assert.deepEqual([r.dir, r.fresh, r.n], ['gruppe', 0, 2]);
+  });
+
+  }
 
   problems.splice(0, problems.length, ...problems.filter((p) => !/net::ERR_INTERNET_DISCONNECTED/.test(p)));
   assert.deepEqual(problems, []);

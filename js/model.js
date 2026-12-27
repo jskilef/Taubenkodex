@@ -82,7 +82,7 @@
   };
   TK.medActive = (m) => (!m.from || m.from <= TK.today()) && (!m.to || m.to >= TK.today());
 
-  // --- Privatsphäre: erzeugt genau das, was ein Paket verlässt ---
+  // --- Privatsphäre: erzeugt genau das, was eine Gruppe zu sehen bekommt ---
   TK.privacyOf = (b, profile) => b.privacy || profile;
   TK.shareView = (b, p) => {
     if (p.level !== 'gruppe') return null;

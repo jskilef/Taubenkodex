@@ -100,7 +100,7 @@ window.TK = {};
     document.body.append(d);
     let result = null;
     d.addEventListener('click', (e) => { if (e.target === d || e.target.closest('[data-close]')) d.close(); });
-    d.addEventListener('close', () => { d.remove(); resolve(result); });
+    d.addEventListener('close', () => { d.remove(); resolve(result); if (TK.stale) TK.onSync(); });
     d.firstChild.addEventListener('submit', async (e) => {
       e.preventDefault();
       const btn = TK.$('footer .btn:last-child', d);

@@ -3,11 +3,11 @@
 <head>
 <meta charset="utf-8">
 <title>Taubenkodex</title>
-<meta name="claude:search" content="Taubenkodex ist ein digitales Pflegebuch für Taubenpflegestellen im Stil eines Pokédex. Man legt Steckbriefe mit Foto, Status, Befunden und Medikation an, filtert die Karten, sieht Statistiken und tauscht verschlüsselte Pakete in Gruppen aus. Gestaltet in Taubenblau und Salbei mit gezeichneten Tauben. Pigeon rescue care log, tracker app.">
+<meta name="claude:search" content="Taubenkodex ist ein digitales Pflegebuch für Taubenpflegestellen im Stil eines Pokédex. Man legt Steckbriefe mit Foto, Status, Befunden und Medikation an, filtert die Karten, sieht Statistiken und teilt ausgewählte Steckbriefe verschlüsselt in Gruppen. Gestaltet in Taubenblau und Salbei mit gezeichneten Tauben. Pigeon rescue care log, tracker app.">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="description" content="Pflegebuch für Taubenschützer:innen. Alle Daten bleiben im eigenen Browser.">
-<!-- Netzwerkzugriffe sind auf die eigene Seite und (nur nach Klick) Google Drive begrenzt. -->
-<meta http-equiv="Content-Security-Policy" content="connect-src 'self' https://www.googleapis.com https://accounts.google.com; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'">
+<!-- Netzwerkzugriffe: eigene Seite, Relays für Gruppen (wss, nur mit Gruppe) und Google Drive (nur nach Klick). -->
+<meta http-equiv="Content-Security-Policy" content="connect-src 'self' wss: https://www.googleapis.com https://accounts.google.com; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'">
 <meta name="theme-color" content="#3a5672">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
@@ -24,9 +24,13 @@
 </nav>
 <div id="tip" role="tooltip" hidden></div>
 <div id="toast" role="status" aria-live="polite"></div>
+<script src="vendor/noble.js"></script>
+<script src="vendor/qrcode.js"></script>
 <script src="js/util.js"></script>
 <script src="js/model.js"></script>
 <script src="js/store.js"></script>
+<script src="js/groups.js"></script>
+<script src="js/relay.js"></script>
 <script src="js/vault.js"></script>
 <script src="js/images.js"></script>
 <script src="js/view-kodex.js"></script>

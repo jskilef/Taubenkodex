@@ -8,55 +8,131 @@
   const group = (el) => S.groups.find((g) => g.id === el.closest('[data-group]').dataset.group);
 
   // ---------- Gruppen ----------
+  TK.canManage = (g) => g.status === 'aktiv' && !!TK.groupState(g)?.admins.includes(S.me);
+  const plural = (n, one, many) => (n === 1 ? one : `${n} ${many}`);
+  const roleOf = (st, pk) => (st.admins[0] === pk ? 'Gründung' : st.admins.includes(pk) ? 'Admin' : '');
+  const clock = (ts) => new Date(ts).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+  const syncLine = (g) => {
+    if (!g.auto) return h`<p class="sync">Automatischer Abgleich ist aus.</p>`;
+    const { online, at } = TK.sync.status();
+    return online ? h`<p class="sync on">${at ? `Automatisch abgeglichen, zuletzt um ${clock(at)}` : 'Wird abgeglichen …'}</p>`
+      : h`<p class="sync">Gerade keine Verbindung. Der Abgleich holt alles von selbst nach.</p>`;
+  };
+  const moreWays = (g, folder) => h`<details><summary>Weitere Einstellungen</summary><div class="more">
+      <label class="switch">Automatisch abgleichen<input type="checkbox" id="auto-${g.id}" data-auto ${g.auto && TK.raw('checked')}></label>
+      <p class="hint">Läuft verschlüsselt über mehrere unabhängige öffentliche Server (Nostr-Relays). Sie können weder Namen noch Tauben lesen, sehen aber IP-Adresse und Zeitpunkt. Gelöschtes verschwindet dort in der Regel, garantieren lässt es sich nicht.</p>
+      <h3>Ohne automatischen Abgleich</h3><div class="btns"><button class="btn small" data-act="send-file">${icon(TK.canShareFiles() ? 'share' : 'down')}Gruppendatei ${TK.canShareFiles() ? 'senden' : 'speichern'}</button><button class="btn small" data-act="import">${icon('up')}Datei einlesen</button>
+        ${TK.canFolder() && h`<button class="btn small" data-act="sync-folder">${icon('folder')}${folder ? `Mit „${folder}“ abgleichen` : 'Cloud-Ordner verbinden'}</button>`}<button class="btn small quiet" data-act="relays">Server ändern</button></div>
+      <button class="link danger-text" data-act="leave">Gruppe verlassen</button></div></details>`;
   const groupPanel = (g, folder) => {
-    const packs = S.packages.filter((p) => p.groupId === g.id);
-    const care = packs.reduce((n, p) => n + [...p.birds, ...p.anon].filter((b) => b.status === 'pflege').length, 0);
-    return h`<section class="panel group" data-group="${g.id}"><header><h2>${g.name}</h2><button class="btn small" data-act="invite">${icon('plus')}Einladen</button></header>
-      <p>${packs.length ? `${packs.length === 1 ? '1 weitere Pflegestelle' : `${packs.length} weitere Pflegestellen`}, dort ${care === 1 ? 'ist 1 Taube' : `sind ${care} Tauben`} in Pflege.` : 'Noch keine Pakete von anderen Pflegestellen.'}</p>
-      <div class="btns"><button class="btn primary" data-act="send-pack">${icon(TK.canShareFiles() ? 'share' : 'down')}Mein Paket ${TK.canShareFiles() ? 'senden' : 'speichern'}</button><button class="btn" data-act="import">${icon('up')}Paket einlesen</button>
-        ${TK.canFolder() && h`<button class="btn" data-act="sync-folder">${icon('folder')}${folder ? `Mit „${folder}“ abgleichen` : 'Geteilten Ordner verbinden'}</button>`}</div>
-      ${packs.map((p) => h`<div class="member"><h3>${p.senderName}</h3><p class="hint">Stand ${TK.fmtTime(p.createdAt)}${p.anon.length > 0 && `, dazu ${p.anon.length} anonym nur für die Statistik`}</p>
-        ${p.birds.length > 0 && h`<div class="cards small">${p.birds.map((b) => TK.card(b, `#gast-${p.id}.${b.id}`))}</div>`}</div>`)}
-      ${!packs.length && S.birds.some((b) => b.demo) && h`<button class="link" data-act="demo-pack">Mit einem Beispielpaket ausprobieren</button>`}
-      <button class="link danger-text" data-act="leave">Gruppe verlassen</button></section>`;
+    if (g.status === 'draussen') {
+      return h`<section class="panel" data-group="${g.id}"><h2>${g.name}</h2><p>Du gehörst nicht mehr zu dieser Gruppe. Deine geteilten Steckbriefe werden zurückgezogen, deine eigenen Daten hier bleiben unverändert.</p><button class="btn" data-act="forget">Aus der Liste entfernen</button></section>`;
+    }
+    if (g.status === 'wartet') {
+      return h`<section class="panel" data-group="${g.id}"><h2>${g.name}</h2><p>Deine Anfrage ist unterwegs. Sobald eine Admin-Person dich aufnimmt, erscheint die Gruppe hier von selbst.</p>
+        <p class="hint">Dauert es länger, gib kurz Bescheid oder bitte um einen neuen Link. Nach einem Ausschluss gelten alte Links nicht mehr.</p>${syncLine(g)}${moreWays(g, folder)}</section>`;
+    }
+    const st = TK.groupState(g);
+    const admin = TK.canManage(g);
+    const packs = new Map(S.packages.filter((p) => p.groupId === g.id).map((p) => [p.senderId, p]));
+    const people = [...st.members].filter(([pk]) => !packs.get(pk)?.left);
+    const asks = S.asks[g.id] || [];
+    return h`<section class="panel group" data-group="${g.id}"><header><h2>${g.name}</h2>${admin && h`<button class="round" data-act="rename-group" aria-label="Gruppe umbenennen">${icon('edit')}</button>`}</header>${syncLine(g)}
+      ${asks.length > 0 && (admin ? asks.map((a) => h`<div class="ask"><p><b>${a.name}</b> möchte in die Gruppe.${a.known && ' Dieses Gerät wurde schon einmal ausgetragen.'}</p><p class="hint">Nimm nur auf, wen du kennst. Den Namen kann jede Person frei wählen, frag im Zweifel kurz nach.</p>
+        <div class="btns"><button class="btn primary" data-act="accept" data-pk="${a.pk}">Aufnehmen</button><button class="btn" data-act="decline" data-pk="${a.pk}">Ablehnen</button></div></div>`)
+    : h`<p class="hint">${plural(asks.length, 'Eine Person wartet', 'Personen warten')} auf die Aufnahme durch eine Admin-Person.</p>`)}
+      <button class="btn primary" data-act="invite">${icon('plus')}Jemanden einladen</button>
+      <h3>${plural(people.length, '1 Pflegestelle', 'Pflegestellen')}</h3><ul class="people">${people.map(([pk, first]) => {
+    const p = packs.get(pk);
+    const n = p ? p.birds.length + p.anon.length : 0;
+    const name = pk === S.me ? S.settings.memberName : p?.senderName || first;
+    return h`<li><div><b>${name}</b>${pk === S.me && ' (du)'}${roleOf(st, pk) && h`<span class="role">${roleOf(st, pk)}</span>`}<small>${pk === S.me ? 'dieses Gerät' : p ? `${plural(n, '1 Taube', 'Tauben')} geteilt, Stand ${TK.fmtTime(p.createdAt)}` : 'noch nichts geteilt'}</small></div>
+        ${admin && pk !== S.me && h`<button class="btn small" data-act="member" data-pk="${pk}" aria-label="${name} verwalten">Verwalten</button>`}</li>`;
+  })}</ul>
+      ${[...packs.values()].filter((p) => p.birds.length && !p.left).map((p) => h`<div class="member"><h3>Tauben von ${p.senderName}</h3><div class="cards small">${p.birds.map((b) => TK.card(b, `#gast-${p.id}.${b.id}`))}</div></div>`)}
+      ${admin && !g.demoSk && S.birds.some((b) => b.demo) && h`<button class="link" data-act="demo-member">Mit einem Beispielmitglied ausprobieren</button>`}
+      ${moreWays(g, folder)}</section>`;
   };
   TK.views.gruppen = async (el, _, live) => {
     const folders = await Promise.all(S.groups.map((g) => TK.folderName(TK.groupFolderKey(g))));
     if (!live()) return;
     const { full, anon } = TK.shareSets();
-    const hidden = S.birds.length - full.length - anon.length;
+    const hidden = S.birds.filter((b) => !b.demo).length - full.length - anon.length;
+    const opened = TK.$$('.group details[open], [data-group] details[open]').map((d) => d.closest('[data-group]').dataset.group);
     el.innerHTML = frame('gruppen', h`<h1>Gruppen</h1>
-      <p class="lead">Pflegestellen tauschen verschlüsselte Pakete aus, per Messenger oder über einen gemeinsamen Cloud-Ordner. Lesen kann sie nur, wer den Einladungscode hat.</p>
-      <div class="btns"><button class="btn primary" data-act="new-group">${icon('plus')}Gruppe gründen</button><button class="btn" data-act="join-group">${icon('group')}Mit Code beitreten</button></div>
-      <section class="panel"><header><h2>Was du gerade teilst</h2><a class="btn small" href="#privatsphaere">Ändern</a></header>
+      ${!S.groups.length && h`<p class="lead">Behaltet gemeinsam den Überblick: Eine Person gründet die Gruppe und verschickt einen Link. Danach gleichen sich die Geräte von selbst ab, ohne Konto und ohne zentralen Server.</p>`}
+      ${S.groups.map((g, i) => groupPanel(g, folders[i]))}
+      <div class="btns"><button class="btn ${!S.groups.length && 'primary'}" data-act="new-group">${icon('plus')}Gruppe gründen</button><button class="btn" data-act="join-group">${icon('group')}Einladung annehmen</button></div>
+      <section class="panel"><header><h2>Was du teilst</h2><a class="btn small" href="#privatsphaere">Ändern</a></header>
         <ul class="share-sum"><li>${icon('group')}<b>${full.length}</b> mit Steckbrief</li><li>${icon('chart')}<b>${anon.length}</b> nur anonym</li><li>${icon('lock')}<b>${hidden}</b> privat</li></ul>
-        <p class="hint">Gilt für alle deine Gruppen. Es wird nur etwas übertragen, wenn du ein Paket sendest oder abgleichst.</p></section>
-      ${S.groups.map((g, i) => groupPanel(g, folders[i]))}`);
+        <p class="hint">Gilt für alle deine Gruppen. Beispieltauben werden nie geteilt.</p></section>`);
+    TK.$$('[data-group]', el).forEach((p) => { if (opened.includes(p.dataset.group)) p.querySelector('details')?.setAttribute('open', ''); });
+    TK.$$('[data-auto]', el).forEach((x) => x.addEventListener('change', () => run(async () => { await TK.updateGroup(group(x).id, { auto: x.checked }); x.blur(); TK.render(); })));
   };
 
-  const askName = h`<label class="field">Name deiner Pflegestelle (sieht die Gruppe)<input id="g-me" name="me" maxlength="60" value=""></label>`;
-  const nameField = () => (S.settings.memberName ? '' : askName);
-  const saveName = async (fd) => {
-    if (S.settings.memberName) return '';
-    const me = TK.str(fd.get('me'), 60);
-    if (!me) return 'Bitte einen Namen für deine Pflegestelle angeben. Ein Spitzname genügt.';
-    await TK.store.saveSettings({ memberName: me });
+  // Name und Freigabe werden einmal beim Gründen oder Beitreten gefragt
+  const setupFields = () => h`<label class="field">Name deiner Pflegestelle (sieht die Gruppe)<input id="g-me" name="me" maxlength="60" value="${S.settings.memberName}" placeholder="Ein Spitzname genügt"></label>
+    <fieldset><legend>Was soll die Gruppe von deinen Tauben sehen?</legend><div class="levels">${[['gruppe', 'Steckbriefe', 'Mit Stadtteil, aber ohne genaue Fundstelle'], ['statistik', 'Nur anonyme Zahlen', 'Für die gemeinsame Statistik'], ['privat', 'Vorerst nichts', 'Du siehst nur, was andere teilen']].map(([k, l, t]) => h`<label class="level"><input type="radio" name="level" value="${k}" ${k === S.settings.privacy.level && TK.raw('checked')}><span><b>${l}</b><small>${t}</small></span></label>`)}</div></fieldset>
+    <p class="hint">Lässt sich jederzeit ändern, auch für einzelne Tauben. Der Abgleich läuft Ende-zu-Ende-verschlüsselt über öffentliche Server, die nichts davon lesen können.</p>`;
+  const saveSetup = async (fd) => {
+    const memberName = TK.str(fd.get('me'), 60);
+    if (!memberName) return 'Bitte einen Namen für deine Pflegestelle angeben.';
+    const level = fd.get('level');
+    await TK.store.saveSettings({ memberName, ...(level !== S.settings.privacy.level && { privacy: TK.cleanPrivacy({ ...S.settings.privacy, level }) }) });
     return '';
   };
-  const invite = (g) => TK.sheet({
-    title: `In „${g.name}“ einladen`,
-    body: h`<p>Schick diesen Code nur über einen vertrauenswürdigen Weg, etwa Signal oder persönlich. Wer ihn hat, kann alle Pakete der Gruppe lesen.</p>
-      <textarea id="invite" class="code" readonly rows="4" aria-label="Einladungscode">${TK.inviteCode(g)}</textarea><button type="button" class="btn primary" data-act="copy-invite">${icon('copy')}Code kopieren</button>
-      <p class="hint">Ein einzelnes Mitglied lässt sich nicht nachträglich ausschließen. Dafür gründet ihr eine neue Gruppe mit neuem Code.</p>`,
-  });
+  const hosted = () => location.protocol.startsWith('http') && self === top;
+  const inviteText = (g) => (hosted() ? `${location.origin}${location.pathname}#beitritt-${TK.inviteCode(g)}` : `TK2-${TK.inviteCode(g)}`);
+  const qr = (text) => {
+    const q = qrcode(0, 'L');
+    q.addData(text);
+    q.make();
+    const n = q.getModuleCount();
+    let d = '';
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (q.isDark(y, x)) d += `M${x} ${y}h1v1h-1z`;
+    return TK.raw(`<svg class="qr" viewBox="-4 -4 ${n + 8} ${n + 8}" role="img" aria-label="QR-Code der Einladung" shape-rendering="crispEdges"><path d="M-4-4h${n + 8}v${n + 8}h-${n + 8}z" fill="#fff"/><path d="${d}" fill="#111"/></svg>`);
+  };
+  const invite = (g) => {
+    const text = inviteText(g);
+    return TK.sheet({
+      title: `In „${g.name}“ einladen`,
+      body: h`${hosted() && h`<p>Neben dir? Einfach mit der Handykamera scannen.</p>${qr(text)}<p>Woanders? Schick den Link per Messenger.</p>`}
+        ${!hosted() && h`<p>Dieser Code wird unter „Einladung annehmen“ eingefügt. Einen Link zum Antippen und einen QR-Code gibt es, sobald die App unter einer Webadresse läuft.</p>`}
+        <textarea id="invite" class="code" readonly rows="3" aria-label="Einladung">${text}</textarea>
+        <div class="btns">${typeof navigator.share === 'function' && h`<button type="button" class="btn primary" data-act="share-invite">${icon('share')}Senden</button>`}<button type="button" class="btn" data-act="copy-invite">${icon('copy')}Kopieren</button></div>
+        <p class="hint">Der Link allein öffnet nichts: Eine Admin-Person muss jede Anfrage bestätigen.</p>`,
+    });
+  };
+  const joinWith = async (g, fd) => {
+    if (S.groups.some((x) => x.id === g.id && x.status === 'aktiv')) return 'In dieser Gruppe bist du schon.';
+    const err = await saveSetup(fd);
+    if (err) return err;
+    await TK.askToJoin(g);
+    return '';
+  };
+  TK.views.beitritt = (el, code) => {
+    let g;
+    try { g = TK.readInvite(`TK2-${code}`); } catch (e) { el.innerHTML = h`<div class="wrap empty"><h2>Einladung nicht lesbar</h2><p>${e.message}</p><a class="btn" href="#gruppen">Zu den Gruppen</a></div>`; return; }
+    if (S.groups.some((x) => x.id === g.id && x.status === 'aktiv')) { TK.go('gruppen', true); return; }
+    el.innerHTML = h`<form class="wrap narrow" id="join-form" novalidate><div class="brand"><span class="lens" aria-hidden="true"></span><h1>Einladung in „${g.name}“</h1></div>
+      <p class="lead">Der Taubenkodex ist ein Pflegebuch für Taubenpflegestellen. Deine Einträge liegen auf deinem Gerät, ein Konto brauchst du nicht.</p>
+      <section class="panel">${setupFields()}</section><p class="form-error" role="alert"></p><button class="btn primary">Beitritt anfragen</button>
+      <p class="hint">Hast du die App schon auf dem Startbildschirm? Dann öffne sie dort und füge den Link unter Gruppen bei „Einladung annehmen“ ein. Auf dem iPhone haben Browser und installierte App getrennte Speicher.</p></form>`;
+    $('#join-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const err = await joinWith(g, new FormData(e.target)).catch((x) => x.message);
+      if (err) { $('#join-form .form-error').textContent = err; return; }
+      TK.go('gruppen', true);
+    });
+  };
 
-  // Nimmt Gruppenpakete und Backups an, egal von welcher Stelle aus.
+  // Nimmt Gruppendateien und Backups an, egal von welcher Stelle aus.
   TK.importFile = async (file) => {
     const o = TK.parseFile(await file.text());
-    if (o.kind === 'paket') {
-      const { pack, state } = await TK.importPackage(o);
-      TK.toast({ neu: `Paket von ${pack.senderName} eingelesen`, eigen: 'Das ist dein eigenes Paket', alt: `Von ${pack.senderName} ist schon ein gleicher oder neuerer Stand da` }[state]);
-      if (state === 'neu') TK.render();
+    if (o.kind === 'gruppe') {
+      const { g, any } = await TK.importGroupFile(o);
+      TK.toast(any ? `Neues für „${g.name}“ eingelesen` : 'Alles war schon auf dem neuesten Stand');
+      TK.render();
       return;
     }
     let data = o;
@@ -74,8 +150,8 @@
     const ok = await TK.sheet({
       title: 'Backup einspielen', submit: 'Einspielen',
       body: h`<p>${n === 1 ? '1 Taube' : `${n} Tauben`}, gesichert am ${TK.fmtTime(Number(data.createdAt) || 0)}.</p>
-        <div class="levels"><label class="level"><input type="radio" name="mode" value="merge" checked><span><b>Zusammenführen</b><small>Vorhandenes bleibt. Bei derselben Taube gilt der neuere Stand.</small></span></label>
-        <label class="level"><input type="radio" name="mode" value="replace"><span><b>Alles ersetzen</b><small>Löscht zuerst die ${S.birds.length} Tauben auf diesem Gerät.</small></span></label></div>`,
+        <div class="levels"><label class="level"><input type="radio" name="mode" value="merge" checked><span><b>Zusammenführen</b><small>Vorhandenes bleibt. Bei derselben Taube gilt der neuere Stand. Gruppen kommen nicht mit.</small></span></label>
+        <label class="level"><input type="radio" name="mode" value="replace"><span><b>Alles ersetzen</b><small>Löscht zuerst die ${S.birds.length} Tauben auf diesem Gerät. Bringt auch deine Gruppen mit, zum Beispiel aufs neue Handy.</small></span></label></div>`,
       onSubmit: (fd) => { mode = fd.get('mode'); },
     });
     if (!ok) return;
@@ -85,60 +161,105 @@
   };
 
   Object.assign(TK.actions, {
-    'new-group': () => TK.sheet({
-      title: 'Gruppe gründen', submit: 'Gründen',
-      body: h`<label class="field">Name der Gruppe<input id="g-name" name="name" maxlength="60" placeholder="z. B. Stadttauben Nord"></label>${nameField()}`,
-      onSubmit: async (fd) => {
-        const name = TK.str(fd.get('name'), 60);
-        if (!name) return 'Bitte einen Namen angeben.';
-        const err = await saveName(fd);
-        if (err) return err;
-        const g = TK.newGroup(name);
-        await TK.store.write([['groups', 'put', g]]);
-        await TK.store.reload();
-        TK.render();
-        setTimeout(() => invite(g));
-      },
-    }),
-    'join-group': () => TK.sheet({
-      title: 'Gruppe beitreten', submit: 'Beitreten',
-      body: h`<label class="field">Einladungscode<textarea id="g-code" name="code" class="code" rows="4" autocomplete="off" placeholder="TK1.…"></textarea></label>${nameField()}`,
-      onSubmit: async (fd) => {
-        const g = TK.readInvite(fd.get('code'));
-        if (S.groups.some((x) => x.id === g.id)) return 'In dieser Gruppe bist du schon.';
-        const err = await saveName(fd);
-        if (err) return err;
-        await TK.store.write([['groups', 'put', g]]);
-        await TK.store.reload();
-        TK.toast(`Du bist jetzt in „${g.name}“`);
-        TK.render();
-      },
-    }),
+    'new-group': async () => {
+      let g;
+      await TK.sheet({
+        title: 'Gruppe gründen', submit: 'Gründen',
+        body: h`<label class="field">Name der Gruppe<input id="g-name" name="name" maxlength="60" placeholder="z. B. Stadttauben Nord"></label>${setupFields()}`,
+        onSubmit: async (fd) => {
+          const name = TK.str(fd.get('name'), 60);
+          if (!name) return 'Bitte einen Namen für die Gruppe angeben.';
+          const err = await saveSetup(fd);
+          if (err) return err;
+          g = await TK.foundGroup(name);
+        },
+      });
+      if (g) { TK.render(); invite(g); }
+    },
+    'join-group': async () => {
+      if (await TK.sheet({
+        title: 'Einladung annehmen', submit: 'Beitritt anfragen',
+        body: h`<label class="field">Link oder Code aus der Einladung<textarea id="g-code" name="code" class="code" rows="3" autocomplete="off" placeholder="Hier einfügen"></textarea></label>${setupFields()}`,
+        onSubmit: async (fd) => { const err = await joinWith(TK.readInvite(fd.get('code')), fd); if (err) return err; },
+      })) TK.render();
+    },
     invite: (el) => { invite(group(el)); },
     'copy-invite': async () => {
       const t = $('#invite');
-      try { await navigator.clipboard.writeText(t.value); TK.toast('Code kopiert'); } catch { t.select(); TK.toast('Bitte den markierten Code von Hand kopieren'); }
+      try { await navigator.clipboard.writeText(t.value); TK.toast('Einladung kopiert'); } catch { t.select(); TK.toast('Bitte den markierten Text von Hand kopieren'); }
+    },
+    'share-invite': () => run(() => navigator.share({ title: 'Einladung in den Taubenkodex', text: `Komm in unsere Gruppe im Taubenkodex: ${$('#invite').value}` })),
+    accept: (el) => run(async () => {
+      const g = group(el);
+      const a = S.asks[g.id].find((x) => x.pk === el.dataset.pk);
+      await TK.groupAct(g.id, { t: 'aufnahme', m: a.pk, n: a.name });
+      TK.toast(`${a.name} ist jetzt dabei`);
+      TK.render();
+    }),
+    decline: (el) => run(async () => { await TK.declineAsk(group(el).id, el.dataset.pk); TK.render(); }),
+    'demo-member': (el) => run(async () => { await TK.demoMember(group(el).id); TK.render(); }),
+    'rename-group': async (el) => {
+      const g = group(el);
+      if (await TK.sheet({
+        title: 'Gruppe umbenennen', submit: 'Speichern', body: h`<label class="field">Name<input id="g-rename" name="name" maxlength="60" value="${g.name}"></label>`,
+        onSubmit: async (fd) => { const n = TK.str(fd.get('name'), 60); if (!n) return 'Bitte einen Namen angeben.'; await TK.groupAct(g.id, { t: 'name', n }); },
+      })) TK.render();
+    },
+    member: async (el) => {
+      const g = group(el); const { pk } = el.dataset;
+      const st = TK.groupState(g);
+      const name = S.packages.find((p) => p.groupId === g.id && p.senderId === pk)?.senderName || st.members.get(pk);
+      const isAdmin = st.admins.includes(pk);
+      const mayRemove = !isAdmin || st.admins.indexOf(S.me) < st.admins.indexOf(pk);
+      let act = null;
+      await TK.sheet({
+        title: name,
+        body: h`${!isAdmin && h`<div><button type="button" class="btn" data-do="admin">Zur Admin-Person machen</button><p class="hint">Darf dann auch aufnehmen, ausschließen und weitere Admins ernennen.</p></div>`}
+          ${isAdmin && mayRemove && h`<button type="button" class="btn" data-do="kein-admin">Admin-Rechte entziehen</button>`}
+          ${mayRemove ? h`<button type="button" class="btn danger" data-do="ausschluss">Aus der Gruppe ausschließen</button>`
+    : h`<p>${name} ist länger Admin als du. Entziehen oder ausschließen kann nur, wer in der Gruppe früher Admin wurde.</p>`}`,
+        onOpen: (d) => d.addEventListener('click', (e) => { const b = e.target.closest('[data-do]'); if (b) { act = b.dataset.do; d.close(); } }),
+      });
+      if (!act) return;
+      if (act === 'ausschluss' && !await TK.confirm(`${name} ausschließen?`, 'Alles Neue wird ab jetzt mit einem anderen Schlüssel gesichert, und alte Einladungslinks gelten nicht mehr. Was schon auf dem anderen Gerät liegt, lässt sich nicht zurückholen.', 'Ausschließen')) return;
+      await TK.groupAct(g.id, { t: act, m: pk });
+      TK.toast({ admin: `${name} ist jetzt Admin`, 'kein-admin': 'Admin-Rechte entzogen', ausschluss: `${name} ist ausgeschlossen` }[act]);
+      TK.render();
     },
     leave: async (el) => {
       const g = group(el);
-      if (!await TK.confirm(`„${g.name}“ verlassen?`, 'Der Gruppenschlüssel und alle eingelesenen Pakete werden von diesem Gerät gelöscht. Bereits verschickte Pakete bleiben bei den anderen.', 'Verlassen')) return;
-      await TK.store.write([['groups', 'delete', g.id], ['kv', 'delete', TK.groupFolderKey(g)], ...S.packages.filter((p) => p.groupId === g.id).map((p) => ['packages', 'delete', p.id])]);
-      await TK.store.reload();
+      const st = TK.groupState(g);
+      const alone = st?.admins.length === 1 && st.admins[0] === S.me && st.members.size > 1;
+      if (!await TK.confirm(`„${g.name}“ verlassen?`, `${alone ? 'Du bist die einzige Admin-Person. Ohne dich kann niemand mehr aufnehmen oder ausschließen, ernenne besser vorher jemanden. ' : ''}Deine geteilten Steckbriefe werden zurückgezogen. Deine eigenen Tauben bleiben hier erhalten.`, 'Verlassen')) return;
+      const bye = await TK.sayGoodbye(g.id);
+      const told = !bye.length || await TK.sync.farewell(g, bye);
+      if (!told && g.auto && !await TK.confirm('Keine Verbindung', 'Die anderen können gerade nicht informiert werden. Deine geteilten Steckbriefe bleiben dann bei ihnen sichtbar.', 'Trotzdem verlassen')) return;
+      await TK.dropGroup(g.id);
       TK.render();
     },
-    'send-pack': (el) => run(async () => {
+    forget: async (el) => { await TK.dropGroup(group(el).id); TK.render(); },
+    relays: async (el) => {
       const g = group(el);
-      const { full, anon } = TK.shareSets();
-      if (!full.length && !anon.length) throw new Error('Alle deine Tauben sind privat. Gib zuerst unter Privatsphäre etwas frei.');
-      const p = await TK.makePackage(g);
-      if (TK.canShareFiles()) await TK.shareFile(p.name, p.text); else { await TK.saveFile(p.name, p.text); TK.toast('Paket gespeichert'); }
+      if (await TK.sheet({
+        title: 'Server für den Abgleich', submit: 'Speichern',
+        body: h`<label class="field">Eine Adresse pro Zeile<textarea id="g-relays" name="relays" class="code" rows="5">${g.relays.join('\n')}</textarea></label><p class="hint">Alle in der Gruppe brauchen mindestens eine gemeinsame Adresse. Neue Einladungen enthalten deine Liste. Leer lassen für die Voreinstellung.</p>`,
+        onSubmit: async (fd) => {
+          const lines = fd.get('relays').split(/\s+/).filter(Boolean);
+          const relays = TK.cleanRelays(lines);
+          if (lines.length && relays.length !== new Set(lines).size) return 'Adressen müssen mit wss:// beginnen, höchstens acht.';
+          await TK.updateGroup(g.id, { relays });
+        },
+      })) TK.render();
+    },
+    'send-file': (el) => run(async () => {
+      const f = await TK.groupFile(group(el));
+      if (TK.canShareFiles()) await TK.shareFile(f.name, f.text); else { await TK.saveFile(f.name, f.text); TK.toast('Gruppendatei gespeichert'); }
     }),
     'sync-folder': (el) => run(async () => {
       const r = await TK.syncGroupFolder(group(el));
-      TK.toast(`Mit „${r.dir}“ abgeglichen, ${r.fresh === 1 ? '1 neues Paket' : `${r.fresh} neue Pakete`}`);
+      TK.toast(`Mit „${r.dir}“ abgeglichen, ${r.fresh ? 'es gab Neues' : 'nichts Neues'}`);
       TK.render();
     }),
-    'demo-pack': (el) => run(async () => { await TK.importPackage(await TK.demoPackage(group(el))); TK.render(); }),
     import: () => run(async () => { const file = await TK.pickFile(); if (file) await TK.importFile(file); }),
   });
 
@@ -170,12 +291,12 @@
     el.innerHTML = frame('backup', h`<h1>Backup</h1>
       <p class="lead">${lastBackup ? `Zuletzt gesichert: ${TK.fmtTime(lastBackup)}.` : 'Noch nie gesichert.'} Alles liegt nur in diesem Browser. Geht das Gerät verloren oder werden Browserdaten gelöscht, hilft nur ein Backup.</p>
       <section class="panel"><h2>Jetzt sichern</h2><label class="field">Passwort (empfohlen, vor allem für Cloud-Speicher)<input id="b-pass" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Leer lassen für ein offenes Backup"></label>
-        <p class="hint">Das Passwort wird nirgends gespeichert. Ohne es lässt sich das Backup nicht mehr öffnen. Ein offenes Backup enthält auch Fundorte und Gruppenschlüssel im Klartext.</p>
+        <p class="hint">Das Passwort wird nirgends gespeichert. Ohne es lässt sich das Backup nicht mehr öffnen. Ein offenes Backup enthält auch Fundorte und die Schlüssel deiner Gruppen im Klartext.</p>
         <div class="btns"><button class="btn primary" data-act="b-save">${icon('down')}Herunterladen</button>
           ${TK.canShareFiles() && h`<button class="btn" data-act="b-share">${icon('share')}Teilen oder in Cloud-App ablegen</button>`}
           ${TK.canFolder() && h`<button class="btn" data-act="b-folder">${icon('folder')}${folder ? `In „${folder}“ sichern` : 'In Ordner sichern'}</button>`}
           ${TK.canFolder() && folder && h`<button class="btn quiet" data-act="b-folder" data-pick="1">Anderer Ordner</button>`}</div></section>
-      <section class="panel"><h2>Wiederherstellen</h2><p>Liest Backups und Gruppenpakete. Vor dem Einspielen siehst du, was drin ist.</p><button class="btn" data-act="import">${icon('up')}Datei auswählen</button></section>
+      <section class="panel"><h2>Wiederherstellen</h2><p>Liest Backups und Gruppendateien. Vor dem Einspielen siehst du, was drin ist.</p><button class="btn" data-act="import">${icon('up')}Datei auswählen</button></section>
       <section class="panel"><h2>Cloud-Speicher</h2>
         <h3>Dropbox, OneDrive, iCloud, Nextcloud</h3><p>Am Smartphone das Backup über „Teilen“ in der Cloud-App ablegen. Am Computer den synchronisierten Ordner des Anbieters als Sicherungsordner wählen${TK.canFolder() ? '' : ' (geht in Chrome und Edge) oder die Datei dort speichern'}.</p>
         <h3>Google Drive direkt</h3><p>${driveClientId ? 'Verbunden über deine eigene Client-ID. Die App sieht nur Dateien, die sie selbst angelegt hat.' : 'Vorbereitet, braucht einmalig eine eigene Google-OAuth-Client-ID. Die Schritte stehen in der README.'}</p>
@@ -204,10 +325,11 @@
     'd-down': busy(async () => { const text = await TK.driveLatest(); await TK.importFile(new Blob([text])); }),
     wipe: async () => {
       if (!await TK.confirm('Wirklich alles löschen?', 'Das lässt sich nicht rückgängig machen. Ohne Backup sind alle Einträge verloren.', 'Alles löschen')) return;
-      await TK.store.write(['birds', 'photos', 'groups', 'packages', 'kv'].map((s) => [s, 'clear']));
+      await TK.store.write(['birds', 'photos', 'groups', 'events', 'kv'].map((s) => [s, 'clear']));
       S.settings = null;
       await TK.store.reload();
       await TK.store.saveSettings({ seeded: true });
+      await TK.loadGroups();
       TK.toast('Alle Daten gelöscht');
       TK.go('kodex');
     },

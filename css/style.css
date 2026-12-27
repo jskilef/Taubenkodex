@@ -282,3 +282,20 @@ form#privacy-form { display: grid; gap: 16px; }
   .wrap { padding-inline: 28px; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+/* Gruppenverwaltung */
+.sync { display: flex; align-items: center; gap: 9px; font-size: 14px; color: var(--soft); }
+.sync::before { content: ''; width: 10px; height: 10px; flex: none; border-radius: 50%; border: 2px solid var(--soft); }
+.sync.on::before { background: var(--entlassen); border-color: var(--entlassen); }
+.ask { display: grid; gap: 10px; padding: 16px; border-radius: 14px; background: color-mix(in srgb, var(--accent) 14%, var(--card)); }
+.people li { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 60px; padding: 8px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.people li:first-child { border: 0; }
+.people small { display: block; line-height: 1.35; }
+.people .btn { flex: none; }
+.role { margin-left: 8px; padding: 1px 9px; border-radius: 9px; background: var(--btn); font-size: 13px; }
+.more { display: grid; gap: 12px; padding-top: 4px; }
+.more .link { justify-self: start; }
+.qr { display: block; width: min(260px, 100%); margin: auto; border-radius: 14px; }
+.sheet-body .btns .btn { flex: 1 1 auto; }
+#nav a { position: relative; }
+#nav .dot::after { content: ''; position: absolute; top: 9px; left: calc(50% + 11px); width: 11px; height: 11px; border-radius: 50%; background: var(--accent); }

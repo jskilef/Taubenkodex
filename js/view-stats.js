@@ -9,7 +9,7 @@
     // Eigene Tauben zählen in der Gruppe nur so, wie sie geteilt werden.
     const { full, anon } = TK.shareSets();
     return [...full.map(TK.cleanBird), ...anon.map(TK.cleanAnon),
-      ...S.packages.filter((p) => p.groupId === scope).flatMap((p) => [...p.birds, ...p.anon])];
+      ...S.packages.filter((p) => p.groupId === scope).flatMap((p) => (p.left ? [] : [...p.birds, ...p.anon]))];
   };
   const pct = (x) => `${TK.num(x * 100)} %`;
   const taube = (n) => (n === 1 ? '1 Taube' : `${n} Tauben`);
@@ -33,7 +33,7 @@
   const table = (head, rows) => h`<details><summary>Als Tabelle</summary><table><thead><tr>${head.map((x) => h`<th>${x}</th>`)}</tr></thead><tbody>${rows.map((r) => h`<tr>${r.map((c) => h`<td>${c}</td>`)}</tr>`)}</tbody></table></details>`;
 
   TK.views.statistik = (el) => {
-    if (f.scope && !S.groups.some((g) => g.id === f.scope)) f.scope = '';
+    if (f.scope && !S.groups.some((g) => g.id === f.scope && g.status === 'aktiv')) f.scope = '';
     const birds = birdsFor(f.scope);
     const years = [...new Set(birds.map((b) => b.intakeDate.slice(0, 4)))].sort().reverse();
     if (f.year && !years.includes(f.year)) f.year = f.month = '';
@@ -41,7 +41,7 @@
     const period = f.year ? (f.month ? `${TK.MONTHS[f.month - 1]} ${f.year}` : f.year) : 'Gesamter Zeitraum';
     el.innerHTML = h`<div class="wrap stats"><h1>Statistik</h1>
       <div class="filters">
-        ${S.groups.length > 0 && h`<label class="field">Daten<select id="s-scope" data-f="scope"><option value="">Meine Tauben</option>${S.groups.map((g) => h`<option value="${g.id}" ${sel(f.scope, g.id)}>Gruppe ${g.name}</option>`)}</select></label>`}
+        ${S.groups.some((g) => g.status === 'aktiv') && h`<label class="field">Daten<select id="s-scope" data-f="scope"><option value="">Meine Tauben</option>${S.groups.filter((g) => g.status === 'aktiv').map((g) => h`<option value="${g.id}" ${sel(f.scope, g.id)}>Gruppe ${g.name}</option>`)}</select></label>`}
         <label class="field">Jahr<select id="s-year" data-f="year"><option value="">Alle Jahre</option>${years.map((y) => h`<option ${sel(f.year, y)}>${y}</option>`)}</select></label>
         <label class="field">Monat<select id="s-month" data-f="month" ${!f.year && raw('disabled')}><option value="">Ganzes Jahr</option>${TK.MONTHS.map((m, i) => { const v = String(i + 1).padStart(2, '0'); return h`<option value="${v}" ${sel(f.month, v)}>${m}</option>`; })}</select></label></div>
       <div class="kpis">

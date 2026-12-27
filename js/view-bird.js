@@ -57,7 +57,7 @@
     : h`<button class="btn" data-act="reopen">${icon('house')}Wieder in Pflege</button>`}
           <a class="btn primary" href="#bearbeiten-${b.id}">${icon('edit')}Bearbeiten</a></div></div>
       <div class="facts">${TK.sheetBody(b, true)}
-        ${section('Privatsphäre', h`<p class="with-icon">${icon(TK.LEVELS[p.level].icon)}<span><b>${TK.LEVELS[p.level].label}</b><br><small>${b.privacy ? 'Eigene Einstellung für diese Taube' : 'Folgt deinem Profil-Standard'}</small></span></p>`,
+        ${section('Privatsphäre', h`${b.demo && h`<p class="hint">Beispieltauben werden nie geteilt.</p>`}<p class="with-icon">${icon(TK.LEVELS[p.level].icon)}<span><b>${TK.LEVELS[p.level].label}</b><br><small>${b.privacy ? 'Eigene Einstellung für diese Taube' : 'Folgt deinem Profil-Standard'}</small></span></p>`,
     h`<button class="btn small" data-act="preview-share">${icon('eye')}Vorschau</button>`)}
         <button class="btn quiet danger-text" data-act="delete-bird">${icon('trash')}Taube löschen</button></div></div>`;
   };
@@ -65,7 +65,7 @@
   TK.views.gast = (el, pid, id) => {
     const pack = S.packages.find((p) => p.id === pid);
     const b = pack?.birds.find((x) => x.id === id);
-    if (!b) { el.innerHTML = h`<div class="wrap empty"><h2>Dieser Steckbrief ist nicht mehr im Paket</h2><a class="btn" href="#gruppen">Zu den Gruppen</a></div>`; return; }
+    if (!b) { el.innerHTML = h`<div class="wrap empty"><h2>Dieser Steckbrief wird nicht mehr geteilt</h2><a class="btn" href="#gruppen">Zu den Gruppen</a></div>`; return; }
     el.innerHTML = h`<div class="wrap detail"><div class="topbar"><a class="round" href="#gruppen" aria-label="Zurück zu den Gruppen">${icon('back')}</a><span class="grow">Geteilt von ${pack.senderName}, Stand ${TK.fmtTime(pack.createdAt)}</span></div>
       <div class="portrait"><div class="art">${TK.portrait(b)}<span class="nr">${TK.nr(b.nr)}</span></div><div class="title"><h1>${TK.birdName(b)}</h1>${TK.badge(b.status)}</div></div>
       <div class="facts">${TK.sheetBody(b, false)}</div></div>`;
@@ -142,7 +142,7 @@
       const a = TK.anonView(b);
       TK.sheet({
         title: 'Das sehen andere in der Gruppe',
-        body: p.level === 'privat' ? h`<p>Nichts. Diese Taube wird in keinem Gruppenpaket mitgeschickt.</p>`
+        body: p.level === 'privat' ? h`<p>Nichts. Diese Taube wird mit keiner Gruppe geteilt.</p>`
           : p.level === 'statistik' ? h`<p>Nur diese Werte, ohne Bezug zur Taube:</p><dl>${row('Aufnahmemonat', `${TK.MONTHS[a.month.slice(5) - 1]} ${a.month.slice(0, 4)}`)}${row('Alter', TK.AGES[a.ageClass])}${row('Status', TK.STATUS[a.status].label)}${row('Pflegedauer', a.careDays == null ? 'unbekannt' : TK.nDays(a.careDays))}${row('Befunde', a.tags.join(', ') || 'keine')}</dl>`
             : h`<div class="mini-portrait">${TK.portrait(TK.cleanBird(v))}<div><b>${TK.nr(v.nr)} ${TK.birdName(v)}</b><br>${TK.badge(v.status)}</div></div>${TK.sheetBody(TK.cleanBird(v), false)}`,
       });
