@@ -1,7 +1,7 @@
 // Offline-Modus: erst Netz (damit Updates ankommen), bei Ausfall oder langsamer Verbindung der Cache.
-const CACHE = 'taubenkodex-v7';
+const CACHE = 'taubenkodex-v8';
 const FILES = ['./', 'index.html', 'css/style.css', 'fonts/rubik.woff2', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png', 'vendor/noble.js', 'vendor/qrcode.js',
-  ...['util', 'model', 'store', 'groups', 'relay', 'vault', 'images', 'view-kodex', 'view-bird', 'view-stats', 'view-share', 'app'].map((f) => `js/${f}.js`)];
+  ...['util', 'model', 'store', 'groups', 'relay', 'vault', 'config', 'cloud', 'autobackup', 'images', 'view-kodex', 'view-bird', 'view-stats', 'view-share', 'app'].map((f) => `js/${f}.js`)];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting()));
@@ -15,7 +15,7 @@ self.addEventListener('fetch', (e) => {
     const cache = await caches.open(CACHE);
     const cached = await cache.match(e.request, { ignoreSearch: true });
     const net = fetch(e.request, { cache: 'no-cache' }).then((r) => {
-      if (r.ok) e.waitUntil(cache.put(e.request, r.clone()));
+      if (r.ok && !new URL(e.request.url).search) e.waitUntil(cache.put(e.request, r.clone()));
       return r;
     });
     if (!cached) return net;

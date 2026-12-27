@@ -335,3 +335,13 @@ form#privacy-form { display: grid; gap: 16px; }
 .sums b { font-size: 32px; line-height: 1.15; }
 .sums span { font-size: 15px; color: var(--soft); }
 .group > .btn { justify-self: start; }
+
+/* Automatisches Backup */
+.clouds { display: grid; gap: 10px; }
+.cloud { display: flex; align-items: center; gap: 14px; min-height: 60px; padding: 10px 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--sunk); color: var(--ink); text-align: left; }
+.cloud span { display: grid; }
+.cloud b { font-weight: 600; }
+.cloud small { font-size: 14px; color: var(--soft); }
+.cloud:disabled { background: none; border-style: dashed; cursor: default; }
+.check { display: flex; align-items: center; gap: 12px; min-height: 44px; }
+.check input { width: 22px; height: 22px; flex: none; accent-color: var(--blue); }

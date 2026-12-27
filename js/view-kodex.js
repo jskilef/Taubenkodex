@@ -52,7 +52,9 @@
     const n = (s) => S.birds.filter((b) => b.status === s).length;
     const real = S.birds.filter((b) => !b.demo).length;
     const { remindDays, lastBackup } = S.settings;
-    const due = real > 0 && remindDays > 0 && Date.now() - lastBackup > remindDays * 864e5;
+    const auto = S.auto?.ready ? S.auto : null;
+    const stuck = auto && auto.pending && (auto.need || auto.error) && Date.now() - auto.last > 20 * 36e5;
+    const due = !auto && real > 0 && remindDays > 0 && Date.now() - lastBackup > remindDays * 864e5;
     const treated = pool().filter((b) => b.meds.some(TK.medActive)).length;
     el.innerHTML = h`<header class="hero"><div class="wrap">
         <div class="brand"><span class="lens" aria-hidden="true"></span><div><h1>${home === 'pflege' ? 'Taubenkodex' : 'Gesamter Kodex'}</h1>
@@ -65,6 +67,7 @@
         <div class="searchbar"><label class="search">${icon('search')}<span class="sr">Suche</span><input id="q" type="search" placeholder="Name, Nummer, Ort, Befund" value="${f.q}" autocomplete="off"></label>
           <button class="round" id="filter-btn" data-act="filter" aria-label="Filter und Sortierung">${icon('filter')}</button></div>
         ${!S.persistent && h`<p class="note warn">Dieser Browser erlaubt gerade keine dauerhafte Speicherung. Deine Einträge gehen beim Schließen verloren. Bitte den privaten Modus verlassen oder ein Backup sichern.</p>`}
+        ${stuck && h`<p class="note">${auto.need ? `${TK.PROVIDERS[auto.provider].label} braucht kurz deine Bestätigung, damit das Backup weiterläuft.` : `Das automatische Backup hängt: ${auto.error}`} ${auto.need ? h`<button class="link" data-act="cloud-again">Jetzt bestätigen</button>` : h`<a href="#backup">Ansehen</a>`}</p>`}
         ${due && h`<p class="note">${lastBackup ? `Letztes Backup: ${TK.fmtTime(lastBackup)}.` : 'Deine Daten liegen nur auf diesem Gerät und sind noch nicht gesichert.'} <a href="#backup">Jetzt sichern</a></p>`}
         ${S.birds.some((b) => b.demo) && h`<p class="note">Zum Ausprobieren sind Beispieltauben angelegt. <button class="link" data-act="remove-demo">Beispiele entfernen</button></p>`}
         <p id="count" class="count" aria-live="polite"></p><div id="results"></div></div>`;

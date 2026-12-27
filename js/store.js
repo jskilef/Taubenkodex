@@ -75,7 +75,7 @@
   };
   Object.assign(TK, { cleanSettings, cleanPackage });
 
-  const S = TK.state = { birds: [], groups: [], packages: [], asks: {}, me: '', settings: null, persistent: true };
+  const S = TK.state = { birds: [], groups: [], packages: [], asks: {}, me: '', settings: null, auto: null, persistent: true };
   const urls = new Map(); // photoId -> { full, thumb } Objekt-URLs
 
   // Freigegebenes in den Gruppen nachziehen
@@ -113,6 +113,7 @@
         const p = await get('photos', id);
         if (p) urls.set(id, { full: URL.createObjectURL(p.full), thumb: URL.createObjectURL(p.thumb) });
       }
+      TK.onStore?.();
     },
     bird: (id) => S.birds.find((b) => b.id === id),
     nextNr: () => S.birds.reduce((m, b) => Math.max(m, b.nr), 0) + 1,

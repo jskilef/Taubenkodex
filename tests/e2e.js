@@ -1,5 +1,5 @@
-// End-to-End-Test im echten Browser. Aufruf: node tests/e2e.js [allein|zahlen|gruppen] (braucht Playwright mit Chromium)
-// Teile: allein (Pflegebuch), zahlen (Gruppenstatistik), gruppen (Admins, Abgleich und die zurückgestellten
+// End-to-End-Test im echten Browser. Aufruf: node tests/e2e.js [allein|cloud|zahlen|gruppen] (braucht Playwright mit Chromium)
+// Teile: allein (Pflegebuch), cloud (automatisches Backup), zahlen (Gruppenstatistik), gruppen (Admins, Abgleich und die zurückgestellten
 // Steckbriefe, dafür schaltet der Testserver die Funktion ein). Ohne Angabe laufen alle gleichzeitig.
 const { chromium } = require('playwright');
 const http = require('http');
@@ -11,7 +11,7 @@ const assert = require('assert');
 const PART = process.argv[2];
 if (!PART) {
   const { spawn } = require('child_process');
-  const runs = ['allein', 'zahlen', 'gruppen'].map((p) => new Promise((r) => {
+  const runs = ['allein', 'cloud', 'zahlen', 'gruppen'].map((p) => new Promise((r) => {
     let out = '';
     const c = spawn(process.execPath, [__filename, p]);
     c.stdout.on('data', (x) => { out += x; }); c.stderr.on('data', (x) => { out += x; });
@@ -25,7 +25,7 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
 const server = http.createServer((q, r) => {
   const f = path.join(ROOT, q.url.split('?')[0].replace(/\/$/, '/index.html'));
   if (!f.startsWith(ROOT) || !fs.existsSync(f)) { r.writeHead(404).end(); return; }
-  r.writeHead(200, { 'Content-Type': TYPES[path.extname(f)] || 'application/octet-stream' }).end(PART === 'gruppen' && f.endsWith('model.js') ? fs.readFileSync(f, 'utf8').replace('steckbriefe: false', 'steckbriefe: true') : fs.readFileSync(f));
+  r.writeHead(200, { 'Content-Type': TYPES[path.extname(f)] || 'application/octet-stream' }).end(PART === 'gruppen' && f.endsWith('model.js') ? fs.readFileSync(f, 'utf8').replace('steckbriefe: false', 'steckbriefe: true') : PART === 'cloud' && f.endsWith('config.js') ? "TK.CLOUD_IDS = { dropbox: 'dbx', google: 'goo', onedrive: 'one' };" : fs.readFileSync(f));
 });
 
 // Nachgebautes Nostr-Relay (NIP-01, ersetzbare Ereignisse) je Adresse
@@ -272,24 +272,6 @@ if (PART) (async () => {
     assert.equal(r.ok[0], r.same); assert.equal(r.kaputt, null);
   });
 
-  await step('Google Drive (simuliert): hochladen und zurückholen', async () => {
-    let stored = ''; let meta = '';
-    await b.context().route('https://accounts.google.com/gsi/client', (r) => r.fulfill({ contentType: 'text/javascript', body: 'window.google={accounts:{oauth2:{initTokenClient:(o)=>({requestAccessToken:()=>o.callback({access_token:"T",expires_in:3600})})}}}' }));
-    const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': '*', 'Access-Control-Expose-Headers': 'Location' };
-    await b.context().route('https://www.googleapis.com/**', (r) => {
-      const q = r.request(); const u = q.url();
-      if (q.method() === 'POST') { meta = q.postData(); return r.fulfill({ headers: { ...cors, Location: 'https://www.googleapis.com/upload/session' } }); }
-      if (q.method() === 'PUT') { stored = q.postDataBuffer(); return r.fulfill({ headers: cors, json: {} }); }
-      if (u.includes('alt=media')) return r.fulfill({ headers: cors, body: stored });
-      return r.fulfill({ headers: cors, json: { files: [{ id: '1', name: 'x' }] } });
-    });
-    await go(b, 'backup');
-    await b.click('[data-act=d-setup]'); await b.fill('#d-id', '123-abc.apps.googleusercontent.com'); await sheet(b, 'Speichern'); await gone(b);
-    await b.click('[data-act=d-up]'); await b.waitForSelector('#toast.show:has-text("Google Drive gesichert")');
-    assert.match(meta, /taubenkodex-backup/); assert(stored.length > 1000);
-    await b.click('[data-act=d-down]'); await b.waitForSelector('[name=mode]', { state: 'attached' }); await sheet(b, 'Abbrechen'); await gone(b);
-  });
-
   await step('Offline nutzbar über Service Worker', async () => {
     await a.evaluate(() => navigator.serviceWorker.ready); await a.waitForTimeout(500);
     await a.context().setOffline(true); await go(a, 'kodex'); await a.reload(); await a.waitForSelector('.card'); assert.equal(await a.locator('.card').count(), 4);
@@ -311,6 +293,161 @@ if (PART) (async () => {
     for (const r of ['pflege', 'kodex', 'neu', 'statistik', 'gruppen', 'privatsphaere', 'backup']) { await go(s, r); assert.equal(await s.evaluate(() => document.documentElement.scrollWidth), 360, r); }
   });
 
+  } else if (PART === 'cloud') {
+  // Nachgebaute Anbieter: prüfen Anmeldung (PKCE, state) und Schlüssel, Dateien liegen je Anbieter in einer Map
+  const crypto = require('crypto');
+  const disks = { dropbox: new Map(), google: new Map(), onedrive: new Map() };
+  const valid = { dropbox: new Set(), google: new Set(), onedrive: new Set() }; const refresh = { dropbox: new Set(), onedrive: new Set() };
+  const log = []; const codes = new Map(); let n = 0; let down = false; let deny = false;
+  const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, content-type, dropbox-api-arg', 'Access-Control-Allow-Methods': '*', 'Access-Control-Expose-Headers': 'Location' };
+  const cloud = async (p) => {
+    const c = p.context();
+    const on = (url, fn) => c.route(url, async (rt) => {
+      const q = rt.request();
+      if (q.method() === 'OPTIONS') return rt.fulfill({ status: 204, headers: cors });
+      if (down) return rt.abort();
+      const x = await fn(q, new URL(q.url())) || {};
+      return rt.fulfill({ status: x.status || 200, headers: { ...cors, ...x.headers }, ...(x.body !== undefined ? { body: x.body } : { json: x.json ?? {} }) });
+    });
+    const auth = (url, who) => c.route(url, (rt) => {
+      const u = new URL(rt.request().url()); const g = (k) => u.searchParams.get(k);
+      assert.equal(g('redirect_uri'), URL_);
+      let to = `${g('redirect_uri')}?error=access_denied&state=${g('state')}`;
+      if (!deny && who === 'google') { const t = `G${++n}`; valid.google.add(t); to = `${g('redirect_uri')}#access_token=${t}&expires_in=3600&scope=${encodeURIComponent(g('scope'))}&state=${g('state')}`; }
+      else if (!deny) { assert.equal(g('code_challenge_method'), 'S256'); const k = `C${++n}`; codes.set(k, g('code_challenge')); to = `${g('redirect_uri')}?code=${k}&state=${g('state')}`; }
+      return rt.fulfill({ contentType: 'text/html', body: `<script>location.replace(${JSON.stringify(to)})</script>` });
+    });
+    const token = (url, who) => on(url, (q) => {
+      const f = new URLSearchParams(q.postData());
+      if (f.get('grant_type') === 'refresh_token') { if (!refresh[who].has(f.get('refresh_token'))) return { status: 400, json: { error: 'invalid_grant' } }; } else {
+        assert.equal(crypto.createHash('sha256').update(f.get('code_verifier')).digest('base64url'), codes.get(f.get('code')));
+      }
+      const t = `A${++n}`; const r = `R${n}`; valid[who].add(t); refresh[who].add(r);
+      return { json: { access_token: t, expires_in: 3600, refresh_token: r } };
+    });
+    const need = (who, fn) => (q, u) => (valid[who].has((q.headers().authorization || '').slice(7)) ? fn(q, u, disks[who]) : { status: 401 });
+    const put = (d, name, q) => { d.set(name, q.postDataBuffer().toString()); log.push(name); };
+    await auth('https://www.dropbox.com/oauth2/authorize*', 'dropbox'); await token('https://api.dropboxapi.com/oauth2/token', 'dropbox');
+    await on('https://api.dropboxapi.com/2/**', need('dropbox', (q, u, d) => {
+      if (u.pathname.endsWith('delete_v2')) { d.delete(q.postDataJSON().path.slice(1)); return {}; }
+      const all = [...d.keys()].map((name) => ({ '.tag': 'file', name })); const more = !u.pathname.endsWith('continue');
+      return { json: { entries: more ? all.slice(0, 1) : all.slice(1), has_more: more, cursor: 'x' } };
+    }));
+    await on('https://content.dropboxapi.com/2/**', need('dropbox', (q, u, d) => {
+      const name = JSON.parse(q.headers()['dropbox-api-arg']).path.slice(1);
+      if (u.pathname.endsWith('download')) return { body: d.get(name) };
+      put(d, name, q); return {};
+    }));
+    await auth('https://accounts.google.com/o/oauth2/**', 'google');
+    await on('https://www.googleapis.com/**', need('google', (q, u, d) => {
+      const m = q.method(); const nm = decodeURIComponent(u.pathname.split('/').pop());
+      if (m === 'PUT') { put(d, u.searchParams.get('n'), q); return { json: { id: u.searchParams.get('n') } }; }
+      if (u.pathname.startsWith('/upload')) return { headers: { Location: `https://www.googleapis.com/upload/session?n=${m === 'PATCH' ? nm : q.postDataJSON().name}` } };
+      if (m === 'POST') { d.set('ORDNER', q.postDataJSON().name); return { json: { id: 'ORDNER' } }; }
+      if (m === 'DELETE') { d.delete(nm); return { status: 204, body: '' }; }
+      if (u.searchParams.get('alt')) return { body: d.get(nm) };
+      const dirs = u.searchParams.get('q').startsWith('mimeType');
+      return { json: { files: [...d.keys()].filter((x) => (x === 'ORDNER') === dirs).map((x) => ({ id: x, name: x })) } };
+    }));
+    await auth('https://login.microsoftonline.com/common/oauth2/v2.0/authorize*', 'onedrive'); await token('https://login.microsoftonline.com/common/oauth2/v2.0/token', 'onedrive');
+    await on('https://graph.microsoft.com/**', need('onedrive', (q, u, d) => {
+      if (u.pathname.endsWith('/children')) return { json: { value: [...d.keys()].map((name) => ({ name, file: {} })) } };
+      const name = u.pathname.split(':/')[1].replace(/:$/, '');
+      if (q.method() === 'PUT') { put(d, decodeURIComponent(name.replace(/:\/content$/, '')), q); return {}; }
+      if (q.method() === 'DELETE') { d.delete(name); return { status: 204, body: '' }; }
+      return { json: { '@microsoft.graph.downloadUrl': `https://x.1drv.com/${name}` } };
+    }));
+    await on('https://x.1drv.com/**', (q, u) => { assert(!q.headers().authorization); return { body: disks.onedrive.get(u.pathname.slice(1)) }; });
+    return p;
+  };
+  const connect = async (p, who, pass) => {
+    await go(p, 'backup'); await p.click(`[data-p=${who}]`);
+    if (pass !== undefined) { await p.waitForSelector('#c-pass'); if (pass) await p.fill('#c-pass', pass); else await p.locator('dialog .check').click(); await sheet(p, 'Fertig'); await gone(p); await p.waitForSelector('#toast.show:has-text("Eingerichtet")'); }
+  };
+  const names = (d) => [...d.keys()].filter((x) => x !== 'ORDNER').sort();
+  await cloud(a);
+
+  await step('Dropbox: verbinden, verschlüsselt sichern, danach von allein', async () => {
+    const d = disks.dropbox;
+    await connect(a, 'dropbox', 'gurr gurr');
+    assert.equal(a.url(), `${URL_}#backup`); // kein Code in der Adresszeile
+    assert.equal(names(d).length, 2); assert(names(d).some((x) => x.includes('-foto-')));
+    assert.doesNotMatch([...d.values()].join(''), /Geheimgasse|Frieda|data:image/);
+    await a.waitForSelector('text=Alles gesichert');
+    if (process.env.SHOTS) await a.screenshot({ path: `${process.env.SHOTS}/c1.png`, fullPage: true });
+    log.length = 0;
+    await a.evaluate(() => TK.store.saveBird({ ...TK.state.birds.find((x) => x.photoId), notes: 'neu' }));
+    await a.waitForFunction(() => !TK.state.auto.pending && TK.state.auto.last > Date.now() - 4000, null, { timeout: 20000 });
+    for (let i = 0; i < 100 && !log.length; i++) await a.waitForTimeout(150);
+    assert.equal(log.length, 1); assert.doesNotMatch(log[0], /foto/); // Foto nicht noch einmal
+    await a.evaluate(() => TK.auto.run()); assert.equal(log.length, 1); // unverändert: nichts zu tun
+  });
+  await step('Zugang erneuert sich selbst, Ausfall wird nachgeholt, Widerruf bittet um Bestätigung', async () => {
+    const edit = (x) => a.evaluate((y) => TK.store.saveBird({ ...TK.state.birds.find((z) => z.photoId), notes: y }), x);
+    valid.dropbox.clear(); log.length = 0; await edit('zwei'); await a.evaluate(() => TK.auto.run()); assert.equal(log.length, 1);
+    down = true; await edit('drei'); assert.equal(await a.evaluate(() => TK.auto.run()), false);
+    assert.match(await a.evaluate(() => TK.state.auto.error), /Keine Verbindung/);
+    down = false; await a.evaluate(() => TK.auto.run()); assert.equal(await a.evaluate(() => TK.state.auto.error), ''); assert.equal(log.length, 2);
+    valid.dropbox.clear(); refresh.dropbox.clear(); await edit('vier'); await a.evaluate(() => TK.auto.run());
+    assert.equal(await a.evaluate(() => TK.state.auto.need), true);
+    await go(a, 'kodex'); assert.equal(await a.locator('[data-act=cloud-again]').count(), 0); // erst nach 20 Stunden stören
+    await a.evaluate(() => { TK.state.auto.last -= 864e5; TK.render(); }); await a.click('[data-act=cloud-again]');
+    await a.waitForSelector('#toast.show:has-text("alles gesichert")'); assert.equal(await a.evaluate(() => location.hash), '#kodex'); assert.equal(log.length, 3);
+  });
+  await step('Neues Gerät: verbinden, Backup mit Foto holen, eigene Stände daneben', async () => {
+    const e = await cloud(await device()); await connect(e, 'dropbox');
+    await e.waitForSelector('#c-version', { state: 'attached' }); await sheet(e, 'Weiter');
+    await e.fill('#b-unlock', 'gurr gurr'); await sheet(e, 'Entsperren'); await e.waitForSelector('[name=mode]', { state: 'attached' });
+    await e.locator('.level', { hasText: 'Zusammenführen' }).click(); await sheet(e, 'Einspielen');
+    await e.waitForSelector('#c-pass'); await e.fill('#c-pass', 'kurz'); await sheet(e, 'Fertig'); await e.waitForSelector('text=mindestens 8 Zeichen eingeben');
+    await e.fill('#c-pass', 'anderes passwort'); await sheet(e, 'Fertig'); await gone(e);
+    assert.deepEqual(await e.evaluate(async () => { const x = TK.state.birds.find((y) => y.photoId); return [x.notes, (await TK.store.get('photos', x.photoId)).full.size > 1000]; }), ['vier', true]);
+    await e.waitForFunction(() => TK.state.auto.last); assert.equal(names(disks.dropbox).length, 4);
+    await e.context().close();
+  });
+  await step('Aufräumen: Stände gestaffelt, Fotos erst wenn unbenutzt, Fremdes nie', async () => {
+    const d = disks.dropbox; const me = await a.evaluate(() => TK.state.me.slice(0, 8)); const day = (i) => a.evaluate((x) => TK.daysAgo(x), i);
+    for (const i of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 45, 400]) d.set(`taubenkodex-${me}-${await day(i)}.json`, 'alt');
+    d.set('taubenkodex-ffffffff-2020-01-01.json', 'fremd'); d.set('urlaub.txt', 'privat'); d.set(`taubenkodex-${me}-foto-weg-offen.json`, 'x'); d.set(`taubenkodex-${me}-foto-neu-offen.json`, 'x');
+    await a.evaluate(async (m) => { const r = await TK.store.get('kv', 'auto'); r.gone = { [`taubenkodex-${m}-foto-weg-offen.json`]: '2019-01-01' }; await TK.store.write([['kv', 'put', r]]); await TK.auto.run(true); }, me);
+    assert(d.has('taubenkodex-ffffffff-2020-01-01.json') && d.has('urlaub.txt') && d.has(`taubenkodex-${me}-foto-neu-offen.json`));
+    assert(!d.has(`taubenkodex-${me}-foto-weg-offen.json`)); assert(d.has(`taubenkodex-${me}-${await day(9)}.json`) && d.has(`taubenkodex-${me}-${await day(45)}.json`));
+    assert.deepEqual(await a.evaluate(() => { const l = []; for (let i = 0; i < 400; i++) l.push(TK.daysAgo(i)); const k = TK.keepDates(l); return [k.size >= 15 && k.size <= 16, k.has(l[9]), k.has(l[399])]; }), [true, true, false]);
+  });
+  await step('Leeres Gerät überschreibt nichts, Beenden trennt', async () => {
+    await go(a, 'backup'); await a.click('[data-act=cloud-off]'); await sheet(a, 'Beenden'); await gone(a);
+    assert.equal(await a.evaluate(async () => JSON.stringify([await TK.store.get('kv', 'auto'), TK.state.auto])), '[null,null]');
+    const e = await cloud(await device()); log.length = 0; await go(e, 'backup'); await e.evaluate(() => TK.cloudLogin('onedrive', '#backup')); await e.waitForSelector('#c-pass');
+    await e.fill('#c-pass', 'gurr gurr'); await sheet(e, 'Fertig'); await gone(e); assert.equal(log.length, 0); await e.waitForSelector('text=erste eigene Taube'); await e.context().close();
+  });
+  for (const who of ['google', 'onedrive']) await step(`${who}: sichern ohne Passwort und zurückholen`, async () => {
+    await connect(a, who, ''); assert.equal(names(disks[who]).length, 2);
+    await a.evaluate(() => TK.auto.run(true)); assert.equal(names(disks[who]).length, 2); // überschreibt statt zu verdoppeln
+    await a.evaluate(async () => { const x = TK.state.birds.find((y) => y.photoId); await TK.store.deleteBird(x); });
+    await go(a, 'backup'); await a.click('[data-act=cloud-restore]'); await a.waitForSelector('#c-version', { state: 'attached' }); await sheet(a, 'Weiter');
+    await a.waitForSelector('[name=mode]', { state: 'attached' }); await sheet(a, 'Einspielen'); await a.waitForSelector('#toast.show:has-text("übernommen")');
+    assert(await a.evaluate(() => TK.state.birds.some((y) => y.photoId)));
+    if (who === 'google') { valid.google.clear(); await a.evaluate(() => TK.auto.run(true).catch(() => {})); assert.equal(await a.evaluate(() => TK.state.auto.need), true); await go(a, 'pflege'); await go(a, 'backup'); await a.click('[data-act=cloud-again]'); await a.waitForSelector('#toast.show:has-text("alles gesichert")'); }
+    await a.click('[data-act=cloud-off]'); await sheet(a, 'Beenden'); await gone(a);
+  });
+  await step('Abgebrochene und untergeschobene Anmeldung', async () => {
+    deny = true; await go(a, 'backup'); await a.click('[data-p=dropbox]'); await a.waitForSelector('#toast.show:has-text("abgebrochen")'); deny = false;
+    await a.goto(`${URL_}?code=FREMD&state=falsch`); await a.waitForSelector('#toast.show:has-text("abgelaufen")');
+    assert.equal(await a.evaluate(() => TK.state.auto), null); assert.equal(a.url(), `${URL_}#backup`);
+  });
+  await step('Ordner am Computer', async () => {
+    const r = await a.evaluate(async () => {
+      const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('sicher', { create: true });
+      window.showDirectoryPicker = async () => dir;
+      for (const m of ['queryPermission', 'requestPermission']) FileSystemHandle.prototype[m] = async () => 'granted';
+      await TK.auto.connect('ordner'); await TK.auto.protect(''); await TK.auto.run(true);
+      FileSystemHandle.prototype.queryPermission = async () => 'prompt'; await TK.auto.run(true).catch(() => {});
+      const need = TK.state.auto.need; const out = []; for await (const k of dir.keys()) out.push(k);
+      return [out.length, need];
+    });
+    assert.deepEqual(r, [2, true]);
+  });
+  await step('Schmales Display ohne Querscrollen', async () => { await a.setViewportSize({ width: 360, height: 740 }); assert.equal(await a.evaluate(() => document.documentElement.scrollWidth), 360); });
   } else if (PART === 'zahlen') {
   await step('Gruppe sieht nur zusammengezählte Statistik, keine Steckbriefe', async () => {
     const wait = (p, fn, arg) => p.waitForFunction(fn, arg, { timeout: 15000 });
@@ -514,7 +651,7 @@ if (PART) (async () => {
   }
 
   problems.splice(0, problems.length, ...problems.filter((p) => !/net::ERR_INTERNET_DISCONNECTED/.test(p)));
-  assert.deepEqual(problems, []);
+  assert.deepEqual(problems.filter((m) => PART !== 'cloud' || !m.startsWith('Failed to load resource')), []);
   console.log('Alle Schritte bestanden.');
   await browser.close(); server.close(); fs.rmSync(tmp, { recursive: true });
 })().catch((e) => { console.error(e); process.exit(1); });

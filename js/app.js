@@ -48,6 +48,11 @@
     TK.render();
   };
 
+  TK.onAuto = () => {
+    if (!drawn || !['pflege', 'kodex', 'backup'].includes(parse()[0]) || $('dialog') || document.activeElement?.matches('input, select, textarea')) return;
+    TK.render();
+  };
+
   const arrive = async () => {
     const from = route;
     route = location.hash;
@@ -95,8 +100,13 @@
   (async () => {
     try {
       await TK.store.init();
+      let back = null; let failed = null;
+      try { back = await TK.auto.init(); } catch (e) { failed = e; }
+      if (back?.back && S.auto.ready) history.replaceState(null, '', back.back);
       route = location.hash;
       await TK.render();
+      if (failed) TK.toast(failed.message, true);
+      if (back) TK.afterLogin();
     } catch (e) {
       console.error(e);
       $('#view').innerHTML = TK.h`<div class="wrap empty"><h2>Die Datenbank lässt sich nicht öffnen</h2><p>${e.message}</p><p>Bitte andere Tabs mit dem Taubenkodex schließen und neu laden.</p></div>`;

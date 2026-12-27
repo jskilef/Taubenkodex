@@ -1,4 +1,4 @@
-// Backup-Dateien, Gruppendateien, Ordner-Abgleich und Google-Drive-Anbindung.
+// Backup-Dateien, Verschlüsselung, Gruppendateien und Ordner-Abgleich.
 {
   const S = TK.state;
   const enc = new TextEncoder();
@@ -31,16 +31,24 @@
     for (const p of await TK.store.all('photos')) {
       photos[p.id] = { full: await TK.blobToDataURL(p.full), thumb: await TK.blobToDataURL(p.thumb) };
     }
-    const { k, seeded, ...settings } = S.settings;
-    const body = { createdAt: Date.now(), birds: S.birds, photos, settings, groups: S.groups, events: await TK.store.all('events') };
-    const head = { app: APP, kind: 'backup', version: 1 };
-    const name = `taubenkodex-backup-${stamp()}.json`;
-    if (!pass) return { name, text: JSON.stringify({ ...head, ...body }) };
+    return { name: `taubenkodex-backup-${stamp()}.json`, text: await TK.dataText({ birds: S.birds, photos }, pass ? await TK.makeLock(pass) : null) };
+  };
+  // Abgeleiteter Schlüssel für das automatische Backup. Das Passwort selbst wird nicht aufbewahrt.
+  TK.makeLock = async (pass) => {
     const salt = crypto.getRandomValues(new Uint8Array(16));
     const iterations = 600000;
-    const box = await seal(await passKey(pass, salt, iterations), body, 'backup');
-    return { name, text: JSON.stringify({ ...head, enc: { alg: 'AES-256-GCM', kdf: 'PBKDF2-SHA256', iterations, salt: TK.toB64(salt) }, ...box }) };
+    return { id: TK.uuid().slice(0, 8), key: await passKey(pass, salt, iterations), salt: TK.toB64(salt), iterations };
   };
+  const wrap = async (kind, body, lock, aad) => {
+    const head = { app: APP, kind, version: 1 };
+    if (!lock) return JSON.stringify({ ...head, ...body });
+    return JSON.stringify({ ...head, enc: { alg: 'AES-256-GCM', kdf: 'PBKDF2-SHA256', iterations: lock.iterations, salt: lock.salt }, ...await seal(lock.key, body, aad) });
+  };
+  TK.dataText = async (parts, lock) => {
+    const { k, seeded, ...settings } = S.settings;
+    return wrap('backup', { createdAt: Date.now(), ...parts, settings, groups: S.groups, events: await TK.store.all('events') }, lock, 'backup');
+  };
+  TK.photoText = async (p, lock) => wrap('foto', { id: p.id, full: await TK.blobToDataURL(p.full), thumb: await TK.blobToDataURL(p.thumb) }, lock, `foto:${p.id}`);
 
   TK.parseFile = (text) => {
     let o;
@@ -53,8 +61,19 @@
     if (!o.enc) return o;
     const n = Number(o.enc.iterations);
     if (!(n >= 1e5 && n <= 5e6)) throw new Error('Das Backup ist beschädigt.');
-    const key = await passKey(pass, TK.fromB64(o.enc.salt), n);
-    try { return await unseal(key, o, 'backup'); } catch { throw new Error('Das Passwort passt nicht zu diesem Backup.'); }
+    const key = pass.key || await passKey(pass, TK.fromB64(o.enc.salt), n); // Passwort oder gespeicherter Schlüssel
+    try { return Object.assign(await unseal(key, o, 'backup'), { key, fetchPhoto: o.fetchPhoto }); } catch { throw new Error('Das Passwort passt nicht zu diesem Backup.'); }
+  };
+  // Fotos liegen in der Datei selbst (Download) oder einzeln daneben (automatisches Backup)
+  const photoOf = async (o, id) => {
+    if (Object.hasOwn(o.photos || {}, id)) return o.photos[id];
+    const name = Object.hasOwn(o.photoFiles || {}, id) ? o.photoFiles[id] : null;
+    const text = name && o.fetchPhoto ? await o.fetchPhoto(name) : null;
+    if (!text) return null;
+    try {
+      const p = JSON.parse(text);
+      return p.enc ? await unseal(o.key, p, `foto:${id}`) : p;
+    } catch { return null; }
   };
   // mode 'merge': je Taube gewinnt der neuere Stand · 'replace': alles Bisherige wird ersetzt
   TK.restoreBackup = async (o, mode) => {
@@ -62,6 +81,7 @@
     const ops = [];
     if (mode === 'replace') for (const s of ['birds', 'photos', 'groups', 'events']) ops.push([s, 'clear']);
     let n = 0;
+    o.missing = 0;
     const seen = new Set();
     for (const raw of o.birds) {
       if (!raw || typeof raw !== 'object') continue;
@@ -70,8 +90,10 @@
       seen.add(b.id);
       const mine = mode === 'merge' && TK.store.bird(b.id);
       if (mine && mine.updatedAt >= b.updatedAt) continue;
+      const p = b.photoId ? await photoOf(o, b.photoId) : null;
+      if (b.photoId && !p) o.missing++;
+      if (b.photoId && !p && mine?.photoId) { b.photoId = mine.photoId; ops.push(['birds', 'put', b]); n++; continue; } // vorhandenes Foto nicht verlieren
       if (mine?.photoId) ops.push(['photos', 'delete', mine.photoId]);
-      const p = b.photoId && Object.hasOwn(o.photos || {}, b.photoId) ? o.photos[b.photoId] : null;
       const full = await TK.cleanPhoto(TK.dataURLToBlob(p?.full), 1280);
       const thumb = await TK.cleanPhoto(TK.dataURLToBlob(p?.thumb), 480) || full;
       b.photoId = full ? TK.uuid() : null;
@@ -137,16 +159,11 @@
     return dir;
   };
   TK.folderName = async (key) => (await TK.store.get('kv', key))?.dir?.name || '';
-  const put = async (dir, name, text) => {
+  TK.pickBackupFolder = () => folder('backup', true);
+  const put = TK.putFile = async (dir, name, text) => {
     const w = await (await dir.getFileHandle(name, { create: true })).createWritable();
     await w.write(text);
     await w.close();
-  };
-  TK.backupToFolder = async (makeFile, pick) => {
-    const dir = await folder('backup', pick); // zuerst fragen, solange die Nutzergeste gilt
-    const f = await makeFile();
-    await put(dir, f.name, f.text);
-    return dir.name;
   };
   TK.groupFolderKey = (g) => `g_${g.id}`.replace(/-/g, '').slice(0, 32);
   TK.syncGroupFolder = async (g, pick) => {
@@ -162,52 +179,5 @@
       } catch (e) { console.warn('Übersprungen:', entry.name, e.message); }
     }
     return { dir: dir.name, fresh };
-  };
-
-  // --- Google Drive: nur nach Klick, nur mit eigener Client-ID, Rechte nur auf selbst angelegte Dateien ---
-  let token = null;
-  const loadGis = () => new Promise((resolve, reject) => {
-    if (window.google?.accounts?.oauth2) { resolve(); return; }
-    const s = document.createElement('script');
-    s.src = 'https://accounts.google.com/gsi/client';
-    s.onload = resolve;
-    s.onerror = () => { s.remove(); reject(new Error('Google-Anmeldung nicht erreichbar.')); };
-    document.head.append(s);
-  });
-  const driveToken = async () => {
-    if (token && token.until > Date.now()) return token.value;
-    await loadGis();
-    return new Promise((resolve, reject) => {
-      google.accounts.oauth2.initTokenClient({
-        client_id: S.settings.driveClientId, scope: 'https://www.googleapis.com/auth/drive.file',
-        callback: (r) => {
-          if (r.error) { reject(new Error('Google-Anmeldung abgelehnt.')); return; }
-          token = { value: r.access_token, until: Date.now() + (r.expires_in - 60) * 1000 };
-          resolve(token.value);
-        },
-        error_callback: () => reject(new Error('Google-Anmeldung abgebrochen.')),
-      }).requestAccessToken();
-    });
-  };
-  const drive = async (url, init = {}) => {
-    const r = await fetch(url, { ...init, headers: { ...init.headers, Authorization: `Bearer ${await driveToken()}` } });
-    if (r.status === 401) token = null;
-    if (!r.ok) throw new Error(`Google Drive meldet einen Fehler (${r.status}).`);
-    return r;
-  };
-  TK.driveUpload = async (makeFile) => {
-    await driveToken();
-    const f = await makeFile();
-    const start = await drive('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: f.name, mimeType: 'application/json', appProperties: { app: APP } }),
-    });
-    await drive(start.headers.get('Location'), { method: 'PUT', body: new Blob([f.text], { type: 'application/json' }) });
-  };
-  TK.driveLatest = async () => {
-    const q = new URLSearchParams({ q: `appProperties has { key='app' and value='${APP}' } and trashed=false`, orderBy: 'createdTime desc', pageSize: '1', fields: 'files(id,name)' });
-    const { files } = await (await drive(`https://www.googleapis.com/drive/v3/files?${q}`)).json();
-    if (!files?.length) throw new Error('In Google Drive liegt noch kein Taubenkodex-Backup.');
-    return (await drive(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(files[0].id)}?alt=media`)).text();
   };
 }

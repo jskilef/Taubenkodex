@@ -23,7 +23,10 @@ Die Startseite „In Pflege“ zeigt nur die Tauben, die gerade da sind. Der „
 | `js/store.js` | IndexedDB, Einstellungen, Beispieltauben |
 | `js/groups.js` | Gruppen: signierte Mitgliederliste, Admin-Rechte, Schlüsselwechsel |
 | `js/relay.js` | Automatischer Abgleich über Nostr-Relays |
-| `js/vault.js` | Backup, Gruppendateien, Ordner, Google Drive |
+| `js/vault.js` | Backup-Dateien, Verschlüsselung, Gruppendateien, Ordner |
+| `js/config.js` | Kennungen für die Cloud-Anbieter |
+| `js/cloud.js` | Anmeldung und Dateizugriff bei Dropbox, Google Drive, OneDrive, Ordner |
+| `js/autobackup.js` | Automatisches Backup: wann, was, wie lange |
 | `js/images.js` | Fotoverkleinerung, gezeichnete Platzhalter |
 | `js/view-*.js`, `js/app.js` | Ansichten und Navigation |
 | `sw.js`, `manifest.webmanifest` | Installation und Offline-Modus |
@@ -64,16 +67,34 @@ Eine Gruppe sieht zusammengezählte Zahlen: Aufnahmen, Belegung, Befunde, Ausgä
 
 ## Backup
 
-JSON-Datei mit allen Daten samt Fotos, auf Wunsch mit Passwort (PBKDF2 mit 600.000 Runden, AES-256-GCM). Ablage per Download, Teilen-Menü (Smartphone) oder direkt in einen synchronisierten Ordner (Chrome und Edge am Computer). Die App erinnert an fällige Backups. Automatisch im Hintergrund sichern kann eine reine Browser-App nicht.
+**Automatisch:** Unter „Backup“ einmal einen Speicherort verbinden. Danach sichert die App kurz nach jeder Änderung. Ist sie geschlossen, kann sie nichts tun und holt es beim nächsten Öffnen nach.
 
-### Google Drive einrichten (optional)
+| Speicherort | Wie selbstständig? |
+|---|---|
+| Dropbox | dauerhaft nach einmaliger Anmeldung |
+| Google Drive | Zugang gilt etwa eine Stunde, danach ein Tipp zur Bestätigung. Ohne eigenen Server vergibt Google nichts Längeres. |
+| OneDrive | Zugang gilt höchstens 24 Stunden, danach ein Tipp zur Bestätigung |
+| Ordner am Computer (Chrome, Edge) | dauerhaft, wenn der Browser den Zugriff dauerhaft erlaubt. Deckt iCloud, Nextcloud und alles ab, was einen Ordner abgleicht. |
 
-1. In der [Google Cloud Console](https://console.cloud.google.com/) ein Projekt anlegen und die *Google Drive API* aktivieren.
-2. OAuth-Zustimmungsbildschirm einrichten, Bereich `drive.file`, sich selbst als Testnutzer:in eintragen.
-3. OAuth-Client-ID vom Typ *Webanwendung* erstellen und die Adresse der App als autorisierte JavaScript-Quelle eintragen.
-4. Client-ID in der App unter Backup eintragen.
+Die Startseite bittet erst um Bestätigung, wenn Änderungen seit 20 Stunden ungesichert sind.
 
-Erst beim Tippen auf „Zu Drive sichern“ wird Google kontaktiert. Die App sieht nur selbst angelegte Dateien. Der Ablauf ist bisher nur gegen eine simulierte Schnittstelle getestet.
+- Pro Gerät und Tag ein Stand. Behalten werden die letzten 10 Sicherungstage und je ein Stand der letzten 6 Monate.
+- Fotos liegen einzeln daneben und werden nur einmal hochgeladen. Gelöschte Fotos verschwinden, sobald kein behaltener Stand sie mehr braucht.
+- Mit Passwort (empfohlen) ist alles verschlüsselt (PBKDF2 mit 600.000 Runden, AES-256-GCM). Auf dem Gerät liegt nur der abgeleitete, nicht auslesbare Schlüssel. Der Cloud-Zugang liegt in der Browser-Datenbank.
+- Es ist ein Backup, kein Abgleich: Zwei Geräte am selben Speicher sichern getrennt nebeneinander.
+
+**Als Datei:** Download oder Teilen-Menü, eine Datei mit allen Daten samt Fotos, auf Wunsch mit Passwort.
+
+### Cloud-Anbieter freischalten
+
+Einmalig durch die Person, die die App bereitstellt. Alle anderen tippen nur auf „verbinden“. Voraussetzung ist eine feste https-Adresse, zum Beispiel `https://name.github.io/Taubenkodex/`. Sie muss überall **genau so** als Weiterleitungsadresse (Redirect URI) stehen, mit Schrägstrich am Ende.
+
+1. **Dropbox** ([App Console](https://www.dropbox.com/developers/apps)): „Create app“, *Scoped access*, *App folder*. Unter *Permissions* `files.metadata.read`, `files.content.read` und `files.content.write` anhaken. Redirect URI eintragen, *Allow public clients* erlauben. Der *App key* ist die Kennung. Für mehr als einzelne Testkonten in der Console „Production“ beantragen.
+2. **Google** ([Cloud Console](https://console.cloud.google.com/)): Projekt anlegen, *Google Drive API* aktivieren, Zustimmungsbildschirm mit Bereich `drive.file` einrichten und veröffentlichen. OAuth-Client vom Typ *Webanwendung* mit der Weiterleitungsadresse anlegen. Die *Client-ID* ist die Kennung.
+3. **OneDrive** ([Entra-Portal](https://entra.microsoft.com/), App-Registrierungen): Konten „in beliebigem Verzeichnis und persönliche Microsoft-Konten“, Plattform *Single-Page-Anwendung* mit der Weiterleitungsadresse, Berechtigung `Files.ReadWrite.AppFolder`. Die *Anwendungs-ID* ist die Kennung.
+4. Kennungen in `js/config.js` eintragen. Sie sind öffentlich. Ein *App secret* gehört nie hinein.
+
+Die Anbindungen sind bisher nur gegen nachgebaute Schnittstellen getestet, noch nicht mit echten Konten.
 
 ## Test
 
@@ -81,6 +102,6 @@ Erst beim Tippen auf „Zu Drive sichern“ wird Google kontaktiert. Die App sie
 node tests/e2e.js
 ```
 
-Drei Teile laufen gleichzeitig (`allein`, `zahlen`, `gruppen`), einzeln per Argument. Braucht [Playwright](https://playwright.dev/) mit Chromium.
+Vier Teile laufen gleichzeitig (`allein`, `cloud`, `zahlen`, `gruppen`), einzeln per Argument. Braucht [Playwright](https://playwright.dev/) mit Chromium.
 
 Die App ersetzt keine tierärztliche Beratung. Schrift: Rubik, SIL Open Font License (`fonts/OFL.txt`).

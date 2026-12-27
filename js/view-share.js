@@ -138,8 +138,13 @@
       TK.render();
       return;
     }
+    await openBackup(o);
+  };
+  const openBackup = async (o) => {
     let data = o;
-    if (o.enc) {
+    const lock = o.enc && await TK.auto.lock();
+    if (lock?.salt === o.enc?.salt && lock) data = await TK.openBackup(o, lock); // eigenes Backup: Schlüssel ist schon da
+    else if (o.enc) {
       data = null;
       await TK.sheet({
         title: 'Backup ist geschützt', submit: 'Entsperren',
@@ -158,8 +163,10 @@
       onSubmit: (fd) => { mode = fd.get('mode'); },
     });
     if (!ok) return;
+    TK.toast('Backup wird eingespielt, bitte die App offen lassen');
     const done = await TK.restoreBackup(data, mode);
-    TK.toast(done ? `${done === 1 ? '1 Taube' : `${done} Tauben`} übernommen` : 'Alles war schon auf dem neuesten Stand');
+    if (data.missing) TK.toast(`Übernommen, aber ${data.missing === 1 ? 'ein Foto fehlt' : `${data.missing} Fotos fehlen`}. Bei automatischen Backups liegen Fotos einzeln daneben.`, true);
+    else TK.toast(done ? `${done === 1 ? '1 Taube' : `${done} Tauben`} übernommen` : 'Alles war schon auf dem neuesten Stand');
     TK.render();
   };
 
@@ -283,52 +290,95 @@
   };
 
   // ---------- Backup ----------
+  const label = () => TK.PROVIDERS[S.auto.provider].label;
+  const autoPanel = () => {
+    const x = S.auto;
+    if (x) {
+      const status = !x.ready ? 'Verbunden, aber noch nicht eingerichtet.' : x.need ? 'Pausiert, bis du die Verbindung kurz bestätigst.' : x.error ? `${x.error} Die App versucht es weiter.` : x.pending ? 'Neue Änderungen werden gleich gesichert.' : x.last ? 'Alles gesichert.' : 'Startet, sobald du die erste eigene Taube einträgst.';
+      return h`<section class="panel auto"><h2>Automatisches Backup</h2><p class="sync ${x.ready && !x.need && !x.error ? 'on' : ''}">${label()}: ${status}</p>
+        <p class="hint">${x.locked ? 'Mit Passwort verschlüsselt.' : x.ready ? 'Ohne Passwort gesichert.' : ''} Gesichert wird kurz nach jeder Änderung, solange die App offen ist, sonst beim nächsten Öffnen. Es bleiben die letzten 10 Sicherungstage und je ein Stand der letzten 6 Monate.</p>
+        <div class="btns">${!x.ready ? h`<button class="btn primary" data-act="cloud-protect">Einrichtung abschließen</button>` : x.need ? h`<button class="btn primary" data-act="cloud-again">Verbindung bestätigen</button>` : h`<button class="btn primary" data-act="cloud-now">${icon('cloud')}Jetzt sichern</button>`}
+          ${x.ready && h`<button class="btn quiet" data-act="cloud-protect">Passwort ändern</button>`}<button class="btn quiet" data-act="cloud-off">Beenden</button></div></section>`;
+    }
+    const usable = (p) => (p === 'ordner' ? TK.canFolder() : TK.canCloud() && TK.cloudId(p));
+    const why = (p) => (p === 'ordner' ? 'Geht in Chrome und Edge am Computer' : TK.canCloud() ? 'Noch nicht freigeschaltet' : 'Geht nur in der App unter ihrer eigenen https-Adresse');
+    return h`<section class="panel auto"><h2>Automatisches Backup</h2><p>Einmal verbinden, danach sichert die App deine Tauben und Fotos von allein. Sie sieht dort nur ihre eigenen Dateien.</p>
+      <div class="clouds">${Object.entries(TK.PROVIDERS).map(([k, p]) => h`<button class="cloud" data-act="cloud-connect" data-p="${k}" ${!usable(k) && TK.raw('disabled')}>${icon(k === 'ordner' ? 'folder' : 'cloud')}<span><b>${p.label}</b><small>${usable(k) ? p.hint : why(k)}</small></span></button>`)}</div></section>`;
+  };
+  const protect = async () => {
+    const ok = await TK.sheet({
+      title: 'Backup schützen', submit: 'Fertig',
+      body: h`<p>Dein Backup enthält Fundorte und die Schlüssel deiner Gruppen. Mit Passwort kann es auch der Cloud-Anbieter nicht lesen.</p>
+        <label class="field">Passwort (mindestens 8 Zeichen)<input id="c-pass" name="pass" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+        <p class="hint">Schreib es dir auf. Auf einem neuen Gerät kommst du ohne das Passwort nicht mehr an das Backup, und niemand kann es zurücksetzen.</p>
+        <label class="check"><input type="checkbox" name="open">Ohne Passwort sichern</label>`,
+      onSubmit: async (fd) => {
+        const pass = fd.get('pass');
+        if (fd.get('open') ? pass : pass.length < 8) return fd.get('open') ? 'Bitte entweder ein Passwort eingeben oder ohne Passwort sichern.' : 'Bitte mindestens 8 Zeichen eingeben oder „Ohne Passwort sichern“ wählen.';
+        await TK.auto.protect(pass);
+      },
+    });
+    TK.render();
+    if (!ok) return;
+    if (await TK.auto.run(true)) TK.toast('Eingerichtet und gesichert');
+    TK.render();
+  };
+  const restore = async () => {
+    const list = await TK.auto.versions();
+    if (!list.length) { TK.toast('Hier liegt noch kein Backup.'); return; }
+    let pick;
+    if (!await TK.sheet({
+      title: 'Welcher Stand?', submit: 'Weiter',
+      body: h`<label class="field">Gesicherte Stände<select id="c-version" name="v">${list.map((v, i) => h`<option value="${i}">${TK.fmt(v.date)}, ${v.mine ? 'dieses Gerät' : 'anderes Gerät'}</option>`)}</select></label>`,
+      onSubmit: async (fd) => { pick = await list[fd.get('v')].open(); },
+    })) return;
+    await openBackup(pick);
+  };
+  // Nach der Anmeldung: neues Gerät bekommt zuerst das vorhandene Backup angeboten
+  TK.afterLogin = () => run(async () => {
+    if (S.auto.ready) { await TK.auto.run(true); TK.toast(`${label()} verbunden, alles gesichert`); TK.render(); return; }
+    TK.render();
+    if (!S.birds.some((b) => !b.demo) && (await TK.auto.versions()).length) await restore();
+    await protect();
+  });
+
   const marked = async () => { await TK.store.saveSettings({ lastBackup: Date.now() }); TK.render(); };
   const file = () => TK.makeBackup($('#b-pass').value);
   TK.views.backup = async (el, _, live) => {
     const est = await navigator.storage?.estimate?.().catch(() => null);
     const kept = await navigator.storage?.persisted?.().catch(() => false);
-    const folder = await TK.folderName('backup');
     if (!live()) return;
-    const { lastBackup, remindDays, driveClientId } = S.settings;
+    const { lastBackup, remindDays } = S.settings;
     el.innerHTML = frame('backup', h`<h1>Backup</h1>
       <p class="lead">${lastBackup ? `Zuletzt gesichert: ${TK.fmtTime(lastBackup)}.` : 'Noch nie gesichert.'} Alles liegt nur in diesem Browser. Geht das Gerät verloren oder werden Browserdaten gelöscht, hilft nur ein Backup.</p>
-      <section class="panel"><h2>Jetzt sichern</h2><label class="field">Passwort (empfohlen, vor allem für Cloud-Speicher)<input id="b-pass" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Leer lassen für ein offenes Backup"></label>
+      ${autoPanel()}
+      <section class="panel"><h2>Als Datei sichern</h2><label class="field">Passwort (empfohlen, vor allem für Cloud-Speicher)<input id="b-pass" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Leer lassen für ein offenes Backup"></label>
         <p class="hint">Das Passwort wird nirgends gespeichert. Ohne es lässt sich das Backup nicht mehr öffnen. Ein offenes Backup enthält auch Fundorte und die Schlüssel deiner Gruppen im Klartext.</p>
         <div class="btns"><button class="btn primary" data-act="b-save">${icon('down')}Herunterladen</button>
-          ${TK.canShareFiles() && h`<button class="btn" data-act="b-share">${icon('share')}Teilen oder in Cloud-App ablegen</button>`}
-          ${TK.canFolder() && h`<button class="btn" data-act="b-folder">${icon('folder')}${folder ? `In „${folder}“ sichern` : 'In Ordner sichern'}</button>`}
-          ${TK.canFolder() && folder && h`<button class="btn quiet" data-act="b-folder" data-pick="1">Anderer Ordner</button>`}</div></section>
-      <section class="panel"><h2>Wiederherstellen</h2><p>Liest Backups und Gruppendateien. Vor dem Einspielen siehst du, was drin ist.</p><button class="btn" data-act="import">${icon('up')}Datei auswählen</button></section>
-      <section class="panel"><h2>Cloud-Speicher</h2>
-        <h3>Dropbox, OneDrive, iCloud, Nextcloud</h3><p>Am Smartphone das Backup über „Teilen“ in der Cloud-App ablegen. Am Computer den synchronisierten Ordner des Anbieters als Sicherungsordner wählen${TK.canFolder() ? '' : ' (geht in Chrome und Edge) oder die Datei dort speichern'}.</p>
-        <h3>Google Drive direkt</h3><p>${driveClientId ? 'Verbunden über deine eigene Client-ID. Die App sieht nur Dateien, die sie selbst angelegt hat.' : 'Vorbereitet, braucht einmalig eine eigene Google-OAuth-Client-ID. Die Schritte stehen in der README.'}</p>
-        <div class="btns">${driveClientId && [h`<button class="btn" data-act="d-up">${icon('cloud')}Zu Drive sichern</button>`, h`<button class="btn" data-act="d-down">${icon('up')}Letztes von Drive holen</button>`]}<button class="btn quiet" data-act="d-setup">${driveClientId ? 'Client-ID ändern' : 'Client-ID eintragen'}</button></div></section>
-      <section class="panel"><h2>Erinnerung und Speicher</h2><label class="field">An Backups erinnern<select id="b-remind">${[[7, 'Jede Woche'], [14, 'Alle zwei Wochen'], [30, 'Jeden Monat'], [0, 'Nicht erinnern']].map(([v, l]) => h`<option value="${v}" ${v === remindDays && TK.raw('selected')}>${l}</option>`)}</select></label>
+          ${TK.canShareFiles() && h`<button class="btn" data-act="b-share">${icon('share')}Teilen oder in Cloud-App ablegen</button>`}</div></section>
+      <section class="panel"><h2>Wiederherstellen</h2><p>Liest Backups und Gruppendateien. Vor dem Einspielen siehst du, was drin ist.</p><div class="btns">${S.auto && h`<button class="btn" data-act="cloud-restore">${icon('cloud')}Aus ${S.auto.provider === 'ordner' ? 'dem Ordner' : label()} holen</button>`}<button class="btn" data-act="import">${icon('up')}Datei auswählen</button></div></section>
+      <section class="panel"><h2>${S.auto?.ready ? 'Speicher' : 'Erinnerung und Speicher'}</h2>${!S.auto?.ready && h`<label class="field">An Backups erinnern<select id="b-remind">${[[7, 'Jede Woche'], [14, 'Alle zwei Wochen'], [30, 'Jeden Monat'], [0, 'Nicht erinnern']].map(([v, l]) => h`<option value="${v}" ${v === remindDays && TK.raw('selected')}>${l}</option>`)}</select></label>`}
         <p class="hint">${est?.usage != null && `Belegt: ${TK.bytes(est.usage)}. `}${kept ? 'Der Browser behält die Daten dauerhaft.' : 'Bei knappem Speicher könnte der Browser Daten aufräumen. Als installierte App ist das unwahrscheinlicher.'}</p></section>
       <section class="panel"><h2>Alles löschen</h2><p>Entfernt sämtliche Tauben, Fotos, Gruppen und Einstellungen von diesem Gerät.</p><button class="btn quiet danger-text" data-act="wipe">${icon('trash')}Alle Daten löschen</button></section>`);
-    $('#b-remind').addEventListener('change', (e) => run(async () => { await TK.store.saveSettings({ remindDays: Number(e.target.value) }); TK.toast('Gespeichert'); }));
+    $('#b-remind')?.addEventListener('change', (e) => run(async () => { await TK.store.saveSettings({ remindDays: Number(e.target.value) }); TK.toast('Gespeichert'); }));
   };
   const busy = (fn) => (el) => run(async () => { el.disabled = true; try { await fn(el); } finally { el.disabled = false; } });
   Object.assign(TK.actions, {
     'b-save': busy(async () => { const f = await file(); await TK.saveFile(f.name, f.text); await marked(); TK.toast('Backup heruntergeladen'); }),
     'b-share': busy(async () => { const f = await file(); if (await TK.shareFile(f.name, f.text)) await marked(); }),
-    'b-folder': busy(async (el) => { const pass = $('#b-pass').value; const dir = await TK.backupToFolder(() => TK.makeBackup(pass), !!el.dataset.pick); await marked(); TK.toast(`In „${dir}“ gesichert`); }),
-    'd-setup': () => TK.sheet({
-      title: 'Google Drive einrichten', submit: 'Speichern',
-      body: h`<label class="field">OAuth-Client-ID<input id="d-id" name="id" autocomplete="off" value="${S.settings.driveClientId}" placeholder="….apps.googleusercontent.com"></label><p class="hint">Erst wenn du danach auf „Zu Drive sichern“ tippst, wird eine Verbindung zu Google aufgebaut.</p>`,
-      onSubmit: async (fd) => {
-        const id = fd.get('id').trim();
-        if (id && !/^[\w-]+\.apps\.googleusercontent\.com$/.test(id)) return 'Die Client-ID endet auf .apps.googleusercontent.com.';
-        await TK.store.saveSettings({ driveClientId: id });
-        TK.render();
-      },
-    }),
-    'd-up': busy(async () => { const pass = $('#b-pass').value; await TK.driveUpload(() => TK.makeBackup(pass)); await marked(); TK.toast('In Google Drive gesichert'); }),
-    'd-down': busy(async () => { const text = await TK.driveLatest(); await TK.importFile(new Blob([text])); }),
+    'cloud-connect': (el) => run(async () => { if (await TK.auto.connect(el.dataset.p)) await TK.afterLogin(); }),
+    'cloud-again': () => run(async () => { if (await TK.auto.connect(S.auto.provider)) await TK.afterLogin(); }),
+    'cloud-protect': () => protect(),
+    'cloud-now': busy(async () => { await TK.auto.run(true); TK.toast('Gesichert'); TK.render(); }),
+    'cloud-restore': busy(() => restore()),
+    'cloud-off': async () => {
+      if (!await TK.confirm('Automatisches Backup beenden?', 'Bereits gesicherte Stände bleiben im Speicher liegen und lassen sich weiter einspielen.', 'Beenden')) return;
+      await TK.auto.disconnect(); TK.render();
+    },
     wipe: async () => {
       if (!await TK.confirm('Wirklich alles löschen?', 'Das lässt sich nicht rückgängig machen. Ohne Backup sind alle Einträge verloren.', 'Alles löschen')) return;
       await TK.store.write(['birds', 'photos', 'groups', 'events', 'kv'].map((s) => [s, 'clear']));
+      await TK.auto.disconnect();
       S.settings = null;
       await TK.store.reload();
       await TK.store.saveSettings({ seeded: true });
