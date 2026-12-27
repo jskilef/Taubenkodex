@@ -298,6 +298,8 @@ form#privacy-form { display: grid; gap: 16px; }
 .sync { display: flex; align-items: center; gap: 9px; font-size: 14px; color: var(--soft); }
 .sync::before { content: ''; width: 10px; height: 10px; flex: none; border-radius: 50%; border: 2px solid var(--soft); }
 .sync.on::before { background: var(--entlassen); border-color: var(--entlassen); }
+.sync.warn { color: var(--danger); font-weight: 500; }
+.sync.warn::before { background: var(--danger); border-color: var(--danger); }
 .ask { display: grid; gap: 10px; padding: 16px; border-radius: 14px; background: color-mix(in srgb, var(--accent) 14%, var(--card)); }
 .people li { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 60px; padding: 8px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
 .people li:first-child { border: 0; }

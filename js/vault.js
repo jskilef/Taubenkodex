@@ -26,12 +26,30 @@
   const slug = (s) => s.toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'pflegestelle';
 
   // --- Vollständiges Backup ---
+  // Erste Zeile: Daten. Danach je Zeile ein Foto, photoFiles nennt die Zeile. So hängt die Größe nicht an der
+  // Höchstlänge eines Textes im Browser (rund 512 MB), und es liegt nie alles zugleich im Arbeitsspeicher.
   TK.makeBackup = async (pass) => {
-    const photos = {};
-    for (const p of await TK.store.all('photos')) {
-      photos[p.id] = { full: await TK.blobToDataURL(p.full), thumb: await TK.blobToDataURL(p.thumb) };
+    const lock = pass ? await TK.makeLock(pass) : null;
+    const { birds } = S;
+    const photoFiles = {};
+    const lines = [];
+    let last = null;
+    for (const id of new Set(birds.map((b) => b.photoId).filter(Boolean))) {
+      const p = await TK.store.get('photos', id);
+      if (!p) continue;
+      lines.push(new Blob(['\n', await TK.photoText(p, lock)]));
+      photoFiles[id] = lines.length;
+      last = { id, size: p.full.size };
     }
-    return { name: `taubenkodex-backup-${stamp()}.json`, text: await TK.dataText({ birds: S.birds, photos }, pass ? await TK.makeLock(pass) : null) };
+    const data = new Blob([await TK.dataText({ birds, photoFiles }, lock), ...lines], { type: 'application/json' });
+    // Gegenprobe: Als gesichert gilt nur, was sich auch wieder öffnen lässt.
+    let ok = false;
+    try {
+      const o = await TK.openBackup(await TK.readFile(data), lock);
+      ok = o.birds.length === birds.length && (!last || (TK.dataURLToBlob((await photoOf(o, last.id))?.full)?.size || 0) === last.size);
+    } catch (e) { console.warn('Gegenprobe:', e.message); }
+    if (!ok) throw new Error('Das Backup ist unvollständig und wurde nicht gespeichert. Bitte noch einmal versuchen.');
+    return { name: `taubenkodex-backup-${stamp()}.json`, data };
   };
   // Abgeleiteter Schlüssel für das automatische Backup. Das Passwort selbst wird nicht aufbewahrt.
   TK.makeLock = async (pass) => {
@@ -50,12 +68,26 @@
   };
   TK.photoText = async (p, lock) => wrap('foto', { id: p.id, full: await TK.blobToDataURL(p.full), thumb: await TK.blobToDataURL(p.thumb) }, lock, `foto:${p.id}`);
 
-  TK.parseFile = (text) => {
-    let o;
-    try { o = JSON.parse(text); } catch { throw new Error('Diese Datei ist kein Taubenkodex-Export.'); }
+  const parse = (text) => { try { return JSON.parse(text); } catch { return null; } };
+  const check = (o) => {
     if (o?.app !== APP || !['backup', 'gruppe'].includes(o.kind)) throw new Error('Diese Datei ist kein Taubenkodex-Export.');
     if (o.version !== 1) throw new Error('Diese Datei stammt aus einer neueren Version. Bitte zuerst die App aktualisieren.');
     return o;
+  };
+  TK.parseFile = (text) => check(parse(text));
+  // Liest nur die erste Zeile ganz ein, Fotos erst bei Bedarf. Dateien bis 0.9.0 bestehen aus einer einzigen Zeile.
+  TK.readFile = async (file) => {
+    const STEP = 4 << 20;
+    const lines = [];
+    let from = 0;
+    for (let at = 0; at < file.size; at += STEP) {
+      const b = new Uint8Array(await file.slice(at, at + STEP).arrayBuffer());
+      for (let i = b.indexOf(10); i >= 0; i = b.indexOf(10, i + 1)) { lines.push([from, at + i]); from = at + i + 1; }
+    }
+    lines.push([from, file.size]);
+    const line = (n) => file.slice(...lines[n]).text();
+    const o = parse(await line(0)) ?? parse(await file.text()); // zweiter Versuch, falls nachträglich umgebrochen
+    return Object.assign(check(o), { fetchPhoto: async (n) => (lines[n] ? line(n) : null) });
   };
   TK.openBackup = async (o, pass) => {
     if (!o.enc) return o;
@@ -64,7 +96,7 @@
     const key = pass.key || await passKey(pass, TK.fromB64(o.enc.salt), n); // Passwort oder gespeicherter Schlüssel
     try { return Object.assign(await unseal(key, o, 'backup'), { key, fetchPhoto: o.fetchPhoto }); } catch { throw new Error('Das Passwort passt nicht zu diesem Backup.'); }
   };
-  // Fotos liegen in der Datei selbst (Download) oder einzeln daneben (automatisches Backup)
+  // Fotos liegen in eigenen Zeilen der Datei, bis 0.9.0 in den Daten selbst, beim automatischen Backup einzeln daneben
   const photoOf = async (o, id) => {
     if (Object.hasOwn(o.photos || {}, id)) return o.photos[id];
     const name = Object.hasOwn(o.photoFiles || {}, id) ? o.photoFiles[id] : null;

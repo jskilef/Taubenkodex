@@ -16,7 +16,8 @@
   const clock = (ts) => new Date(ts).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
   const syncLine = (g) => {
     if (!g.auto) return h`<p class="sync">Automatischer Abgleich ist aus.</p>`;
-    const { online, at } = TK.sync.status();
+    const { online, at, refused } = TK.sync.status(g);
+    if (refused) return h`<p class="sync warn">Die Server lehnen deine Einträge gerade ab. Neues von dir ist noch nicht bei der Gruppe. Die App versucht es weiter. Bleibt es dabei, trag unter „Weitere Einstellungen“ andere Server ein.</p>`;
     return online ? h`<p class="sync on">${at ? `Automatisch abgeglichen, zuletzt um ${clock(at)}` : 'Wird abgeglichen …'}</p>`
       : h`<p class="sync">Gerade keine Verbindung. Der Abgleich holt alles von selbst nach.</p>`;
   };
@@ -133,7 +134,7 @@
 
   // Nimmt Gruppendateien und Backups an, egal von welcher Stelle aus.
   TK.importFile = async (file) => {
-    const o = TK.parseFile(await file.text());
+    const o = await TK.readFile(file);
     if (o.kind === 'gruppe') {
       const { g, any } = await TK.importGroupFile(o);
       TK.toast(any ? `Neues für „${g.name}“ eingelesen` : 'Alles war schon auf dem neuesten Stand');
@@ -167,10 +168,14 @@
     if (!ok) return;
     TK.toast('Backup wird eingespielt, bitte die App offen lassen');
     const done = await TK.restoreBackup(data, mode);
-    if (data.missing) TK.toast(`Übernommen, aber ${data.missing === 1 ? 'ein Foto fehlt' : `${data.missing} Fotos fehlen`}. Bei automatischen Backups liegen Fotos einzeln daneben.`, true);
+    if (data.missing) TK.toast(`Übernommen, aber ${data.missing === 1 ? 'ein Foto fehlt' : `${data.missing} Fotos fehlen`}. ${TK.FEATURES.autoBackup ? 'Bei automatischen Backups liegen Fotos einzeln daneben.' : 'Vielleicht wurde die Datei nur teilweise übertragen.'}`, true);
     else TK.toast(done ? `${done === 1 ? '1 Taube' : `${done} Tauben`} übernommen` : 'Alles war schon auf dem neuesten Stand');
     TK.render();
   };
+
+  const onlyAdmin = (g) => { const st = TK.groupState(g); return st?.admins.length === 1 && st.admins[0] === S.me && st.members.size > 1; };
+  // Zieht die eigenen Zahlen zurück und meldet ab. false, wenn gerade kein Server erreichbar ist
+  const withdraw = async (g) => { const bye = await TK.sayGoodbye(g.id); return !bye.length || TK.sync.farewell(g, bye); };
 
   Object.assign(TK.actions, {
     'new-group': async () => {
@@ -240,12 +245,8 @@
     },
     leave: async (el) => {
       const g = group(el);
-      const st = TK.groupState(g);
-      const alone = st?.admins.length === 1 && st.admins[0] === S.me && st.members.size > 1;
-      if (!await TK.confirm(`„${g.name}“ verlassen?`, `${alone ? 'Du bist die einzige Admin-Person. Ohne dich kann niemand mehr aufnehmen oder ausschließen, ernenne besser vorher jemanden. ' : ''}Deine Zahlen werden aus der Gruppenstatistik zurückgezogen. Deine eigenen Tauben bleiben hier erhalten.`, 'Verlassen')) return;
-      const bye = await TK.sayGoodbye(g.id);
-      const told = !bye.length || await TK.sync.farewell(g, bye);
-      if (!told && g.auto && !await TK.confirm('Keine Verbindung', 'Die anderen können gerade nicht informiert werden. Deine Zahlen bleiben dann bei ihnen in der Statistik.', 'Trotzdem verlassen')) return;
+      if (!await TK.confirm(`„${g.name}“ verlassen?`, `${onlyAdmin(g) ? 'Du bist die einzige Admin-Person. Ohne dich kann niemand mehr aufnehmen oder ausschließen, ernenne besser vorher jemanden. ' : ''}Deine Zahlen werden aus der Gruppenstatistik zurückgezogen. Deine eigenen Tauben bleiben hier erhalten.`, 'Verlassen')) return;
+      if (!await withdraw(g) && g.auto && !await TK.confirm('Keine Verbindung', 'Die anderen können gerade nicht informiert werden. Deine Zahlen bleiben dann bei ihnen in der Statistik.', 'Trotzdem verlassen')) return;
       await TK.dropGroup(g.id);
       TK.render();
     },
@@ -366,8 +367,8 @@
   };
   const busy = (fn) => (el) => run(async () => { el.disabled = true; try { await fn(el); } finally { el.disabled = false; } });
   Object.assign(TK.actions, {
-    'b-save': busy(async () => { const f = await file(); await TK.saveFile(f.name, f.text); await marked(); TK.toast('Backup heruntergeladen'); }),
-    'b-share': busy(async () => { const f = await file(); if (await TK.shareFile(f.name, f.text)) await marked(); }),
+    'b-save': busy(async () => { const f = await file(); await TK.saveFile(f.name, f.data); await marked(); TK.toast('Backup heruntergeladen'); }),
+    'b-share': busy(async () => { const f = await file(); if (await TK.shareFile(f.name, f.data)) await marked(); }),
     'cloud-connect': (el) => run(async () => { if (await TK.auto.connect(el.dataset.p)) await TK.afterLogin(); }),
     'cloud-again': () => run(async () => { if (await TK.auto.connect(S.auto.provider)) await TK.afterLogin(); }),
     'cloud-protect': () => protect(),
@@ -378,7 +379,25 @@
       await TK.auto.disconnect(); TK.render();
     },
     wipe: async () => {
-      if (!await TK.confirm('Wirklich alles löschen?', 'Das lässt sich nicht rückgängig machen. Ohne Backup sind alle Einträge verloren.', 'Alles löschen')) return;
+      const groups = S.groups.filter((g) => g.status !== 'draussen');
+      const alone = groups.filter(onlyAdmin).map((g) => `„${g.name}“`);
+      let choice;
+      // Ohne Vorauswahl: Wer umzieht, würde sich sonst samt neuem Gerät abmelden, beide haben denselben Schlüssel.
+      if (!await TK.sheet({
+        title: 'Wirklich alles löschen?', submit: 'Alles löschen', danger: true,
+        body: h`<p>Das lässt sich nicht rückgängig machen. Ohne Backup sind alle Einträge verloren.</p>
+          ${groups.length > 0 && h`<fieldset><legend>Was passiert mit deinen Gruppen?</legend><div class="levels">
+            <label class="level"><input type="radio" name="groups" value="austreten"><span><b>Austreten</b><small>Zieht deine Zahlen aus der Gruppenstatistik zurück und meldet dich ab.${alone.length > 0 && ` In ${alone.join(', ')} bist du die einzige Admin-Person, ohne dich kann dort niemand mehr aufnehmen oder ausschließen.`}</small></span></label>
+            <label class="level"><input type="radio" name="groups" value="bleiben"><span><b>Mitglied bleiben</b><small>Nur wenn du mit einem Backup auf ein anderes Gerät umgezogen bist. Deine Zahlen bleiben in der Statistik.</small></span></label></div></fieldset>`}`,
+        onSubmit: (fd) => { choice = fd.get('groups'); return groups.length && !choice ? 'Bitte wähle, was mit deinen Gruppen passieren soll.' : null; },
+      })) return;
+      if (choice === 'austreten') {
+        TK.toast('Deine Zahlen werden zurückgezogen …');
+        const missed = [];
+        for (const g of groups) if (await withdraw(g)) await TK.dropGroup(g.id); else if (g.auto) missed.push(`„${g.name}“`);
+        if (missed.length && !await TK.confirm('Keine Verbindung', `${missed.join(', ')} lässt sich gerade nicht erreichen. Deine Zahlen bleiben dann bei den anderen in der Statistik.`, 'Trotzdem löschen')) { TK.render(); return; }
+      }
+      for (const g of [...S.groups]) await TK.dropGroup(g.id);
       await TK.store.write(['birds', 'photos', 'groups', 'events', 'kv'].map((s) => [s, 'clear']));
       await TK.auto.disconnect();
       S.settings = null;
