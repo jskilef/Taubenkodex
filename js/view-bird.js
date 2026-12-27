@@ -178,7 +178,7 @@
       <section class="panel photo-panel"><div class="art" id="photo-view"></div>
         <div class="photo-btns"><label class="btn primary cam">${icon('camera')}Foto machen<input type="file" id="f-camera" accept="image/*" capture="environment"></label>
         <label class="btn">${icon('image')}Bild wählen<input type="file" id="f-gallery" accept="image/*"></label>
-        <button type="button" class="btn quiet danger-text" id="photo-del">Foto entfernen</button><p class="hint" id="photo-info">Wird auf dem Gerät verkleinert. Alle Metadaten (EXIF, auch der Standort) werden automatisch entfernt.</p></div></section>
+        <button type="button" class="btn" id="photo-crop">${icon('crop')}Zuschneiden</button><button type="button" class="btn quiet danger-text" id="photo-del">Foto entfernen</button><p class="hint" id="photo-info">Fotos sind quadratisch, den Ausschnitt wählst du selbst. Alles wird auf dem Gerät verkleinert. Alle Metadaten (EXIF, auch der Standort) werden automatisch entfernt.</p></div></section>
       <section class="panel"><div class="pair name"><label class="field">Nummer<input id="f-nr" name="nr" inputmode="numeric" value="${b.nr || ''}"></label><label class="field">Name<input id="f-name" name="name" value="${b.name}" maxlength="80" autocomplete="off" placeholder="z. B. Krümel"></label></div>
         <fieldset><legend>Status</legend><div class="two-rows">${seg('status', Object.fromEntries(Object.entries(TK.STATUS).map(([k, x]) => [k, x.label])), b.status)}</div></fieldset>
         <div class="only-pflege">${situationChips('pflege', 's_pflege', b.status === 'pflege' ? b.situation : '')}</div>
@@ -209,7 +209,7 @@
     const showPhoto = () => {
       const plumage = new FormData(form).get('plumage'); const ageClass = new FormData(form).get('ageClass');
       $('#photo-view').innerHTML = photoURL ? h`<img src="${photoURL}" alt="Aktuelles Foto">` : TK.pigeon({ plumage, ageClass });
-      $('#photo-del').hidden = !photoURL;
+      $('#photo-del').hidden = $('#photo-crop').hidden = !photoURL;
     };
     const showMeds = () => { $('#form-meds').innerHTML = meds.length ? h`${meds.map((m) => medItem(m, 'form-med'))}` : h`<li class="hint">Keine Behandlung eingetragen.</li>`; };
     const editMed = (m) => medSheet(m, (n, mid) => { meds = mergeMed(meds, n, mid); dirty(); showMeds(); });
@@ -228,13 +228,14 @@
       if (known) known.checked = true; else $('#tag-chips').insertAdjacentHTML('beforeend', chip(t, true));
       i.value = ''; dirty();
     };
-    const takePhoto = async (e) => {
-      const file = e.target.files[0];
-      e.target.value = '';
-      if (!file) return;
-      $('#photo-info').textContent = 'Foto wird verkleinert …';
+    let source = null; // { file, cut }: das Original, solange das Formular offen ist, damit man den Ausschnitt neu wählen kann
+    const usePhoto = async (file, start, stored) => { // stored: das gespeicherte Foto, sonst ein neues
       try {
-        const { before, ...p } = await TK.processPhoto(file);
+        const cut = await TK.cropPhoto(file, start);
+        if (!cut || (stored && cut.whole)) return; // abgebrochen oder unverändert
+        $('#photo-info').textContent = 'Foto wird verkleinert …';
+        const { before, ...p } = await TK.processPhoto(file, cut);
+        source = { file, cut };
         photo = p;
         photoURL = URL.createObjectURL(p.full);
         dirty();
@@ -242,9 +243,15 @@
         showPhoto();
       } catch (x) { $('#photo-info').textContent = x.message; }
     };
+    const takePhoto = (e) => {
+      const file = e.target.files[0];
+      e.target.value = '';
+      if (file) usePhoto(file);
+    };
     $('#f-camera').addEventListener('change', takePhoto);
     $('#f-gallery').addEventListener('change', takePhoto);
-    $('#photo-del').addEventListener('click', () => { photo = null; photoURL = null; dirty(); showPhoto(); });
+    $('#photo-crop').addEventListener('click', async () => { if (source) usePhoto(source.file, source.cut); else usePhoto((await TK.store.get('photos', old.photoId)).full, null, true); });
+    $('#photo-del').addEventListener('click', () => { source = null; photo = null; photoURL = null; dirty(); showPhoto(); });
     $('#med-new').addEventListener('click', () => editMed(null));
     $('#tag-add').addEventListener('click', addTag);
     $('#new-tag').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addTag(); } });

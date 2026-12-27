@@ -28,7 +28,7 @@ Die Startseite „In Pflege“ zeigt nur die Tauben, die gerade da sind. Der „
 | `js/config.js` | Kennungen für die Cloud-Anbieter |
 | `js/cloud.js` | Anmeldung und Dateizugriff bei Dropbox, Google Drive, OneDrive, Ordner |
 | `js/autobackup.js` | Automatisches Backup: wann, was, wie lange |
-| `js/images.js` | Fotoverkleinerung, gezeichnete Platzhalter |
+| `js/images.js` | Fotos zuschneiden und verkleinern, gezeichnete Platzhalter |
 | `js/view-*.js`, `js/app.js` | Ansichten und Navigation |
 | `sw.js`, `manifest.webmanifest` | Installation und Offline-Modus |
 

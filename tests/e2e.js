@@ -121,6 +121,7 @@ if (PART) (async () => {
     await a.click('#nav .new');
     await a.fill('#f-name', 'Test <b>Taube</b>');
     await a.setInputFiles('#f-camera', photo);
+    await a.waitForSelector('.crop img'); await sheet(a, 'Übernehmen'); await gone(a);
     await a.waitForSelector('#photo-view img');
     await a.fill('#f-area', 'Hafen');
     await a.fill('#f-exact', 'Geheimgasse 7');
@@ -139,13 +140,48 @@ if (PART) (async () => {
 
   if (PART === 'allein') {
   await step('Foto verkleinert und ohne EXIF gespeichert', async () => {
-    const r = await a.evaluate(async () => { const [p] = await TK.store.all('photos'); const b = await createImageBitmap(p.full); return { w: b.width, size: p.full.size, text: await p.full.text() }; });
-    assert.equal(r.w, 1280);
+    const r = await a.evaluate(async () => { const [p] = await TK.store.all('photos'); const b = await createImageBitmap(p.full); return { w: b.width, h: b.height, size: p.full.size, text: await p.full.text() }; });
+    assert.deepEqual([r.w, r.h], [1280, 1280]);
     assert(r.size < fs.statSync(photo).size);
     assert(!r.text.includes('GEHEIMER'));
     assert(segments(fs.readFileSync(photo)).includes('e1')); // das Original hat EXIF
     const urls = await a.evaluate(async () => { const [p] = await TK.store.all('photos'); return [await TK.blobToDataURL(p.full), await TK.blobToDataURL(p.thumb)]; });
     urls.forEach((u, i) => assertClean(u, ['groß', 'klein'][i]));
+  });
+
+  await step('Fotos sind quadratisch, der Ausschnitt ist frei wählbar', async () => {
+    const p = await device(); await go(p, 'neu');
+    // Drei Quadrate nebeneinander: rot, grün, blau. Gedreht (EXIF-Ausrichtung 6) liegen sie untereinander.
+    const strip = Buffer.from(await p.evaluate(() => { const c = document.createElement('canvas'); c.width = 1200; c.height = 400; const x = c.getContext('2d'); ['#f00', '#0f0', '#00f'].forEach((f, i) => { x.fillStyle = f; x.fillRect(i * 400, 0, 400, 400); }); return c.toDataURL('image/jpeg', 0.95).split(',')[1]; }), 'base64');
+    const tiff = Buffer.from('4578696600004d4d002a000000080001011200030000000100060000' + '00000000', 'hex');
+    const file = (name, data) => { const f = path.join(tmp, name); fs.writeFileSync(f, data); return f; };
+    const flat = file('streifen.jpg', strip); const turned = file('gedreht.jpg', Buffer.concat([strip.subarray(0, 2), Buffer.from([0xff, 0xe1, 0, tiff.length + 2]), tiff, strip.subarray(2)]));
+    const color = (el) => p.evaluate(async (q) => { const i = document.querySelector(q); await i.decode(); const c = document.createElement('canvas'); c.width = i.naturalWidth; c.height = i.naturalHeight; const x = c.getContext('2d'); x.drawImage(i, 0, 0); const at = (u, v) => { const d = x.getImageData(Math.floor(u * (c.width - 1)), Math.floor(v * (c.height - 1)), 1, 1).data; return ['r', 'g', 'b'][[...d].slice(0, 3).indexOf(Math.max(d[0], d[1], d[2]))]; }; return [c.width, c.height, at(0.02, 0.02) + at(0.5, 0.5) + at(0.98, 0.98)]; }, el);
+    const open = async (f) => { await p.setInputFiles('#f-gallery', f); await p.waitForSelector('.crop img'); };
+    const take = async () => { await sheet(p, 'Übernehmen'); await gone(p); await p.waitForFunction(() => /Verkleinert von/.test(document.querySelector('#photo-info').textContent)); return color('#photo-view img'); };
+    const keys = async (k, n) => { await p.locator('.crop').focus(); for (let i = 0; i < n; i++) await p.keyboard.press(k); };
+    // Abbrechen ändert nichts, danebentippen schließt nicht
+    await open(flat); await p.mouse.click(10, 10); assert.equal(await p.locator('.crop').count(), 1); await sheet(p, 'Abbrechen'); await gone(p); assert.equal(await p.locator('#photo-view img').count(), 0); assert(await p.locator('#photo-crop').isHidden());
+    await open(flat); assert.deepEqual(await take(), [400, 400, 'ggg']); // Vorgabe: Mitte
+    // Neu zuschneiden beginnt beim letzten Ausschnitt und kennt noch das ganze Foto
+    await p.click('#photo-crop'); await p.waitForSelector('.crop img'); await keys('ArrowLeft', 20); assert.deepEqual(await take(), [400, 400, 'rrr']);
+    await p.click('#photo-crop'); await p.waitForSelector('.crop img'); const r = await p.locator('.crop').boundingBox();
+    assert(Math.abs(r.width - r.height) < 1); await p.mouse.move(r.x + r.width - 5, r.y + 50); await p.mouse.down(); await p.mouse.move(r.x + 5, r.y + 50, { steps: 4 }); await p.mouse.move(r.x + 5 - r.width * 1.5, r.y + 50, { steps: 4 }); await p.mouse.up();
+    assert.deepEqual(await take(), [400, 400, 'bbb']);
+    // Vergrößern per Regler und mit zwei Fingern, nie über das Bild hinaus
+    await p.click('#photo-crop'); await p.waitForSelector('.crop img'); await p.locator('#crop-zoom').focus(); await p.keyboard.press('End'); await keys('ArrowRight', 30); assert.deepEqual(await take(), [200, 200, 'bbb']);
+    await open(flat); await p.evaluate(() => { const b = document.querySelector('.crop'); b.setPointerCapture = () => {}; const q = b.getBoundingClientRect(); const f = (t, id, u) => b.dispatchEvent(new PointerEvent(t, { pointerId: id, clientX: q.left + u * q.width, clientY: q.top + q.height / 2, bubbles: true })); f('pointerdown', 1, 0.4); f('pointerdown', 2, 0.6); f('pointermove', 1, 0.35); f('pointermove', 2, 0.65); f('pointerup', 1, 0.35); f('pointerup', 2, 0.65); });
+    const pinched = await take(); assert(Math.abs(pinched[0] - 267) <= 2 && pinched[0] === pinched[1] && pinched[2] === 'ggg', String(pinched));
+    // Hochkant aufgenommen: Der Ausschnitt gilt für das Bild, wie man es sieht
+    await open(turned); await keys('ArrowUp', 20); assert.deepEqual(await take(), [400, 400, 'rrr']); await p.click('#photo-crop'); await p.waitForSelector('.crop img'); await keys('ArrowDown', 40); assert.deepEqual(await take(), [400, 400, 'bbb']);
+    await p.fill('#f-name', 'Quadrat'); await p.click('.savebar .btn'); await p.waitForSelector('.portrait .art img');
+    // Älteres Foto im Querformat: quadratisch gezeigt, unverändert gespeichert, später zuschneidbar
+    await p.evaluate(async (b64) => { const full = TK.dataURLToBlob(`data:image/jpeg;base64,${b64}`); await TK.store.saveBird(TK.cleanBird({ id: 'quer', nr: 60, name: 'Quer' }), { full, thumb: full }); }, strip.toString('base64'));
+    await go(p, 'taube-quer'); const shown = await p.evaluate(() => { const i = document.querySelector('.portrait .art img'); const q = i.getBoundingClientRect(); return [Math.round(q.width - q.height), getComputedStyle(i).objectFit, i.naturalWidth]; }); assert.deepEqual(shown, [0, 'cover', 1200]);
+    await go(p, 'bearbeiten-quer'); await p.click('#photo-crop'); await p.waitForSelector('.crop img'); await keys('ArrowRight', 20); assert.deepEqual(await take(), [400, 400, 'bbb']); await p.click('.savebar .btn'); await p.waitForSelector('.portrait .art img'); assert.deepEqual(await color('.portrait .art img'), [400, 400, 'bbb']);
+    // Schon quadratisch und unverändert übernommen: kein erneutes Speichern mit Qualitätsverlust
+    await go(p, 'bearbeiten-quer'); await p.click('#photo-crop'); await p.waitForSelector('.crop img'); await sheet(p, 'Übernehmen'); await gone(p); await p.waitForTimeout(200); assert.equal(await p.evaluate(() => TK.dirty), false);
+    await p.context().close();
   });
 
   await step('Neuladen behält alles', async () => { await a.reload(); await a.waitForSelector('.portrait .art img'); });

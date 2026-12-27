@@ -8,6 +8,7 @@ Versionen folgen dem Schema `HAUPT.NEBEN.FEHLER`:
 
 ## 0.11.0 (27.12.2026)
 
+- Fotos sind quadratisch. Beim Hinzufügen wählst du den Ausschnitt: verschieben, mit zwei Fingern oder dem Regler vergrößern. „Zuschneiden“ geht auch später noch. Ältere Fotos in anderem Format zeigt die App mittig zugeschnitten, gespeichert bleiben sie ganz, bis jemand sie zuschneidet.
 - Geschätztes Alter: Der Schieberegler geht jetzt tageweise bis 28 Tage, danach folgen 5 bis 12 Wochen. Schon gespeicherte Angaben wie „etwa 3 Wochen“ bleiben stehen.
 
 ## 0.10.0 (27.12.2026)
