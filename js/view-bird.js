@@ -40,13 +40,13 @@
   let current = null;
   TK.views.taube = (el, id) => {
     const b = current = TK.store.bird(id);
-    if (!b) { el.innerHTML = h`<div class="wrap empty"><h2>Diese Taube gibt es nicht mehr</h2><a class="btn" href="#kodex">Zum Kodex</a></div>`; return; }
+    if (!b) { el.innerHTML = h`<div class="wrap empty"><h2>Diese Taube gibt es nicht mehr</h2><a class="btn" href="#${TK.home}">Zur Übersicht</a></div>`; return; }
     let order = TK.kodexOrder();
     if (!order.includes(b)) order = TK.filterBirds(S.birds, {});
     const i = order.indexOf(b);
     const p = TK.privacyOf(b, S.settings.privacy);
     el.innerHTML = h`<div class="wrap detail">
-      <div class="topbar"><a class="round" href="#kodex" aria-label="Zurück zum Kodex">${icon('back')}</a>
+      <div class="topbar"><a class="round" href="#${TK.home}" aria-label="Zurück zur Übersicht">${icon('back')}</a>
         <span class="grow">${b.demo && 'Beispieltaube'}</span>
         ${order[i - 1] && h`<a class="round" href="#taube-${order[i - 1].id}" aria-label="Vorherige Taube: ${TK.birdName(order[i - 1])}">${icon('prev')}</a>`}
         ${order[i + 1] && h`<a class="round" href="#taube-${order[i + 1].id}" aria-label="Nächste Taube: ${TK.birdName(order[i + 1])}">${icon('following')}</a>`}</div>
@@ -136,7 +136,7 @@
       if (!await TK.confirm(`${TK.birdName(b)} löschen?`, 'Steckbrief, Foto und Medikation werden endgültig von diesem Gerät entfernt.')) return;
       await TK.store.deleteBird(b);
       TK.toast('Taube gelöscht');
-      TK.go('kodex', true);
+      TK.go(TK.home, true);
     },
     'preview-share': () => {
       const b = current;
@@ -155,7 +155,7 @@
   // --- Formular ---
   TK.views.form = (el, id) => {
     const old = id && TK.store.bird(id);
-    if (id && !old) { TK.go('kodex', true); return; }
+    if (id && !old) { TK.go(TK.home, true); return; }
     const b = old || TK.cleanBird({ nr: TK.store.nextNr(), ageClass: 'unbekannt' });
     let { meds } = b;
     let photo; // siehe store.saveBird
@@ -165,7 +165,7 @@
     const seg = (name, set, val) => h`<div class="segment">${Object.entries(set).map(([k, l]) => h`<label><input type="radio" name="${name}" value="${k}" ${checked(val === k)}><span>${l}</span></label>`)}</div>`;
 
     el.innerHTML = h`<form class="wrap form" id="bird-form" novalidate data-status="${b.status}">
-      <div class="topbar"><a class="round" href="${old ? `#taube-${b.id}` : '#kodex'}" aria-label="Abbrechen">${icon('x')}</a><h1 class="grow">${old ? `${TK.birdName(b)} bearbeiten` : 'Neue Taube'}</h1></div>
+      <div class="topbar"><a class="round" href="${old ? `#taube-${b.id}` : `#${TK.home}`}" aria-label="Abbrechen">${icon('x')}</a><h1 class="grow">${old ? `${TK.birdName(b)} bearbeiten` : 'Neue Taube'}</h1></div>
       <section class="panel photo-panel"><div class="art" id="photo-view"></div>
         <div class="photo-btns"><label class="btn primary cam">${icon('camera')}Foto machen<input type="file" id="f-camera" accept="image/*" capture="environment"></label>
         <label class="btn">${icon('image')}Bild wählen<input type="file" id="f-gallery" accept="image/*"></label>

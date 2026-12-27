@@ -334,7 +334,7 @@
       await TK.store.saveSettings({ seeded: true });
       await TK.loadGroups();
       TK.toast('Alle Daten gelöscht');
-      TK.go('kodex');
+      TK.go('pflege');
     },
   });
 }

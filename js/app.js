@@ -2,11 +2,11 @@
 {
   const { $ } = TK;
   const S = TK.state;
-  const NAV = { kodex: 'kodex', taube: 'kodex', bearbeiten: 'kodex', neu: 'neu', statistik: 'statistik', gruppen: 'gruppen', beitritt: 'gruppen', gast: 'gruppen', privatsphaere: 'gruppen', backup: 'gruppen' };
-  const TITLE = { beitritt: 'Einladung', neu: 'Neue Taube', statistik: 'Statistik', gruppen: 'Gruppen', privatsphaere: 'Privatsphäre', backup: 'Backup' };
+  const NAV = { pflege: 'pflege', kodex: 'kodex', taube: '', bearbeiten: '', neu: 'neu', statistik: 'statistik', gruppen: 'gruppen', beitritt: 'gruppen', gast: 'gruppen', privatsphaere: 'gruppen', backup: 'gruppen' };
+  const TITLE = { kodex: 'Kodex', beitritt: 'Einladung', neu: 'Neue Taube', statistik: 'Statistik', gruppen: 'Gruppen', privatsphaere: 'Privatsphäre', backup: 'Backup' };
   let route = '';
   let drawn = 0;
-  let kodexScroll = 0;
+  const listScroll = { pflege: 0, kodex: 0 };
 
   const parse = () => {
     const r = location.hash.slice(1);
@@ -14,7 +14,7 @@
     if ((m = /^(taube|bearbeiten)-([\w-]+)$/.exec(r))) return [m[1], m[2]];
     if ((m = /^beitritt-([\w-]+)$/.exec(r))) return ['beitritt', m[1]];
     if ((m = /^gast-([\w-]+)\.([\w-]+)$/.exec(r))) return ['gast', m[1], m[2]];
-    return [NAV[r] ? r : 'kodex'];
+    return [NAV[r] ? r : 'pflege']; // Startseite
   };
 
   TK.render = () => {
@@ -23,7 +23,7 @@
     const live = () => n === drawn; // asynchrone Ansichten dürfen eine neuere nicht überschreiben
     const el = $('#view');
     document.title = TITLE[name] ? `${TITLE[name]} · Taubenkodex` : 'Taubenkodex';
-    TK.$$('#nav a').forEach((x) => (x.dataset.nav === NAV[name] ? x.setAttribute('aria-current', 'page') : x.removeAttribute('aria-current')));
+    TK.$$('#nav a').forEach((x) => (x.dataset.nav === (NAV[name] || TK.home) ? x.setAttribute('aria-current', 'page') : x.removeAttribute('aria-current')));
     document.body.dataset.route = name;
     TK.stale = false;
     navDot();
@@ -52,8 +52,8 @@
     const from = route;
     route = location.hash;
     await TK.render();
-    const back = parse()[0] === 'kodex' && from.startsWith('#taube-');
-    scrollTo(0, back ? kodexScroll : 0);
+    const back = parse()[0] in listScroll && from.startsWith('#taube-');
+    scrollTo(0, back ? listScroll[parse()[0]] : 0);
     $('#view').focus({ preventScroll: true });
   };
   TK.go = (r, replace) => {
@@ -65,17 +65,17 @@
     if (location.hash === route) return;
     if (TK.dirty) {
       const to = location.hash;
-      history.pushState(null, '', route || '#kodex');
+      history.pushState(null, '', route || '#pflege');
       if (!await TK.confirm('Änderungen verwerfen?', 'Deine Eingaben sind noch nicht gespeichert.', 'Verwerfen')) return;
       TK.dirty = false;
-      if (to === location.hash) arrive(); else location.replace(to || '#kodex');
+      if (to === location.hash) arrive(); else location.replace(to || '#pflege');
       return;
     }
     TK.$$('dialog').forEach((d) => d.close());
     arrive();
   });
   addEventListener('beforeunload', (e) => { if (TK.dirty) e.preventDefault(); });
-  addEventListener('scroll', () => { if (document.body.dataset.route === 'kodex') kodexScroll = scrollY; }, { passive: true });
+  addEventListener('scroll', () => { const r = document.body.dataset.route; if (r in listScroll) listScroll[r] = scrollY; }, { passive: true });
 
   document.addEventListener('click', async (e) => {
     const el = e.target.closest('[data-act]');

@@ -1,11 +1,14 @@
-// Übersicht: Suche, Filter, Karten.
+// Zwei Listen mit eigenen Filtern: Startseite (nur Tauben in Pflege) und der gesamte Kodex.
 {
   const { h, $, icon } = TK;
   const S = TK.state;
   TK.views = {};
   TK.actions = {};
   const EMPTY = { q: '', status: '', age: '', tags: [], from: '', to: '', sort: 'neu' };
-  const f = { ...EMPTY };
+  const filters = { pflege: { ...EMPTY, tags: [] }, kodex: { ...EMPTY, tags: [] } };
+  let f = filters.pflege;
+  TK.home = 'pflege'; // zuletzt gezeigte Liste, Ziel der Zurück-Knöpfe
+  const pool = () => (TK.home === 'pflege' ? S.birds.filter((b) => b.status === 'pflege') : S.birds);
 
   TK.badge = (status) => h`<span class="badge s-${status}">${icon(TK.STATUS[status].icon)}${TK.STATUS[status].label}</span>`;
   const quick = (b) => {
@@ -23,34 +26,41 @@
     </div></a>`;
 
   const active = () => [
+    f.status === 'verstorben' && ['status', TK.STATUS.verstorben.label],
     f.age && ['age', TK.AGES[f.age]], ...f.tags.map((t) => [`tag:${t}`, t]),
     f.from && ['from', `ab ${TK.fmt(f.from)}`], f.to && ['to', `bis ${TK.fmt(f.to)}`],
   ].filter(Boolean);
 
   const results = () => {
-    const list = TK.filterBirds(S.birds, f);
+    const all = pool();
+    const list = TK.filterBirds(all, f);
     const act = active();
     $('#results').innerHTML = h`
       ${act.length > 0 && h`<div class="chips">${act.map(([k, l]) => h`<button class="chip on" data-act="unfilter" data-key="${k}" aria-label="Filter ${l} entfernen">${l}${icon('x')}</button>`)}</div>`}
       ${list.length ? h`<div class="cards">${list.map((b) => TK.card(b, `#taube-${b.id}`))}</div>`
-        : S.birds.length ? h`<div class="empty"><p>Keine Taube passt zu Suche und Filtern.</p><button class="btn" data-act="reset-filter">Filter zurücksetzen</button></div>`
+        : all.length ? h`<div class="empty"><p>Keine Taube passt zu Suche und Filtern.</p><button class="btn" data-act="reset-filter">Filter zurücksetzen</button></div>`
+          : S.birds.length ? h`<div class="empty">${TK.pigeon({ plumage: 'weiss', ageClass: 'adult' })}<h2>Gerade ist keine Taube in Pflege</h2><p>Alle bisherigen Tauben findest du im Kodex.</p><a class="btn primary" href="#neu">${icon('plus')}Taube aufnehmen</a><a class="btn" href="#kodex">Zum Kodex</a></div>`
           : h`<div class="empty">${TK.pigeon({ plumage: 'blau', ageClass: 'adult' })}<h2>Noch keine Taube im Kodex</h2><p>Für den ersten Eintrag reicht ein Foto oder ein Name.</p><a class="btn primary" href="#neu">${icon('plus')}Erste Taube anlegen</a></div>`}`;
-    $('#count').textContent = act.length || f.q || f.status ? `${list.length} von ${S.birds.length}` : '';
+    $('#count').textContent = act.length || f.q || f.status ? `${list.length} von ${all.length}` : '';
     TK.$$('[data-act=status]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.key === f.status));
     $('#filter-btn').classList.toggle('on', act.length > 0);
   };
 
-  TK.views.kodex = (el) => {
+  const view = (home) => (el) => {
+    TK.home = home;
+    f = filters[home];
     const n = (s) => S.birds.filter((b) => b.status === s).length;
     const real = S.birds.filter((b) => !b.demo).length;
     const { remindDays, lastBackup } = S.settings;
     const due = real > 0 && remindDays > 0 && Date.now() - lastBackup > remindDays * 864e5;
+    const treated = pool().filter((b) => b.meds.some(TK.medActive)).length;
     el.innerHTML = h`<header class="hero"><div class="wrap">
-        <div class="brand"><span class="lens" aria-hidden="true"></span><h1>Taubenkodex</h1></div>
-        <div class="status-row" role="group" aria-label="Nach Status filtern">
+        <div class="brand"><span class="lens" aria-hidden="true"></span><div><h1>${home === 'pflege' ? 'Taubenkodex' : 'Gesamter Kodex'}</h1>
+          ${home === 'pflege' && h`<p>${n('pflege') === 1 ? '1 Taube' : `${n('pflege')} Tauben`} in Pflege${treated > 0 && `, ${treated} mit laufender Behandlung`}</p>`}</div></div>
+        ${home === 'kodex' && h`<div class="status-row" role="group" aria-label="Nach Status filtern">
           <button data-act="status" data-key=""><b>${S.birds.length}</b>Alle</button>
-          ${Object.entries(TK.STATUS).map(([k, s]) => h`<button data-act="status" data-key="${k}"><b><i class="led s-${k}"></i>${n(k)}</b>${s.label}</button>`)}
-        </div></div></header>
+          ${['pflege', 'entlassen'].map((k) => h`<button data-act="status" data-key="${k}"><b><i class="led s-${k}"></i>${n(k)}</b>${TK.STATUS[k].label}</button>`)}
+        </div>`}</div></header>
       <div class="wrap">
         <div class="searchbar"><label class="search">${icon('search')}<span class="sr">Suche</span><input id="q" type="search" placeholder="Name, Nummer, Ort, Befund" value="${f.q}" autocomplete="off"></label>
           <button class="round" id="filter-btn" data-act="filter" aria-label="Filter und Sortierung">${icon('filter')}</button></div>
@@ -61,6 +71,9 @@
     $('#q').addEventListener('input', (e) => { f.q = e.target.value; results(); });
     results();
   };
+
+  TK.views.pflege = view('pflege');
+  TK.views.kodex = view('kodex');
 
   Object.assign(TK.actions, {
     status: (b) => { f.status = b.dataset.key; results(); },
@@ -78,11 +91,13 @@
     },
     filter: () => {
       const used = new Map();
-      S.birds.forEach((b) => b.tags.forEach((t) => used.set(t, (used.get(t) || 0) + 1)));
+      const inKodex = TK.home === 'kodex';
+      pool().forEach((b) => b.tags.forEach((t) => used.set(t, (used.get(t) || 0) + 1)));
       const y = TK.today().slice(0, 4);
       TK.sheet({
         title: 'Filter und Sortierung', submit: 'Anwenden',
         body: h`<label class="field">Sortieren nach<select id="f-sort" name="sort">${[['neu', 'Neueste Aufnahme'], ['nr', 'Nummer'], ['name', 'Name'], ['dauer', 'Längste Pflegedauer']].map(([k, l]) => h`<option value="${k}" ${f.sort === k && TK.raw('selected')}>${l}</option>`)}</select></label>
+          ${inKodex && h`<label class="field">Status<select id="f-status" name="status"><option value="">Alle</option>${Object.entries(TK.STATUS).map(([k, s]) => h`<option value="${k}" ${f.status === k && TK.raw('selected')}>${s.label}</option>`)}</select></label>`}
           <label class="field">Alter<select id="f-age" name="age"><option value="">Alle Altersstufen</option>${Object.entries(TK.AGES).map(([k, l]) => h`<option value="${k}" ${f.age === k && TK.raw('selected')}>${l}</option>`)}</select></label>
           ${used.size > 0 && h`<fieldset><legend>Erkrankungen und Befunde</legend><div class="chips">${[...used].sort((a, b) => b[1] - a[1]).map(([t, c]) => h`<label class="chip"><input type="checkbox" name="tags" value="${t}" ${f.tags.includes(t) && TK.raw('checked')}>${t} (${c})</label>`)}</div></fieldset>`}
           <fieldset><legend>Aufgenommen im Zeitraum</legend><div class="chips">${[['30 Tage', TK.daysAgo(30), ''], ['Dieses Jahr', `${y}-01-01`, ''], ['Letztes Jahr', `${y - 1}-01-01`, `${y - 1}-12-31`], ['Beliebig', '', '']].map(([l, a, b]) => h`<button type="button" class="chip" data-from="${a}" data-to="${b}">${l}</button>`)}</div>
@@ -94,11 +109,11 @@
         onSubmit: (fd) => {
           const from = fd.get('from'); const to = fd.get('to');
           if (from && to && from > to) return 'Das Enddatum liegt vor dem Startdatum.';
-          Object.assign(f, { sort: fd.get('sort'), age: fd.get('age'), tags: fd.getAll('tags'), from, to });
+          Object.assign(f, { sort: fd.get('sort'), status: fd.get('status') || '', age: fd.get('age'), tags: fd.getAll('tags'), from, to });
           results();
         },
       });
     },
   });
-  TK.kodexOrder = () => TK.filterBirds(S.birds, f);
+  TK.kodexOrder = () => TK.filterBirds(pool(), f);
 }

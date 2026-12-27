@@ -10,6 +10,10 @@ Digitales Pflegebuch für Taubenschützer:innen und Pflegestellen, im Stil eines
 
 Daten gehören immer zu einem Browser und einer Adresse. Wer die App umzieht, nimmt sie per Backup mit.
 
+## Bedienung
+
+Die Startseite „In Pflege“ zeigt nur die Tauben, die gerade da sind. Der „Kodex“ daneben enthält alle. Verstorbene lassen sich dort über „Filter und Sortierung“ einzeln anzeigen.
+
 ## Aufbau
 
 | Datei | Inhalt |

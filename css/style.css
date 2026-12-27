@@ -99,7 +99,7 @@ legend { padding: 0 0 6px; font-size: 14px; font-weight: 500; color: var(--soft)
 .form-error:empty { display: none; }
 
 /* Navigation: unten am Smartphone, links am Computer */
-#nav { position: fixed; z-index: 5; inset: auto 0 0; display: grid; grid-template-columns: repeat(4, 1fr); padding: 0 max(8px, env(safe-area-inset-right, 0px)) env(safe-area-inset-bottom, 0px) max(8px, env(safe-area-inset-left, 0px)); background: var(--card); border-top: 1px solid var(--line); }
+#nav { position: fixed; z-index: 5; inset: auto 0 0; display: grid; grid-template-columns: repeat(5, 1fr); padding: 0 max(8px, env(safe-area-inset-right, 0px)) env(safe-area-inset-bottom, 0px) max(8px, env(safe-area-inset-left, 0px)); background: var(--card); border-top: 1px solid var(--line); }
 #nav a { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; height: var(--nav); color: var(--soft); font-size: 13px; font-weight: 500; line-height: 1.1; text-align: center; text-decoration: none; }
 #nav a[aria-current] { color: var(--ink); }
 #nav a[aria-current] .icon { stroke-width: 2.6; }
@@ -111,7 +111,8 @@ legend { padding: 0 0 6px; font-size: 14px; font-weight: 500; color: var(--soft)
 .hero .wrap { padding-block: calc(18px + env(safe-area-inset-top, 0px)) 14px; }
 .brand { display: flex; align-items: center; gap: 14px; }
 .lens { width: 58px; height: 58px; flex: none; border-radius: 50%; border: 5px solid #eef2ea; background: radial-gradient(circle at 62% 34%, #fff 0 8%, transparent 9%), radial-gradient(circle, #17181c 0 36%, #f39a57 38% 50%, #e4602a 70%); box-shadow: 0 3px 0 var(--blue-deep); }
-.status-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 16px; }
+.brand p { margin-top: 3px; color: #dfe8ee; }
+.status-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 16px; }
 .status-row button { display: grid; justify-items: center; align-content: center; min-height: 60px; padding: 6px 2px; border: 0; border-radius: 14px; background: var(--blue-deep); color: #fff; font-size: 13.5px; line-height: 1.25; }
 .status-row b { display: flex; align-items: center; gap: 7px; font-size: 20px; font-weight: 600; }
 .status-row button[aria-pressed=true] { background: #eef2ea; color: #1d2a36; }
@@ -281,7 +282,7 @@ form#privacy-form { display: grid; gap: 16px; }
   #nav a[aria-current] { background: var(--blue); }
   :root #nav { display: grid !important; }
   .hero .wrap { display: flex; align-items: center; justify-content: space-between; gap: 32px; padding-block: 22px; }
-  .status-row { margin: 0; grid-template-columns: repeat(4, 112px); }
+  .status-row { margin: 0; grid-template-columns: repeat(3, 112px); }
   .savebar { margin-inline: 0; border-radius: var(--r); border: 0; }
   .wrap { padding-inline: 28px; }
 }

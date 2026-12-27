@@ -95,7 +95,17 @@ if (PART) (async () => {
   const photo = path.join(tmp, 'foto.jpg');
   fs.writeFileSync(photo, Buffer.concat([jpeg.subarray(0, 2), Buffer.from([0xff, 0xe1, 0, exif.length + 2]), exif, jpeg.subarray(2)]));
 
-  await step('Demo-Tauben beim ersten Start', async () => assert.equal(await a.locator('.card').count(), 3));
+  await step('Startseite zeigt nur Tauben in Pflege, der Kodex alle', async () => {
+    assert.equal(await a.locator('.card').count(), 1); assert.match(await a.textContent('.hero'), /1 Taube in Pflege, 1 mit laufender Behandlung/);
+    assert.equal(await a.locator('.status-row').count(), 0);
+    await go(a, 'kodex'); assert.equal(await a.locator('.card').count(), 3);
+    assert.doesNotMatch(await a.textContent('.status-row'), /Verstorben/);
+    await a.click('.card:has-text("Frieda")'); await a.waitForSelector('.portrait');
+    assert.equal(await a.locator('#nav [aria-current]').getAttribute('data-nav'), 'kodex');
+    await a.click('.topbar a'); await a.waitForSelector('.status-row');
+    await go(a, 'pflege'); await a.click('.card'); await a.waitForSelector('.portrait'); await a.click('.topbar a'); await a.waitForSelector('.hero:has-text("in Pflege")');
+    assert.equal(await a.locator('.status-row').count(), 0);
+  });
 
   await step('Anlegen mit Foto, Tag und Mittel; HTML im Namen bleibt Text', async () => {
     await a.click('#nav .new');
@@ -162,7 +172,7 @@ if (PART) (async () => {
     await a.fill('#q', 'hafen'); assert.equal(await a.locator('.card').count(), 1);
     await a.fill('#q', '#001'); assert.equal(await a.locator('.card').count(), 1);
     await a.fill('#q', '');
-    await a.click('[data-act=status][data-key=verstorben]'); assert.equal(await a.locator('.card').count(), 1);
+    await a.click('#filter-btn'); await a.selectOption('#f-status', 'verstorben'); await sheet(a, 'Anwenden'); await gone(a); assert.equal(await a.locator('#results > .chips').innerText(), 'Verstorben'); assert.equal(await a.locator('.card').count(), 1);
     await a.click('[data-act=status][data-key=""]');
     await a.click('#filter-btn'); await a.locator('dialog .chip', { hasText: 'Trichomonaden' }).click(); await sheet(a, 'Anwenden'); await gone(a);
     assert.equal(await a.locator('.card').count(), 1);
@@ -278,7 +288,7 @@ if (PART) (async () => {
 
   await step('Kein seitliches Scrollen bei 360 px', async () => {
     const s = await device({ viewport: { width: 360, height: 740 } });
-    for (const r of ['kodex', 'neu', 'statistik', 'gruppen', 'privatsphaere', 'backup']) { await go(s, r); assert.equal(await s.evaluate(() => document.documentElement.scrollWidth), 360, r); }
+    for (const r of ['pflege', 'kodex', 'neu', 'statistik', 'gruppen', 'privatsphaere', 'backup']) { await go(s, r); assert.equal(await s.evaluate(() => document.documentElement.scrollWidth), 360, r); }
   });
 
   } else if (PART === 'zahlen') {
