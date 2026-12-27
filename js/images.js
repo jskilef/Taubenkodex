@@ -23,6 +23,26 @@
     } finally { URL.revokeObjectURL(url); }
   };
 
+  // JPEG ohne EXIF, XMP, IPTC und Kommentare? Erlaubt sind nur JFIF (APP0), Farbprofil (APP2) und Adobe-Farbangabe (APP14).
+  const isClean = (b) => {
+    if (b[0] !== 0xff || b[1] !== 0xd8) return false;
+    for (let i = 2; i + 4 <= b.length;) {
+      if (b[i] !== 0xff) return false;
+      const m = b[i + 1];
+      if (m === 0xda) return true; // ab hier nur noch Bilddaten
+      if (m === 0xfe || (m >= 0xe0 && m <= 0xef && ![0xe0, 0xe2, 0xee].includes(m))) return false;
+      i += 2 + b[i + 2] * 256 + b[i + 3];
+    }
+    return false;
+  };
+  // Für Fotos aus Backups: Saubere bleiben unverändert, alle anderen werden neu gezeichnet. Unlesbares ergibt null.
+  TK.cleanPhoto = async (blob, max) => {
+    if (!blob || isClean(new Uint8Array(await blob.arrayBuffer()))) return blob;
+    const url = URL.createObjectURL(blob);
+    const img = new Image();
+    try { img.src = url; await img.decode(); return await shrink(img, max, 0.82); } catch { return null; } finally { URL.revokeObjectURL(url); }
+  };
+
   // Kleines Bild für Gruppen: muss samt Steckbrief in eine Relay-Nachricht passen
   TK.miniPhoto = async (blob) => {
     const url = URL.createObjectURL(blob);

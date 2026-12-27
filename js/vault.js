@@ -72,8 +72,8 @@
       if (mine && mine.updatedAt >= b.updatedAt) continue;
       if (mine?.photoId) ops.push(['photos', 'delete', mine.photoId]);
       const p = b.photoId && Object.hasOwn(o.photos || {}, b.photoId) ? o.photos[b.photoId] : null;
-      const full = TK.dataURLToBlob(p?.full);
-      const thumb = TK.dataURLToBlob(p?.thumb) || full;
+      const full = await TK.cleanPhoto(TK.dataURLToBlob(p?.full), 1280);
+      const thumb = await TK.cleanPhoto(TK.dataURLToBlob(p?.thumb), 480) || full;
       b.photoId = full ? TK.uuid() : null;
       if (full) ops.push(['photos', 'put', { id: b.photoId, full, thumb }]);
       ops.push(['birds', 'put', b]);

@@ -49,6 +49,7 @@ Neue Dateien auch in `sw.js` in die Liste `FILES` eintragen.
 
 - Jede Taube folgt dem Profil-Standard oder einer eigenen Einstellung: *nur für mich*, *nur anonyme Statistik* oder *in der Gruppe sichtbar*, Letzteres mit Freigabe pro Feld. Voreingestellt ist *nur für mich*. Beim Gründen und Beitreten fragt die App einmal nach.
 - Freitexte werden nicht durchsucht: Steht eine Adresse in den Notizen, wird sie mit den Notizen geteilt. Die Vorschau im Steckbrief zeigt genau, was andere sehen.
+- Fotos verlieren beim Hinzufügen alle Metadaten (EXIF mit Standort, Zeitpunkt und Gerät), noch bevor sie gespeichert werden. Dasselbe gilt für Fotos aus eingespielten Backups. Das Original in der Galerie bleibt unverändert.
 - Die Daten auf dem Gerät selbst sind nicht verschlüsselt. Schutz bietet die Gerätesperre.
 
 ## Backup

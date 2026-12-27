@@ -82,6 +82,9 @@ if (PART) (async () => {
   const download = async (p, click) => { const [d] = await Promise.all([p.waitForEvent('download'), click()]); const f = path.join(tmp, `${Date.now()}-${d.suggestedFilename()}`); await d.saveAs(f); return f; };
   const upload = async (p, click, file) => { const [c] = await Promise.all([p.waitForEvent('filechooser'), click()]); await c.setFiles(file); };
   const step = async (name, fn) => { await fn(); console.log('ok  ', name); };
+  // Marker aller Metadaten-Segmente vor den Bilddaten
+  const segments = (b) => { const out = []; for (let i = 2; b[i] === 0xff && b[i + 1] !== 0xda; i += 2 + b.readUInt16BE(i + 2)) out.push(b[i + 1].toString(16)); return out; };
+  const assertClean = (url, what) => { const b = Buffer.from(url.split(',')[1], 'base64'); assert.equal(b.readUInt16BE(0), 0xffd8, what); assert(!b.includes('GEHEIMER') && !segments(b).some((s) => ['e1', 'ed', 'fe'].includes(s)), `${what}: ${segments(b)}`); };
   const id = () => a.evaluate(() => TK.state.birds.find((b) => b.name === 'Test <b>Taube</b>').id);
 
   const a = await device();
@@ -119,6 +122,9 @@ if (PART) (async () => {
     assert.equal(r.w, 1280);
     assert(r.size < fs.statSync(photo).size);
     assert(!r.text.includes('GEHEIMER'));
+    assert(segments(fs.readFileSync(photo)).includes('e1')); // das Original hat EXIF
+    const urls = await a.evaluate(async () => { const [p] = await TK.store.all('photos'); return [await TK.blobToDataURL(p.full), await TK.blobToDataURL(p.thumb)]; });
+    urls.forEach((u, i) => assertClean(u, ['groß', 'klein'][i]));
   });
 
   await step('Neuladen behält alles', async () => { await a.reload(); await a.waitForSelector('.portrait .art img'); });
@@ -219,6 +225,21 @@ if (PART) (async () => {
     assert.equal(await c.evaluate(() => TK.state.groups.length), 0);
   });
 
+  await step('Fotos aus Backups verlieren EXIF, saubere bleiben unverändert', async () => {
+    const dirty = `data:image/jpeg;base64,${fs.readFileSync(photo).toString('base64')}`;
+    const r = await c.evaluate(async (x) => {
+      const cv = document.createElement('canvas'); cv.width = cv.height = 50; const png = cv.toDataURL('image/png');
+      const ok = cv.toDataURL('image/jpeg');
+      const mk = (n) => ({ id: `exif-${n}`, name: n, nr: 1, photoId: n });
+      await TK.restoreBackup({ birds: ['dirty', 'png', 'ok', 'kaputt'].map(mk), photos: { dirty: { full: x, thumb: x }, png: { full: png, thumb: png }, ok: { full: ok, thumb: ok }, kaputt: { full: 'data:image/jpeg;base64,AAAA' } } }, 'merge');
+      const out = { same: ok };
+      for (const n of ['dirty', 'png', 'ok', 'kaputt']) { const p = await TK.store.get('photos', TK.store.bird(`exif-${n}`).photoId || '-'); out[n] = p ? [await TK.blobToDataURL(p.full), await TK.blobToDataURL(p.thumb)] : null; }
+      return out;
+    }, dirty);
+    for (const n of ['dirty', 'png', 'ok']) r[n].forEach((u) => assertClean(u, n));
+    assert.equal(r.ok[0], r.same); assert.equal(r.kaputt, null);
+  });
+
   await step('Google Drive (simuliert): hochladen und zurückholen', async () => {
     let stored = ''; let meta = '';
     await b.context().route('https://accounts.google.com/gsi/client', (r) => r.fulfill({ contentType: 'text/javascript', body: 'window.google={accounts:{oauth2:{initTokenClient:(o)=>({requestAccessToken:()=>o.callback({access_token:"T",expires_in:3600})})}}}' }));
@@ -291,7 +312,7 @@ if (PART) (async () => {
   });
   await step('Automatisch geteilt wird nur Freigegebenes, das Relay sieht nur Verschlüsseltes', async () => {
     const got = await c.evaluate(() => JSON.stringify(TK.state.packages));
-    assert.match(got, /Station A[\s\S]*Hafen/); assert.match(got, /data:image\/jpeg/);
+    assert.match(got, /Station A[\s\S]*Hafen/); assertClean(got.match(/data:image\/jpeg;base64,[^"]+/)[0], 'in der Gruppe');
     assert.doesNotMatch(got, /Geheimgasse|RING-42|Eigenbefund|Pünktchen|Krümel/);
     const wire = [...relays.values()].flatMap((r) => r.log).join('\n');
     assert(relays.size === 4 && wire.length > 5000);

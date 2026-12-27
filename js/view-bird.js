@@ -166,7 +166,7 @@
       <section class="panel photo-panel"><div class="art" id="photo-view"></div>
         <div class="photo-btns"><label class="btn primary cam">${icon('camera')}Foto machen<input type="file" id="f-camera" accept="image/*" capture="environment"></label>
         <label class="btn">${icon('image')}Bild wählen<input type="file" id="f-gallery" accept="image/*"></label>
-        <button type="button" class="btn quiet danger-text" id="photo-del">Foto entfernen</button><p class="hint" id="photo-info">Wird auf dem Gerät verkleinert, Standortdaten im Bild werden entfernt.</p></div></section>
+        <button type="button" class="btn quiet danger-text" id="photo-del">Foto entfernen</button><p class="hint" id="photo-info">Wird auf dem Gerät verkleinert. Alle Metadaten (EXIF, auch der Standort) werden automatisch entfernt.</p></div></section>
       <section class="panel"><div class="pair name"><label class="field">Nummer<input id="f-nr" name="nr" inputmode="numeric" value="${b.nr || ''}"></label><label class="field">Name<input id="f-name" name="name" value="${b.name}" maxlength="80" autocomplete="off" placeholder="z. B. Krümel"></label></div>
         <fieldset><legend>Status</legend>${seg('status', { pflege: 'In Pflege', entlassen: 'Entlassen', verstorben: 'Verstorben' }, b.status)}</fieldset>
         <div class="only-entlassen"><label class="field">Entlassen am<input type="date" id="f-rel" name="releaseDate" value="${b.releaseDate}" max="${TK.today()}"></label><label class="field">Auswilderungsort oder Abgabe (optional)<input id="f-relp" name="releasePlace" value="${b.releasePlace}" maxlength="300"></label></div>
@@ -216,7 +216,7 @@
         photo = p;
         photoURL = URL.createObjectURL(p.full);
         dirty();
-        $('#photo-info').textContent = `Verkleinert von ${TK.bytes(before)} auf ${TK.bytes(p.full.size)}, ohne Standortdaten.`;
+        $('#photo-info').textContent = `Verkleinert von ${TK.bytes(before)} auf ${TK.bytes(p.full.size)}. EXIF-Daten und Standort sind entfernt.`;
         showPhoto();
       } catch (x) { $('#photo-info').textContent = x.message; }
     };
