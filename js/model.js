@@ -1,0 +1,191 @@
+// Datenmodell: Stammlisten, Normalisierung, Privatsphäre-Filter und Auswertung (ohne DOM).
+{
+  TK.STATUS = {
+    pflege: { label: 'In Pflege', icon: 'house' },
+    entlassen: { label: 'Entlassen', icon: 'wing' },
+    verstorben: { label: 'Verstorben', icon: 'flower' },
+  };
+  TK.AGES = { kueken: 'Küken', aestling: 'Ästling', jung: 'Jungtaube', adult: 'Adult', unbekannt: 'Unbekannt' };
+  TK.PLUMAGE = { blau: 'Blau', gehaemmert: 'Gehämmert', rot: 'Rot', weiss: 'Weiß', schwarz: 'Schwarz', gescheckt: 'Gescheckt' };
+  TK.TAGS = ['Anflugtrauma', 'Trichomonaden', 'PMV', 'Verschnürung', 'Abgemagert', 'Flügelverletzung', 'Beinverletzung',
+    'Beutegreifer', 'Kokzidien', 'Würmer', 'Salmonellen', 'Pilzinfektion', 'Vergiftung', 'Verwaist'];
+
+  // Stufen: nur für mich · nur anonyme Statistik · Steckbrief für die Gruppe
+  TK.LEVELS = {
+    privat: { label: 'Nur für mich', hint: 'Bleibt vollständig auf diesem Gerät.', icon: 'lock' },
+    statistik: { label: 'Nur anonyme Statistik', hint: 'Ohne Name, Foto und Ort. Nur Aufnahmemonat, Alter, Status, Pflegedauer und Befund-Tags.', icon: 'chart' },
+    gruppe: { label: 'In meiner Gruppe sichtbar', hint: 'Steckbrief mit den Feldern, die du unten freigibst.', icon: 'group' },
+  };
+  TK.PLACES = { verborgen: 'Verbergen', stadtteil: 'Nur Stadtteil', genau: 'Genaue Stelle' };
+  TK.SHARE_FIELDS = {
+    foto: 'Foto', befunde: 'Erkrankungen und Befunde', medikation: 'Medikation', sonstiges: 'Merkmale, Charakter und Notizen',
+    ring: 'Fußring-Nummer', auswilderung: 'Auswilderungsort oder Abgabe', todesgrund: 'Todesursache',
+  };
+  TK.DEFAULT_PRIVACY = {
+    level: 'privat', ort: 'stadtteil',
+    felder: { foto: true, befunde: true, medikation: true, sonstiges: true, ring: false, auswilderung: false, todesgrund: true },
+  };
+
+  const str = (v, max = 200) => (typeof v === 'string' || typeof v === 'number' ? String(v).trim().slice(0, max) : '');
+  const oneOf = (v, set, fallback) => (typeof v === 'string' && Object.hasOwn(set, v) ? v : fallback);
+  const date = (v) => (TK.isDate(v) ? v : '');
+  const id = (v) => (typeof v === 'string' && /^[\w-]{1,64}$/.test(v) ? v : TK.uuid());
+  const list = (v, max) => (Array.isArray(v) ? v.slice(0, max) : []);
+  TK.str = str;
+
+  TK.cleanPrivacy = (p) => ({
+    level: oneOf(p?.level, TK.LEVELS, TK.DEFAULT_PRIVACY.level),
+    ort: oneOf(p?.ort, TK.PLACES, TK.DEFAULT_PRIVACY.ort),
+    felder: Object.fromEntries(Object.keys(TK.SHARE_FIELDS).map((k) =>
+      [k, typeof p?.felder?.[k] === 'boolean' ? p.felder[k] : TK.DEFAULT_PRIVACY.felder[k]])),
+  });
+
+  TK.cleanMed = (m) => ({
+    id: id(m?.id), name: str(m?.name, 120), dose: str(m?.dose, 200),
+    from: date(m?.from), to: date(m?.to), notes: str(m?.notes, 1000),
+  });
+
+  // Einziger Weg, auf dem Datensätze in die App kommen (Formular, Import, Gruppe): Whitelist statt Vertrauen.
+  TK.cleanBird = (b) => {
+    const status = oneOf(b.status, TK.STATUS, 'pflege');
+    const nr = Math.trunc(Number(b.nr));
+    return {
+      id: id(b.id), nr: nr > 0 && nr < 1e6 ? nr : 0,
+      name: str(b.name, 80), status,
+      intakeDate: date(b.intakeDate) || TK.today(),
+      ageClass: oneOf(b.ageClass, TK.AGES, 'unbekannt'), ageEst: str(b.ageEst, 80),
+      plumage: oneOf(b.plumage, TK.PLUMAGE, 'blau'),
+      area: str(b.area, 120), exact: str(b.exact, 300),
+      tags: [...new Set(list(b.tags, 40).map((t) => str(t, 40)).filter(Boolean))],
+      findings: str(b.findings, 5000),
+      meds: list(b.meds, 200).map(TK.cleanMed).filter((m) => m.name),
+      traits: str(b.traits, 2000), character: str(b.character, 2000), ring: str(b.ring, 60), notes: str(b.notes, 5000),
+      releaseDate: status === 'entlassen' ? date(b.releaseDate) : '',
+      releasePlace: status === 'entlassen' ? str(b.releasePlace, 300) : '',
+      deathDate: status === 'verstorben' ? date(b.deathDate) : '',
+      deathReason: status === 'verstorben' ? str(b.deathReason, 1000) : '',
+      privacy: b.privacy ? TK.cleanPrivacy(b.privacy) : null, // null = Profil-Standard
+      photoId: typeof b.photoId === 'string' && /^[\w-]{1,64}$/.test(b.photoId) ? b.photoId : null,
+      demo: b.demo === true,
+      createdAt: Number(b.createdAt) || Date.now(), updatedAt: Number(b.updatedAt) || Date.now(),
+    };
+  };
+
+  TK.nr = (n) => (n ? `#${String(n).padStart(3, '0')}` : '#–');
+  TK.birdName = (b) => b.name || `Taube ${TK.nr(b.nr)}`;
+  TK.endDate = (b) => (b.status === 'entlassen' ? b.releaseDate : b.status === 'verstorben' ? b.deathDate : '');
+  // Tage in Pflege; bei abgeschlossenen Fällen ohne Enddatum unbekannt (null).
+  TK.careDays = (b) => {
+    if (typeof b.careDays === 'number') return b.careDays;
+    const end = b.status === 'pflege' ? TK.today() : TK.endDate(b);
+    return end ? Math.max(0, TK.days(b.intakeDate, end)) : null;
+  };
+  TK.medActive = (m) => (!m.from || m.from <= TK.today()) && (!m.to || m.to >= TK.today());
+
+  // --- Privatsphäre: erzeugt genau das, was ein Paket verlässt ---
+  TK.privacyOf = (b, profile) => b.privacy || profile;
+  TK.shareView = (b, p) => {
+    if (p.level !== 'gruppe') return null;
+    const f = p.felder;
+    const o = {
+      id: b.id, nr: b.nr, name: b.name, status: b.status, intakeDate: b.intakeDate,
+      ageClass: b.ageClass, ageEst: b.ageEst, plumage: b.plumage,
+      releaseDate: b.releaseDate, deathDate: b.deathDate,
+    };
+    if (p.ort !== 'verborgen') o.area = b.area;
+    if (p.ort === 'genau') o.exact = b.exact;
+    if (f.foto) o.photoId = b.photoId;
+    if (f.befunde) { o.tags = b.tags; o.findings = b.findings; }
+    if (f.medikation) o.meds = b.meds;
+    if (f.sonstiges) { o.traits = b.traits; o.character = b.character; o.notes = b.notes; }
+    if (f.ring) o.ring = b.ring;
+    if (f.auswilderung) o.releasePlace = b.releasePlace;
+    if (f.todesgrund) o.deathReason = b.deathReason;
+    return o;
+  };
+  // Nur vorgegebene Tags: selbst angelegte könnten Namen oder Orte enthalten.
+  TK.anonView = (b) => ({
+    month: b.intakeDate.slice(0, 7), status: b.status, ageClass: b.ageClass,
+    tags: b.tags.map((t) => (TK.TAGS.includes(t) ? t : 'Sonstiges')),
+    careDays: TK.careDays(b),
+  });
+  TK.cleanAnon = (a) => {
+    const n = a?.careDays == null ? NaN : Number(a.careDays);
+    const b = TK.cleanBird({ status: a?.status, ageClass: a?.ageClass, tags: a?.tags, intakeDate: `${str(a?.month, 7)}-01` });
+    b.anon = true;
+    b.careDays = n >= 0 ? Math.round(n) : null;
+    return b;
+  };
+
+  // --- Filter ---
+  TK.filterBirds = (birds, f) => {
+    const q = (f.q || '').trim().toLowerCase();
+    const out = birds.filter((b) => {
+      if (f.status && b.status !== f.status) return false;
+      if (f.age && b.ageClass !== f.age) return false;
+      if (f.tags?.length && !f.tags.every((t) => b.tags.includes(t))) return false;
+      if (f.from && b.intakeDate < f.from) return false;
+      if (f.to && b.intakeDate > f.to) return false;
+      if (!q) return true;
+      return [TK.nr(b.nr), String(b.nr), b.name, b.area, b.exact, b.findings, b.ring, b.traits, b.character, b.notes,
+        b.releasePlace, b.ageEst, TK.AGES[b.ageClass], TK.STATUS[b.status].label, ...b.tags, ...b.meds.map((m) => m.name)]
+        .some((s) => s.toLowerCase().includes(q));
+    });
+    const by = {
+      neu: (a, b) => b.intakeDate.localeCompare(a.intakeDate) || b.nr - a.nr,
+      nr: (a, b) => a.nr - b.nr,
+      name: (a, b) => TK.birdName(a).localeCompare(TK.birdName(b), 'de'),
+      dauer: (a, b) => (TK.careDays(b) ?? -1) - (TK.careDays(a) ?? -1),
+    };
+    return out.sort(by[f.sort] || by.neu);
+  };
+
+  // --- Statistik ---
+  const avg = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
+  TK.stats = (birds, { year = '', month = '' } = {}) => {
+    const prefix = year ? (month ? `${year}-${month}` : year) : '';
+    const set = birds.filter((b) => b.intakeDate.startsWith(prefix));
+    const count = { pflege: 0, entlassen: 0, verstorben: 0 };
+    const tags = new Map();
+    for (const b of set) {
+      count[b.status]++;
+      for (const t of b.tags) tags.set(t, (tags.get(t) || 0) + 1);
+    }
+    const closed = count.entlassen + count.verstorben;
+    const doneDays = set.filter((b) => b.status !== 'pflege').map(TK.careDays).filter((d) => d != null);
+    const releasedDays = set.filter((b) => b.status === 'entlassen').map(TK.careDays).filter((d) => d != null);
+
+    // Zeitreihe: Monate eines Jahres, sonst Monate bis 24, darüber Jahre
+    let series = [];
+    const scoped = year ? birds.filter((b) => b.intakeDate.startsWith(year)) : birds;
+    if (year) {
+      series = TK.MONTHS.map((m, i) => ({ key: `${year}-${String(i + 1).padStart(2, '0')}`, short: m.slice(0, 3), long: `${m} ${year}` }));
+    } else if (birds.length) {
+      const first = birds.map((b) => b.intakeDate).sort()[0];
+      const [y0, m0] = first.split('-').map(Number);
+      const [y1, m1] = TK.today().split('-').map(Number);
+      const n = (y1 - y0) * 12 + m1 - m0 + 1;
+      if (n <= 24) {
+        const start = Math.min(0, n - 6); // mindestens sechs Monate zeigen
+        for (let i = start; i < n; i++) {
+          const d = new Date(y0, m0 - 1 + i, 1);
+          const m = TK.MONTHS[d.getMonth()];
+          series.push({ key: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`, short: m.slice(0, 3), long: `${m} ${d.getFullYear()}` });
+        }
+      } else for (let y = Math.max(y0, y1 - 29); y <= y1; y++) series.push({ key: String(y), short: String(y), long: String(y) });
+    }
+    for (const s of series) {
+      s.value = scoped.filter((b) => b.intakeDate.startsWith(s.key)).length;
+      s.dim = !!month && s.key !== prefix;
+    }
+    return {
+      inCare: birds.filter((b) => b.status === 'pflege').length, // Belegung gilt immer für heute
+      total: set.length, count, closed,
+      rate: closed ? count.entlassen / closed : null,
+      avgDays: avg(doneDays), avgReleased: avg(releasedDays), doneN: doneDays.length,
+      avgCurrent: avg(birds.filter((b) => b.status === 'pflege').map(TK.careDays).filter((d) => d != null)),
+      tags: [...tags].map(([name, n]) => ({ name, n })).sort((a, b) => b.n - a.n || a.name.localeCompare(b.name, 'de')),
+      series,
+    };
+  };
+}

@@ -1,0 +1,64 @@
+// Fotos verkleinern und gezeichnete Platzhalter-Tauben.
+{
+  // Neu zeichnen über Canvas verkleinert das Bild und entfernt dabei alle Metadaten (auch GPS).
+  const shrink = (img, max, quality) => new Promise((resolve, reject) => {
+    const k = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(img.naturalWidth * k));
+    c.height = Math.max(1, Math.round(img.naturalHeight * k));
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, c.width, c.height);
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, 0, 0, c.width, c.height);
+    c.toBlob((b) => (b ? resolve(b) : reject(new Error('Das Bild konnte nicht verarbeitet werden.'))), 'image/jpeg', quality);
+  });
+  TK.processPhoto = async (file) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    try {
+      img.src = url;
+      try { await img.decode(); } catch { throw new Error('Dieses Bildformat kann der Browser nicht lesen. Bitte JPEG oder PNG verwenden.'); }
+      return { full: await shrink(img, 1280, 0.82), thumb: await shrink(img, 480, 0.78), before: file.size };
+    } finally { URL.revokeObjectURL(url); }
+  };
+
+  const LOOK = {
+    //           Grund      Kreis      Körper     Schatten   Kopf       Flügel     Binden
+    blau:       ['#c9d8c5', '#dfe9d9', '#8fa3b5', '#75899c', '#566a80', '#a9bac8', '#33424f'],
+    gehaemmert: ['#e3d3b4', '#f0e5cf', '#75879a', '#5d6e80', '#43546a', '#8798a8', '#35434f'],
+    rot:        ['#c3d3dc', '#dbe6eb', '#c39a87', '#a97e6b', '#96543f', '#d8b7a7', '#8a4632'],
+    weiss:      ['#a9c0b0', '#c1d3c5', '#f6f5f0', '#d9dbd6', '#fbfaf6', '#ffffff', '#d3d6d2'],
+    schwarz:    ['#d9c9bb', '#e9ded4', '#454c57', '#343a44', '#2b313b', '#525a66', '#2f353e'],
+    gescheckt:  ['#d6cde0', '#e6e0ec', '#e9e9e6', '#c9ccce', '#5c6c7f', '#8b9bab', '#475666'],
+  };
+  let uid = 0;
+  TK.pigeon = (b) => {
+    const [bg, disc, body, shade, head, wing, bar] = LOOK[b.plumage] || LOOK.blau;
+    const i = `pg${++uid}`;
+    const young = b.ageClass === 'kueken' || b.ageClass === 'aestling';
+    const white = b.plumage === 'weiss';
+    const torso = 'M8 210C4 164 24 134 58 116C68 110 72 100 71 86C68 54 86 34 113 34C138 34 154 51 154 74C154 88 148 97 149 110C151 134 172 158 168 210Z';
+    const checks = b.plumage === 'gehaemmert'
+      ? [[30, 160], [48, 152], [66, 158], [40, 172], [58, 172], [78, 172], [28, 182], [88, 186]].map(([x, y]) => `<path d="M${x} ${y}l9-5 6 8-9 5z" fill="${bar}"/>`).join('') : '';
+    const down = young ? '<g stroke="#ecc75c" stroke-width="3" stroke-linecap="round"><path d="M96 36l-6-12M106 32l-2-14M117 32l2-13M128 36l6-11M86 44l-10-8M72 78l-11-3M71 94l-10 2"/></g>' : '';
+    return TK.raw(`<svg class="pigeon" viewBox="0 0 200 200" preserveAspectRatio="xMidYMax meet" role="img" aria-label="Gezeichneter Platzhalter">
+<defs><clipPath id="${i}"><path d="${torso}"/></clipPath><linearGradient id="${i}n" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3f9184"/><stop offset=".5" stop-color="#4d7f9a"/><stop offset="1" stop-color="#96639f"/></linearGradient></defs>
+<rect x="-200" width="600" height="200" fill="${bg}"/><circle cx="104" cy="104" r="84" fill="${disc}"/>${down}
+<path d="${torso}" fill="${body}"/><g clip-path="url(#${i})">
+<path d="M150 90C150 130 130 170 128 212H190V100Z" fill="${shade}"/>
+<path d="M50 20H170V108C140 124 100 122 60 108Z" fill="${head}"/>
+<path d="M56 98C84 112 122 116 160 100L166 134C130 158 84 154 44 130Z" fill="url(#${i}n)" opacity="${white ? 0.22 : young ? 0.45 : 0.92}"/>
+<path d="M74 122q8 6 16 1M98 126q8 6 16 1M122 125q8 5 15-1M84 136q8 6 16 1M110 139q8 6 16 0" fill="none" stroke="#fff" stroke-opacity=".35" stroke-width="2.500" stroke-linecap="round"/>
+<path d="M4 214C2 172 26 146 58 142C92 140 108 168 104 214Z" fill="${wing}"/>${checks}
+<path d="M10 196C36 182 70 180 104 190V200C70 190 38 192 9 207Z" fill="${bar}"/>
+<path d="M88 44C98 36 122 34 134 42C122 40 102 42 88 52Z" fill="#fff" opacity=".22"/></g>
+<path d="M148 66C162 62 178 70 184 82C174 85 160 85 150 82Z" fill="${white ? '#c98f83' : '#4a4a52'}"/><path d="M151 77q16 3 32 5" stroke="#000" stroke-opacity=".3" stroke-width="1.500" fill="none"/>
+<ellipse cx="156" cy="67" rx="8.500" ry="5" transform="rotate(14 156 67)" fill="#f4f1ea"/>
+<circle cx="129" cy="65" r="11" fill="${white ? '#e7ddd6' : '#c4ccd0'}"/><circle cx="129" cy="65" r="8.500" fill="${young ? '#8b6a4a' : '#ea6a2d'}"/><circle cx="129.500" cy="65" r="4.800" fill="#17181c"/><circle cx="131.500" cy="62.500" r="1.700" fill="#fff"/></svg>`);
+  };
+  TK.portrait = (b, size) => {
+    const url = TK.store.photoURL(b, size);
+    return url ? TK.h`<img src="${url}" alt="Foto von ${TK.birdName(b)}" loading="lazy">` : TK.pigeon(b);
+  };
+}

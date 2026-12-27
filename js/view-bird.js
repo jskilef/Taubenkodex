@@ -1,0 +1,267 @@
+// Steckbrief und Formular einer Taube.
+{
+  const { h, $, icon, raw } = TK;
+  const S = TK.state;
+  const checked = (c) => c && raw('checked');
+
+  // --- Privatsphäre-Felder (Profil und einzelne Taube) ---
+  TK.privacyFields = (p) => h`<div class="privacy">
+    <div class="levels" role="radiogroup" aria-label="Sichtbarkeit">${Object.entries(TK.LEVELS).map(([k, l]) => h`<label class="level"><input type="radio" name="p_level" value="${k}" ${checked(p.level === k)}>${icon(l.icon)}<span><b>${l.label}</b><small>${l.hint}</small></span></label>`)}</div>
+    <div class="when-group"><fieldset><legend>Fundort</legend><div class="segment">${Object.entries(TK.PLACES).map(([k, l]) => h`<label><input type="radio" name="p_ort" value="${k}" ${checked(p.ort === k)}><span>${l}</span></label>`)}</div></fieldset>
+    <fieldset><legend>Diese Felder sieht die Gruppe</legend>${Object.entries(TK.SHARE_FIELDS).map(([k, l]) => h`<label class="switch">${l}<input type="checkbox" name="p_${k}" ${checked(p.felder[k])}></label>`)}</fieldset>
+    <p class="hint">Name, Status, Alter, Gefieder sowie Aufnahme- und Enddatum gehören immer zum geteilten Steckbrief.</p></div></div>`;
+  TK.readPrivacy = (fd) => TK.cleanPrivacy({
+    level: fd.get('p_level'), ort: fd.get('p_ort'),
+    felder: Object.fromEntries(Object.keys(TK.SHARE_FIELDS).map((k) => [k, fd.has(`p_${k}`)])),
+  });
+
+  // --- Steckbrief: dieselbe Darstellung für eigene, geteilte und Vorschau-Datensätze ---
+  const section = (title, body, extra) => h`<section class="panel"><header><h2>${title}</h2>${extra}</header>${body}</section>`;
+  const row = (k, v) => v && h`<div><dt>${k}</dt><dd>${v}</dd></div>`;
+  const medSpan = (m) => (m.from || m.to ? `${m.from ? TK.fmt(m.from) : 'Beginn offen'} bis ${m.to ? TK.fmt(m.to) : 'auf Weiteres'}` : 'Zeitraum offen');
+  const medItem = (m, edit) => h`<li><div><b>${m.name}</b>${TK.medActive(m) && h`<span class="live">läuft</span>`}<p>${[m.dose, medSpan(m)].filter(Boolean).join(' · ')}</p>${m.notes && h`<p class="pre">${m.notes}</p>`}</div>
+    ${edit && h`<button type="button" class="round" data-act="${edit}" data-med="${m.id}" aria-label="${m.name} bearbeiten">${icon('edit')}</button>`}</li>`;
+  const end = (b) => (b.status === 'entlassen'
+    ? [row('Entlassen am', b.releaseDate ? TK.fmt(b.releaseDate) : 'Datum unbekannt'), row('Auswilderung oder Abgabe', b.releasePlace)]
+    : b.status === 'verstorben' ? [row('Verstorben am', b.deathDate ? TK.fmt(b.deathDate) : 'Datum unbekannt'), row('Todesursache', b.deathReason)] : '');
+  TK.sheetBody = (b, own) => {
+    const d = TK.careDays(b);
+    const misc = [row('Merkmale', b.traits), row('Charakter', b.character), row('Fußring', b.ring), row('Notizen', b.notes)].filter(Boolean);
+    return h`${section('Steckbrief', h`<dl>${row('Aufgenommen am', TK.fmt(b.intakeDate))}${d != null && (b.status === 'pflege' ? row('In Pflege seit', TK.sinceDays(d)) : row('Pflegedauer', TK.nDays(d)))}${end(b)}
+        ${row('Alter', [TK.AGES[b.ageClass], b.ageEst].filter(Boolean).join(', '))}${row('Gefieder', TK.PLUMAGE[b.plumage])}
+        ${row('Fundort', [b.area, b.exact].filter(Boolean).join(', '))}</dl>`)}
+      ${(b.tags.length > 0 || b.findings || own) && section('Erkrankungen und Befunde', h`${b.tags.length > 0 && h`<div class="chips">${b.tags.map((t) => h`<span class="chip tag">${t}</span>`)}</div>`}
+        ${b.findings ? h`<p class="pre">${b.findings}</p>` : !b.tags.length && h`<p class="hint">Noch nichts eingetragen.</p>`}`)}
+      ${(b.meds.length > 0 || own) && section('Medikation und Behandlung', b.meds.length ? h`<ul class="meds">${b.meds.map((m) => medItem(m, own && 'med-edit'))}</ul>` : h`<p class="hint">Keine Behandlung eingetragen.</p>`,
+        own && h`<button class="btn small" data-act="med-add">${icon('plus')}Mittel</button>`)}
+      ${misc.length > 0 && section('Sonstiges', h`<dl class="stack">${misc}</dl>`)}`;
+  };
+
+  let current = null;
+  TK.views.taube = (el, id) => {
+    const b = current = TK.store.bird(id);
+    if (!b) { el.innerHTML = h`<div class="wrap empty"><h2>Diese Taube gibt es nicht mehr</h2><a class="btn" href="#kodex">Zum Kodex</a></div>`; return; }
+    let order = TK.kodexOrder();
+    if (!order.includes(b)) order = TK.filterBirds(S.birds, {});
+    const i = order.indexOf(b);
+    const p = TK.privacyOf(b, S.settings.privacy);
+    el.innerHTML = h`<div class="wrap detail">
+      <div class="topbar"><a class="round" href="#kodex" aria-label="Zurück zum Kodex">${icon('back')}</a>
+        <span class="grow">${b.demo && 'Beispieltaube'}</span>
+        ${order[i - 1] && h`<a class="round" href="#taube-${order[i - 1].id}" aria-label="Vorherige Taube: ${TK.birdName(order[i - 1])}">${icon('prev')}</a>`}
+        ${order[i + 1] && h`<a class="round" href="#taube-${order[i + 1].id}" aria-label="Nächste Taube: ${TK.birdName(order[i + 1])}">${icon('following')}</a>`}</div>
+      <div class="portrait"><div class="art">${TK.portrait(b, 'full')}<span class="nr">${TK.nr(b.nr)}</span></div>
+        <div class="title"><h1>${TK.birdName(b)}</h1>${TK.badge(b.status)}</div>
+        <div class="quick">${b.status === 'pflege'
+    ? h`<button class="btn" data-act="finish" data-to="entlassen">${icon('wing')}Entlassen</button><button class="btn" data-act="finish" data-to="verstorben">${icon('flower')}Verstorben</button>`
+    : h`<button class="btn" data-act="reopen">${icon('house')}Wieder in Pflege</button>`}
+          <a class="btn primary" href="#bearbeiten-${b.id}">${icon('edit')}Bearbeiten</a></div></div>
+      <div class="facts">${TK.sheetBody(b, true)}
+        ${section('Privatsphäre', h`<p class="with-icon">${icon(TK.LEVELS[p.level].icon)}<span><b>${TK.LEVELS[p.level].label}</b><br><small>${b.privacy ? 'Eigene Einstellung für diese Taube' : 'Folgt deinem Profil-Standard'}</small></span></p>`,
+    h`<button class="btn small" data-act="preview-share">${icon('eye')}Vorschau</button>`)}
+        <button class="btn quiet danger-text" data-act="delete-bird">${icon('trash')}Taube löschen</button></div></div>`;
+  };
+
+  TK.views.gast = (el, pid, id) => {
+    const pack = S.packages.find((p) => p.id === pid);
+    const b = pack?.birds.find((x) => x.id === id);
+    if (!b) { el.innerHTML = h`<div class="wrap empty"><h2>Dieser Steckbrief ist nicht mehr im Paket</h2><a class="btn" href="#gruppen">Zu den Gruppen</a></div>`; return; }
+    el.innerHTML = h`<div class="wrap detail"><div class="topbar"><a class="round" href="#gruppen" aria-label="Zurück zu den Gruppen">${icon('back')}</a><span class="grow">Geteilt von ${pack.senderName}, Stand ${TK.fmtTime(pack.createdAt)}</span></div>
+      <div class="portrait"><div class="art">${TK.portrait(b)}<span class="nr">${TK.nr(b.nr)}</span></div><div class="title"><h1>${TK.birdName(b)}</h1>${TK.badge(b.status)}</div></div>
+      <div class="facts">${TK.sheetBody(b, false)}</div></div>`;
+  };
+
+  // --- Medikament erfassen (Steckbrief und Formular) ---
+  const medSheet = async (m, onSave) => {
+    const isNew = !m;
+    const v = m || TK.cleanMed({ from: TK.today() });
+    let remove = false;
+    const known = [...new Set(S.birds.flatMap((b) => b.meds.map((x) => x.name)))];
+    await TK.sheet({
+      title: isNew ? 'Mittel eintragen' : 'Mittel bearbeiten', submit: 'Speichern',
+      body: h`<label class="field">Mittel oder Behandlung<input id="m-name" name="name" value="${v.name}" list="m-known" maxlength="120" autocomplete="off"></label><datalist id="m-known">${known.map((k) => h`<option value="${k}">`)}</datalist>
+        <label class="field">Dosierung<input id="m-dose" name="dose" value="${v.dose}" maxlength="200" placeholder="Menge und Häufigkeit laut Tierarztpraxis"></label>
+        <div class="pair"><label class="field">Von<input type="date" id="m-from" name="from" value="${v.from}"></label><label class="field">Bis (optional)<input type="date" id="m-to" name="to" value="${v.to}"></label></div>
+        <label class="field">Notizen<textarea id="m-notes" name="notes" rows="2" maxlength="1000">${v.notes}</textarea></label>
+        ${!isNew && h`<button type="button" class="btn quiet danger-text" id="m-del">${icon('trash')}Eintrag löschen</button>`}`,
+      onOpen: (d) => $('#m-del', d)?.addEventListener('click', () => { remove = true; $('form', d).requestSubmit(); }),
+      onSubmit: async (fd) => {
+        if (remove) { await onSave(null, v.id); return; }
+        const n = TK.cleanMed({ ...Object.fromEntries(fd), id: v.id });
+        if (!n.name) return 'Bitte ein Mittel oder eine Behandlung angeben.';
+        if (n.from && n.to && n.to < n.from) return 'Das Enddatum liegt vor dem Beginn.';
+        await onSave(n, v.id);
+      },
+    });
+  };
+  const mergeMed = (meds, m, id) => (!m ? meds.filter((x) => x.id !== id) : meds.some((x) => x.id === id) ? meds.map((x) => (x.id === id ? m : x)) : [...meds, m]);
+
+  const endError = (b) => {
+    const e = TK.endDate(b);
+    if (e && e < b.intakeDate) return `Das Datum liegt vor der Aufnahme am ${TK.fmt(b.intakeDate)}.`;
+    if (e && e > TK.today()) return 'Das Datum liegt in der Zukunft.';
+    return '';
+  };
+
+  Object.assign(TK.actions, {
+    'med-add': () => { const b = current; medSheet(null, async (m, id) => { await TK.store.saveBird({ ...b, meds: mergeMed(b.meds, m, id) }); TK.toast('Mittel eingetragen'); TK.render(); }); },
+    'med-edit': (el) => { const b = current; medSheet(b.meds.find((m) => m.id === el.dataset.med), async (m, id) => { await TK.store.saveBird({ ...b, meds: mergeMed(b.meds, m, id) }); TK.toast(m ? 'Mittel gespeichert' : 'Eintrag gelöscht'); TK.render(); }); },
+    finish: (el) => {
+      const b = current; const to = el.dataset.to; const free = to === 'entlassen';
+      TK.sheet({
+        title: free ? `${TK.birdName(b)} entlassen` : `${TK.birdName(b)} ist verstorben`, submit: 'Speichern',
+        body: h`<label class="field">Datum<input type="date" id="e-date" name="date" value="${TK.today()}" min="${b.intakeDate}" max="${TK.today()}"></label>
+          <label class="field">${free ? 'Auswilderungsort oder Abgabe (optional)' : 'Grund (optional)'}<input id="e-text" name="text" maxlength="300"></label>`,
+        onSubmit: async (fd) => {
+          if (!fd.get('date')) return 'Bitte ein Datum angeben.';
+          const n = { ...b, status: to, [free ? 'releaseDate' : 'deathDate']: fd.get('date'), [free ? 'releasePlace' : 'deathReason']: fd.get('text') };
+          const err = endError(n);
+          if (err) return err;
+          await TK.store.saveBird(n);
+          TK.toast('Status gespeichert');
+          TK.render();
+        },
+      });
+    },
+    reopen: async () => {
+      if (!await TK.confirm('Wieder in Pflege nehmen?', 'Enddatum und Angaben zur Entlassung oder zum Tod werden dabei entfernt.', 'Wieder aufnehmen', false)) return;
+      await TK.store.saveBird({ ...current, status: 'pflege' });
+      TK.render();
+    },
+    'delete-bird': async () => {
+      const b = current;
+      if (!await TK.confirm(`${TK.birdName(b)} löschen?`, 'Steckbrief, Foto und Medikation werden endgültig von diesem Gerät entfernt.')) return;
+      await TK.store.deleteBird(b);
+      TK.toast('Taube gelöscht');
+      TK.go('kodex', true);
+    },
+    'preview-share': () => {
+      const b = current;
+      const p = TK.privacyOf(b, S.settings.privacy);
+      const v = TK.shareView(b, p);
+      const a = TK.anonView(b);
+      TK.sheet({
+        title: 'Das sehen andere in der Gruppe',
+        body: p.level === 'privat' ? h`<p>Nichts. Diese Taube wird in keinem Gruppenpaket mitgeschickt.</p>`
+          : p.level === 'statistik' ? h`<p>Nur diese Werte, ohne Bezug zur Taube:</p><dl>${row('Aufnahmemonat', `${TK.MONTHS[a.month.slice(5) - 1]} ${a.month.slice(0, 4)}`)}${row('Alter', TK.AGES[a.ageClass])}${row('Status', TK.STATUS[a.status].label)}${row('Pflegedauer', a.careDays == null ? 'unbekannt' : TK.nDays(a.careDays))}${row('Befunde', a.tags.join(', ') || 'keine')}</dl>`
+            : h`<div class="mini-portrait">${TK.portrait(TK.cleanBird(v))}<div><b>${TK.nr(v.nr)} ${TK.birdName(v)}</b><br>${TK.badge(v.status)}</div></div>${TK.sheetBody(TK.cleanBird(v), false)}`,
+      });
+    },
+  });
+
+  // --- Formular ---
+  TK.views.form = (el, id) => {
+    const old = id && TK.store.bird(id);
+    if (id && !old) { TK.go('kodex', true); return; }
+    const b = old || TK.cleanBird({ nr: TK.store.nextNr(), ageClass: 'unbekannt' });
+    let { meds } = b;
+    let photo; // siehe store.saveBird
+    let photoURL = old && TK.store.photoURL(old, 'full');
+    const tags = [...new Set([...TK.TAGS, ...S.birds.flatMap((x) => x.tags)])];
+    const chip = (t, on) => h`<label class="chip"><input type="checkbox" name="tags" value="${t}" ${checked(on)}>${t}</label>`;
+    const seg = (name, set, val) => h`<div class="segment">${Object.entries(set).map(([k, l]) => h`<label><input type="radio" name="${name}" value="${k}" ${checked(val === k)}><span>${l}</span></label>`)}</div>`;
+
+    el.innerHTML = h`<form class="wrap form" id="bird-form" novalidate data-status="${b.status}">
+      <div class="topbar"><a class="round" href="${old ? `#taube-${b.id}` : '#kodex'}" aria-label="Abbrechen">${icon('x')}</a><h1 class="grow">${old ? `${TK.birdName(b)} bearbeiten` : 'Neue Taube'}</h1></div>
+      <section class="panel photo-panel"><div class="art" id="photo-view"></div>
+        <div class="photo-btns"><label class="btn primary cam">${icon('camera')}Foto machen<input type="file" id="f-camera" accept="image/*" capture="environment"></label>
+        <label class="btn">${icon('image')}Bild wählen<input type="file" id="f-gallery" accept="image/*"></label>
+        <button type="button" class="btn quiet danger-text" id="photo-del">Foto entfernen</button><p class="hint" id="photo-info">Wird auf dem Gerät verkleinert, Standortdaten im Bild werden entfernt.</p></div></section>
+      <section class="panel"><div class="pair name"><label class="field">Nummer<input id="f-nr" name="nr" inputmode="numeric" value="${b.nr || ''}"></label><label class="field">Name<input id="f-name" name="name" value="${b.name}" maxlength="80" autocomplete="off" placeholder="z. B. Krümel"></label></div>
+        <fieldset><legend>Status</legend>${seg('status', { pflege: 'In Pflege', entlassen: 'Entlassen', verstorben: 'Verstorben' }, b.status)}</fieldset>
+        <div class="only-entlassen"><label class="field">Entlassen am<input type="date" id="f-rel" name="releaseDate" value="${b.releaseDate}" max="${TK.today()}"></label><label class="field">Auswilderungsort oder Abgabe (optional)<input id="f-relp" name="releasePlace" value="${b.releasePlace}" maxlength="300"></label></div>
+        <div class="only-verstorben"><label class="field">Verstorben am<input type="date" id="f-dea" name="deathDate" value="${b.deathDate}" max="${TK.today()}"></label><label class="field">Grund (optional)<input id="f-dear" name="deathReason" value="${b.deathReason}" maxlength="1000"></label></div>
+        <label class="field">Aufgenommen am<input type="date" id="f-in" name="intakeDate" value="${b.intakeDate}" max="${TK.today()}"></label></section>
+      <section class="panel"><h2>Fundort</h2><label class="field">Stadtteil oder Gegend<input id="f-area" name="area" value="${b.area}" maxlength="120" list="areas"></label><datalist id="areas">${[...new Set(S.birds.map((x) => x.area).filter(Boolean))].map((a) => h`<option value="${a}">`)}</datalist>
+        <label class="field">Genaue Stelle (getrennt gespeichert, damit sie privat bleiben kann)<input id="f-exact" name="exact" value="${b.exact}" maxlength="300"></label></section>
+      <section class="panel"><h2>Alter und Gefieder</h2><fieldset><legend>Altersstufe</legend><div class="chips">${Object.entries(TK.AGES).map(([k, l]) => h`<label class="chip"><input type="radio" name="ageClass" value="${k}" ${checked(b.ageClass === k)}>${l}</label>`)}</div></fieldset>
+        <label class="field">Geschätztes Alter<input id="f-age" name="ageEst" value="${b.ageEst}" maxlength="80" placeholder="z. B. etwa 4 Wochen"></label>
+        <fieldset><legend>Gefieder</legend><div class="chips">${Object.entries(TK.PLUMAGE).map(([k, l]) => h`<label class="chip"><input type="radio" name="plumage" value="${k}" ${checked(b.plumage === k)}>${l}</label>`)}</div></fieldset></section>
+      <section class="panel"><h2>Erkrankungen und Befunde</h2><div class="chips" id="tag-chips">${tags.map((t) => chip(t, b.tags.includes(t)))}</div>
+        <div class="inline"><label class="field">Eigener Tag<input id="new-tag" maxlength="40" autocomplete="off"></label><button type="button" class="btn" id="tag-add">Hinzufügen</button></div>
+        <label class="field">Beschreibung<textarea id="f-findings" name="findings" rows="4" maxlength="5000">${b.findings}</textarea></label></section>
+      <section class="panel"><header><h2>Medikation und Behandlung</h2><button type="button" class="btn small" id="med-new">${icon('plus')}Mittel</button></header><ul class="meds" id="form-meds"></ul></section>
+      <section class="panel"><h2>Sonstiges</h2><label class="field">Besondere Merkmale<input id="f-traits" name="traits" value="${b.traits}" maxlength="2000"></label><label class="field">Charakter<input id="f-char" name="character" value="${b.character}" maxlength="2000"></label>
+        <label class="field">Fußring-Nummer<input id="f-ring" name="ring" value="${b.ring}" maxlength="60" autocapitalize="characters" autocomplete="off"></label><label class="field">Notizen<textarea id="f-notes" name="notes" rows="3" maxlength="5000">${b.notes}</textarea></label></section>
+      <section class="panel"><h2>Privatsphäre</h2><label class="switch">Eigene Einstellung für diese Taube<input type="checkbox" name="own_privacy" id="own-privacy" ${checked(b.privacy)}></label>
+        <p class="hint">Sonst gilt dein Profil-Standard: ${TK.LEVELS[S.settings.privacy.level].label}.</p><div id="privacy-box" ${!b.privacy && raw('hidden')}>${TK.privacyFields(b.privacy || S.settings.privacy)}</div></section>
+      <div class="savebar"><p class="form-error" role="alert"></p><button class="btn primary">Speichern</button></div></form>`;
+
+    const form = $('#bird-form');
+    const dirty = () => { TK.dirty = true; };
+    const showPhoto = () => {
+      const plumage = new FormData(form).get('plumage'); const ageClass = new FormData(form).get('ageClass');
+      $('#photo-view').innerHTML = photoURL ? h`<img src="${photoURL}" alt="Aktuelles Foto">` : TK.pigeon({ plumage, ageClass });
+      $('#photo-del').hidden = !photoURL;
+    };
+    const showMeds = () => { $('#form-meds').innerHTML = meds.length ? h`${meds.map((m) => medItem(m, 'form-med'))}` : h`<li class="hint">Keine Behandlung eingetragen.</li>`; };
+    const editMed = (m) => medSheet(m, (n, mid) => { meds = mergeMed(meds, n, mid); dirty(); showMeds(); });
+    TK.actions['form-med'] = (x) => editMed(meds.find((m) => m.id === x.dataset.med));
+    showPhoto(); showMeds();
+
+    const addTag = () => {
+      const i = $('#new-tag'); const t = i.value.trim();
+      if (!t) return;
+      const known = TK.$$('#tag-chips input').find((c) => c.value.toLowerCase() === t.toLowerCase());
+      if (known) known.checked = true; else $('#tag-chips').insertAdjacentHTML('beforeend', chip(t, true));
+      i.value = ''; dirty();
+    };
+    const takePhoto = async (e) => {
+      const file = e.target.files[0];
+      e.target.value = '';
+      if (!file) return;
+      $('#photo-info').textContent = 'Foto wird verkleinert …';
+      try {
+        const { before, ...p } = await TK.processPhoto(file);
+        photo = p;
+        photoURL = URL.createObjectURL(p.full);
+        dirty();
+        $('#photo-info').textContent = `Verkleinert von ${TK.bytes(before)} auf ${TK.bytes(p.full.size)}, ohne Standortdaten.`;
+        showPhoto();
+      } catch (x) { $('#photo-info').textContent = x.message; }
+    };
+    $('#f-camera').addEventListener('change', takePhoto);
+    $('#f-gallery').addEventListener('change', takePhoto);
+    $('#photo-del').addEventListener('click', () => { photo = null; photoURL = null; dirty(); showPhoto(); });
+    $('#med-new').addEventListener('click', () => editMed(null));
+    $('#tag-add').addEventListener('click', addTag);
+    $('#new-tag').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addTag(); } });
+    form.addEventListener('input', dirty);
+    form.addEventListener('change', (e) => {
+      const { name, value } = e.target;
+      if (name === 'status') {
+        form.dataset.status = value;
+        const d = value === 'entlassen' ? $('#f-rel') : value === 'verstorben' ? $('#f-dea') : null;
+        if (d && !d.value) d.value = TK.today();
+      }
+      if (name === 'own_privacy') $('#privacy-box').hidden = !e.target.checked;
+      if ((name === 'plumage' || name === 'ageClass') && !photoURL) showPhoto();
+    });
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      addTag();
+      const fd = new FormData(form);
+      const error = (msg, sel) => { $('.savebar .form-error').textContent = msg; $(sel)?.focus(); };
+      const nr = fd.get('nr').replace(/^#/, '').trim();
+      if (nr && !/^\d{1,6}$/.test(nr)) { error('Die Nummer darf nur aus Ziffern bestehen.', '#f-nr'); return; }
+      const twin = nr && S.birds.find((x) => x.nr === Number(nr) && x.id !== b.id);
+      if (twin) { error(`Die Nummer ${TK.nr(twin.nr)} gehört schon zu ${TK.birdName(twin)}.`, '#f-nr'); return; }
+      const inDate = fd.get('intakeDate');
+      if (!inDate) { error('Bitte ein Aufnahmedatum angeben.', '#f-in'); return; }
+      if (inDate > TK.today()) { error('Das Aufnahmedatum liegt in der Zukunft.', '#f-in'); return; }
+      const next = { ...b, demo: false, ...Object.fromEntries([...fd].filter(([k]) => !k.startsWith('p_') && k !== 'own_privacy')), nr: Number(nr) || TK.store.nextNr(), tags: fd.getAll('tags'), meds, privacy: fd.has('own_privacy') ? TK.readPrivacy(fd) : null };
+      if (next.status !== 'entlassen') next.releaseDate = next.releasePlace = '';
+      if (next.status !== 'verstorben') next.deathDate = next.deathReason = '';
+      const err = endError(next);
+      if (err) { error(err, next.status === 'entlassen' ? '#f-rel' : '#f-dea'); return; }
+      const btn = $('.savebar .btn');
+      btn.disabled = true;
+      try {
+        const saved = await TK.store.saveBird(next, photo);
+        TK.dirty = false;
+        TK.toast(old ? 'Änderungen gespeichert' : `${TK.birdName(saved)} ist im Kodex`);
+        TK.go(`taube-${saved.id}`, true);
+      } catch (x) { btn.disabled = false; error(x.message); }
+    });
+  };
+}

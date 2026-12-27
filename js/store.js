@@ -1,0 +1,172 @@
+// Persistenz in IndexedDB plus Zustand im Speicher. Kein Netzwerkzugriff.
+{
+  const STORES = { birds: 'id', photos: 'id', kv: 'k', groups: 'id', packages: 'id' };
+  let db = null;
+  const mem = Object.fromEntries(Object.keys(STORES).map((s) => [s, new Map()])); // Fallback, z. B. strenger Privatmodus
+
+  const open = () => new Promise((resolve, reject) => {
+    const r = indexedDB.open('taubenkodex', 1);
+    r.onupgradeneeded = () => {
+      for (const [name, keyPath] of Object.entries(STORES)) {
+        if (!r.result.objectStoreNames.contains(name)) r.result.createObjectStore(name, { keyPath });
+      }
+    };
+    r.onsuccess = () => { r.result.onversionchange = () => r.result.close(); resolve(r.result); };
+    r.onerror = () => reject(r.error);
+    r.onblocked = () => reject(new Error('Datenbank blockiert'));
+  });
+  const req = (r) => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+  const all = (s) => (db ? req(db.transaction(s).objectStore(s).getAll()) : Promise.resolve([...mem[s].values()]));
+  const get = (s, k) => (db ? req(db.transaction(s).objectStore(s).get(k)) : Promise.resolve(mem[s].get(k)));
+
+  // Alle Operationen in einer Transaktion: entweder ganz oder gar nicht.
+  // ops: [store, 'put', wert] | [store, 'delete', schlüssel] | [store, 'clear']
+  const write = (ops) => {
+    if (!ops.length) return Promise.resolve();
+    if (!db) {
+      for (const [s, op, v] of ops) {
+        if (op === 'put') mem[s].set(v[STORES[s]], v); else if (op === 'delete') mem[s].delete(v); else mem[s].clear();
+      }
+      return Promise.resolve();
+    }
+    return new Promise((resolve, reject) => {
+      const t = db.transaction([...new Set(ops.map((o) => o[0]))], 'readwrite');
+      const fail = () => reject(t.error?.name === 'QuotaExceededError'
+        ? new Error('Der Speicher dieses Browsers ist voll. Bitte ein Backup sichern und Platz schaffen.')
+        : new Error(`Speichern fehlgeschlagen${t.error ? `: ${t.error.message}` : ''}`));
+      t.oncomplete = () => resolve();
+      t.onabort = fail;
+      t.onerror = fail;
+      for (const [s, op, v] of ops) {
+        const os = t.objectStore(s);
+        if (op === 'clear') os.clear(); else os[op](v);
+      }
+    });
+  };
+
+  const DEFAULTS = () => ({ k: 'settings', memberId: TK.uuid(), memberName: '', privacy: TK.cleanPrivacy(null), remindDays: 14, lastBackup: 0, driveClientId: '', seeded: false });
+  const cleanSettings = (s) => {
+    const d = DEFAULTS();
+    return {
+      ...d,
+      memberId: /^[\w-]{1,64}$/.test(s?.memberId || '') ? s.memberId : d.memberId,
+      memberName: TK.str(s?.memberName, 60),
+      privacy: TK.cleanPrivacy(s?.privacy),
+      remindDays: [0, 7, 14, 30].includes(s?.remindDays) ? s.remindDays : d.remindDays,
+      lastBackup: Number(s?.lastBackup) || 0,
+      driveClientId: TK.str(s?.driveClientId, 200),
+      seeded: s?.seeded === true,
+    };
+  };
+  const cleanGroup = (g) => {
+    if (!/^[\w-]{1,64}$/.test(g?.id || '') || !/^[\w-]{43}$/.test(g?.secret || '')) return null;
+    return { id: g.id, name: TK.str(g.name, 60) || 'Gruppe', secret: g.secret, createdAt: Number(g.createdAt) || Date.now() };
+  };
+  const cleanPackage = (p) => {
+    if (!/^[\w-]{1,64}$/.test(p?.groupId || '') || !/^[\w-]{1,64}$/.test(p?.senderId || '')) return null;
+    return {
+      id: `${p.groupId}_${p.senderId}`, groupId: p.groupId, senderId: p.senderId,
+      senderName: TK.str(p.senderName, 60) || 'Unbenannte Pflegestelle', createdAt: Number(p.createdAt) || 0,
+      birds: (Array.isArray(p.birds) ? p.birds : []).slice(0, 5000).map((b) => {
+        const c = TK.cleanBird(b || {});
+        c.photoId = null; c.privacy = null; c.demo = false;
+        const photo = typeof b?.photo === 'string' ? TK.dataURLToBlob(b.photo) && b.photo : null;
+        return { ...c, photo };
+      }),
+      anon: (Array.isArray(p.anon) ? p.anon : []).slice(0, 5000).map((a) => (a?.anon ? a : TK.cleanAnon(a))),
+    };
+  };
+  Object.assign(TK, { cleanSettings, cleanGroup, cleanPackage });
+
+  const S = TK.state = { birds: [], groups: [], packages: [], settings: null, persistent: true };
+  const urls = new Map(); // photoId -> { full, thumb } Objekt-URLs
+
+  const store = TK.store = {
+    all, get, write,
+    async init() {
+      try { db = await open(); } catch (e) { console.warn('IndexedDB nicht verfügbar', e); S.persistent = false; }
+      await store.reload();
+      if (!S.settings.seeded) {
+        const settings = { ...S.settings, seeded: true };
+        const birds = S.birds.length ? [] : TK.demoBirds();
+        await write([['kv', 'put', settings], ...birds.map((b) => ['birds', 'put', b])]);
+        await store.reload();
+      }
+    },
+    async reload() {
+      const [birds, groups, packages, settings] = await Promise.all([all('birds'), all('groups'), all('packages'), get('kv', 'settings')]);
+      Object.assign(S, { birds, groups, packages });
+      S.settings = settings || S.settings || DEFAULTS();
+      const known = new Set(birds.map((b) => b.photoId).filter(Boolean));
+      for (const [id, u] of urls) if (!known.has(id)) { URL.revokeObjectURL(u.full); URL.revokeObjectURL(u.thumb); urls.delete(id); }
+      for (const id of known) {
+        if (urls.has(id)) continue;
+        const p = await get('photos', id);
+        if (p) urls.set(id, { full: URL.createObjectURL(p.full), thumb: URL.createObjectURL(p.thumb) });
+      }
+    },
+    bird: (id) => S.birds.find((b) => b.id === id),
+    nextNr: () => S.birds.reduce((m, b) => Math.max(m, b.nr), 0) + 1,
+    photoURL: (b, size = 'thumb') => b.photo || urls.get(b.photoId)?.[size] || null,
+    // photo: undefined = unverändert, null = entfernen, {full, thumb} = neu
+    async saveBird(b, photo) {
+      const old = store.bird(b.id);
+      const ops = [];
+      const bird = TK.cleanBird({ ...b, updatedAt: Date.now() });
+      if (photo !== undefined) {
+        if (old?.photoId) ops.push(['photos', 'delete', old.photoId]);
+        bird.photoId = photo ? TK.uuid() : null;
+        if (photo) ops.push(['photos', 'put', { id: bird.photoId, ...photo }]);
+      }
+      ops.push(['birds', 'put', bird]);
+      await write(ops);
+      await store.reload();
+      navigator.storage?.persist?.().catch(() => {}); // schützt vor automatischem Aufräumen
+      return bird;
+    },
+    async deleteBird(b) {
+      await write([['birds', 'delete', b.id], ...(b.photoId ? [['photos', 'delete', b.photoId]] : [])]);
+      await store.reload();
+    },
+    async removeDemo() {
+      await write([
+        ...S.birds.filter((b) => b.demo).flatMap((b) => [['birds', 'delete', b.id], ...(b.photoId ? [['photos', 'delete', b.photoId]] : [])]),
+        ...S.packages.filter((p) => p.senderId === 'demo').map((p) => ['packages', 'delete', p.id]),
+      ]);
+      await store.reload();
+    },
+    async saveSettings(patch) {
+      await write([['kv', 'put', { ...S.settings, ...patch }]]);
+      S.settings = { ...S.settings, ...patch };
+    },
+  };
+
+  // --- Beispieldaten ---
+  TK.demoBirds = () => {
+    const t = Date.now();
+    const share = (level, extra = {}) => ({ ...TK.cleanPrivacy(null), level, ...extra });
+    return [
+      {
+        nr: 1, name: 'Frieda', status: 'entlassen', intakeDate: TK.daysAgo(74), releaseDate: TK.daysAgo(46), releasePlace: 'Betreuter Taubenschlag, Westpark',
+        ageClass: 'adult', ageEst: 'etwa 2 Jahre', plumage: 'gehaemmert', area: 'Altstadt', exact: 'Vor der Glasfassade am Marktplatz',
+        tags: ['Anflugtrauma', 'Flügelverletzung'], findings: 'Nach Scheibenanflug benommen, Schwellung am linken Flügel. Kein Bruch im Röntgenbild.',
+        meds: [{ name: 'Schmerzmittel', dose: 'laut Tierarztpraxis', from: TK.daysAgo(74), to: TK.daysAgo(69), notes: 'Mit dem Futter gegeben' }],
+        traits: 'Kleine weiße Feder über dem rechten Auge', character: 'Ruhig, frisst schnell selbstständig', ring: 'DV-0000-00-000', privacy: share('gruppe'),
+      },
+      {
+        nr: 2, name: 'Pünktchen', status: 'verstorben', intakeDate: TK.daysAgo(33), deathDate: TK.daysAgo(29), deathReason: 'Fortgeschrittene Trichomonaden-Infektion',
+        ageClass: 'jung', ageEst: 'etwa 6 Wochen', plumage: 'gescheckt', area: 'Bahnhofsviertel', tags: ['Trichomonaden', 'Abgemagert'],
+        findings: 'Gelbliche Beläge im Rachen, stark untergewichtig, konnte nicht mehr schlucken.',
+        meds: [{ name: 'Mittel gegen Trichomonaden', dose: 'laut Tierarztpraxis', from: TK.daysAgo(33), to: TK.daysAgo(29), notes: '' }],
+        character: 'Suchte viel Nähe', privacy: share('statistik'),
+      },
+      {
+        nr: 3, name: 'Krümel', status: 'pflege', intakeDate: TK.daysAgo(12), ageClass: 'aestling', ageEst: 'etwa 4 Wochen', plumage: 'blau',
+        area: 'Nordstadt', exact: 'Innenhof, unter der Feuertreppe', tags: ['Verschnürung', 'Beinverletzung'],
+        findings: 'Haare und Faden um beide Füße, eine Zehe rechts stark geschwollen. Fäden vollständig entfernt.',
+        meds: [{ name: 'Wundsalbe', dose: 'laut Tierarztpraxis, einmal täglich dünn', from: TK.daysAgo(12), to: '', notes: 'Füße vorher lauwarm baden' }],
+        traits: 'Noch einzelne gelbe Flaumfedern am Kopf', character: 'Neugierig, pickt an Schnürsenkeln', notes: 'Kontrolle der Zehe vor dem Umzug in die Voliere.', privacy: share('gruppe'),
+      },
+    ].map((b) => TK.cleanBird({ ...b, id: TK.uuid(), demo: true, createdAt: t, updatedAt: t }));
+  };
+}

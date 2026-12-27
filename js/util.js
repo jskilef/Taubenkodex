@@ -1,0 +1,172 @@
+// Gemeinsame Helfer: sicheres HTML, Datum, Dialoge, Datei-Ausgabe.
+// Klassische Skripte (keine ES-Module), damit die App auch per Doppelklick (file://) läuft.
+window.TK = {};
+{
+  class Safe {
+    constructor(s) { this.s = s; }
+    toString() { return this.s; }
+  }
+  const esc = (v) => String(v).replace(/[&<>"']/g, (c) =>
+    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+  const part = (v) => {
+    if (v == null || v === false || v === true) return '';
+    if (v instanceof Safe) return v.s;
+    if (Array.isArray(v)) return v.map(part).join('');
+    return esc(v);
+  };
+  // h`...` maskiert jeden eingesetzten Wert; nur Ergebnisse von h/raw bleiben Markup.
+  TK.h = (strings, ...vals) => new Safe(strings.reduce((out, s, i) => out + part(vals[i - 1]) + s));
+  TK.raw = (s) => new Safe(s);
+  const { h } = TK;
+
+  TK.$ = (sel, root = document) => root.querySelector(sel);
+  TK.$$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+
+  TK.uuid = () => {
+    const b = crypto.getRandomValues(new Uint8Array(16));
+    b[6] = (b[6] & 15) | 64; b[8] = (b[8] & 63) | 128;
+    const x = [...b].map((n) => n.toString(16).padStart(2, '0')).join('');
+    return `${x.slice(0, 8)}-${x.slice(8, 12)}-${x.slice(12, 16)}-${x.slice(16, 20)}-${x.slice(20)}`;
+  };
+
+  // --- Datum: überall lokale Kalendertage als "YYYY-MM-DD" ---
+  const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const utc = (s) => { const [y, m, d] = s.split('-').map(Number); return Date.UTC(y, m - 1, d); };
+  TK.today = () => iso(new Date());
+  TK.daysAgo = (n) => { const d = new Date(); d.setDate(d.getDate() - n); return iso(d); };
+  TK.isDate = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && !isNaN(utc(s)) &&
+    new Date(utc(s)).toISOString().slice(0, 10) === s;
+  TK.days = (a, b) => Math.round((utc(b) - utc(a)) / 864e5);
+  TK.fmt = (s) => (s ? s.split('-').reverse().join('.') : '');
+  TK.fmtTime = (ts) => new Date(ts).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' });
+  TK.nDays = (n) => (n === 1 ? '1 Tag' : `${n} Tage`);
+  TK.sinceDays = (n) => (Math.round(n) === 1 ? '1 Tag' : `${TK.num(n)} Tagen`); // Dativ: „seit 3 Tagen“
+  TK.MONTHS = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
+  TK.num = (n, digits = 0) => n.toLocaleString('de-DE', { maximumFractionDigits: digits });
+  TK.bytes = (n) => (n > 1048576 ? `${TK.num(n / 1048576, 1)} MB` : `${TK.num(Math.max(1, n / 1024))} KB`);
+
+  // --- Icons (einheitlicher Strichstil) ---
+  const ICONS = {
+    kodex: '<rect x="3" y="3" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="2"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>',
+    stats: '<path d="M5 20v-7M12 20V4M19 20v-11"/>',
+    group: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.4-3.8 3-6 6.500-6s6.100 2.200 6.500 6M16 4.800a3.500 3.500 0 0 1 0 6.400M18 14.500c2 .8 3.200 2.700 3.500 5.500"/>',
+    search: '<circle cx="11" cy="11" r="6.500"/><path d="m16 16 4.500 4.500"/>',
+    filter: '<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>',
+    back: '<path d="m14.500 5-7 7 7 7"/>', next: '<path d="m9.500 5 7 7-7 7"/>',
+    prev: '<path d="m5 14.500 7-7 7 7"/>', following: '<path d="m5 9.500 7 7 7-7"/>',
+    x: '<path d="m6 6 12 12M18 6 6 18"/>',
+    edit: '<path d="M4 20h4L19.500 8.500l-4-4L4 16zM13 7l4 4"/>',
+    trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/>',
+    camera: '<path d="M4 8h3.500L9 5h6l1.500 3H20a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="3.500"/>',
+    image: '<rect x="3" y="4" width="18" height="16" rx="2.500"/><circle cx="8.500" cy="9.500" r="1.500"/><path d="m4 18 5-5 3.500 3.500L16 13l5 5"/>',
+    house: '<path d="m3.500 11 8.500-7 8.500 7M6 9.500V20h12V9.500M10 20v-5h4v5"/>',
+    wing: '<path d="M3 5c4 0 7 1 9.500 4C15 6 18 5 21 5c-1 6-4 10-8.500 14C7 16 4 11 3 5zM12.500 9v10"/>',
+    flower: '<path d="M12 21V11M12 17c-3 0-5-1.500-5.500-4M12 11c-3.500 0-4.500-3-4-7l2.200 2L12 3l1.800 3L16 4c.5 4-.5 7-4 7z"/>',
+    pill: '<rect x="2.500" y="8" width="19" height="8" rx="4"/><path d="M12 8v8"/>',
+    pin: '<path d="M12 21c4.500-5 7-8.300 7-11.500a7 7 0 0 0-14 0C5 12.700 7.500 16 12 21z"/><circle cx="12" cy="9.500" r="2.500"/>',
+    lock: '<rect x="5" y="10.500" width="14" height="10" rx="2.500"/><path d="M8 10.500V8a4 4 0 0 1 8 0v2.500"/>',
+    chart: '<path d="M4 20h16M7 16v-3M12 16V8M17 16v-5"/>',
+    down: '<path d="M12 4v11M7 10.500l5 5 5-5M4 20h16"/>', up: '<path d="M12 16V5M7 9.500l5-5 5 5M4 20h16"/>',
+    share: '<circle cx="6" cy="12" r="2.500"/><circle cx="17.500" cy="5.500" r="2.500"/><circle cx="17.500" cy="18.500" r="2.500"/><path d="m8.200 10.800 7-4M8.200 13.200l7 4"/>',
+    folder: '<path d="M3 7a1.500 1.500 0 0 1 1.500-1.500H9l2 2.500h8.500A1.500 1.500 0 0 1 21 9.500V18a1.500 1.500 0 0 1-1.500 1.500h-15A1.500 1.500 0 0 1 3 18z"/>',
+    cloud: '<path d="M7 18.500a4 4 0 0 1-.6-8A6 6 0 0 1 18 9.500a4.500 4.500 0 0 1-.5 9z"/>',
+    copy: '<rect x="8" y="8" width="12" height="12" rx="2.500"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
+    eye: '<path d="M2.500 12C5 7.500 8 5.500 12 5.500s7 2 9.500 6.500c-2.500 4.500-5.500 6.500-9.500 6.500S5 16.500 2.500 12z"/><circle cx="12" cy="12" r="3"/>',
+  };
+  TK.icon = (name) => new Safe(`<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ''}</svg>`);
+
+  // --- Rückmeldungen ---
+  let toastTimer;
+  TK.toast = (msg, isError = false) => {
+    const t = TK.$('#toast');
+    t.textContent = msg;
+    t.className = isError ? 'show error' : 'show';
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { t.className = ''; }, isError ? 7000 : 3200);
+  };
+
+  // Bottom-Sheet. onSubmit bekommt FormData; Rückgabe einer Zeichenkette = Fehlermeldung, Sheet bleibt offen.
+  TK.sheet = ({ title, body, submit, danger, onSubmit, onOpen, cancel = 'Abbrechen' }) => new Promise((resolve) => {
+    const d = document.createElement('dialog');
+    d.className = 'sheet';
+    d.setAttribute('aria-labelledby', 'sheet-title');
+    d.innerHTML = h`<form novalidate>
+      <header><h2 id="sheet-title">${title}</h2><button type="button" class="round" data-close aria-label="Schließen">${TK.icon('x')}</button></header>
+      <div class="sheet-body">${body}</div>
+      <p class="form-error" role="alert"></p>
+      <footer><button type="button" class="btn quiet" data-close>${submit ? cancel : 'Schließen'}</button>
+      ${submit && h`<button class="btn ${danger ? 'danger' : 'primary'}">${submit}</button>`}</footer></form>`;
+    document.body.append(d);
+    let result = null;
+    d.addEventListener('click', (e) => { if (e.target === d || e.target.closest('[data-close]')) d.close(); });
+    d.addEventListener('close', () => { d.remove(); resolve(result); });
+    d.firstChild.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const btn = TK.$('footer .btn:last-child', d);
+      btn.disabled = true;
+      let err = null;
+      try { err = onSubmit ? await onSubmit(new FormData(e.target), d) : null; } catch (x) { err = x.message; }
+      btn.disabled = false;
+      if (typeof err === 'string') { TK.$('.form-error', d).textContent = err; return; }
+      result = err ?? true;
+      d.close();
+    });
+    d.showModal();
+    onOpen?.(d);
+  });
+  TK.confirm = (title, text, submit = 'Löschen', danger = true) =>
+    TK.sheet({ title, body: h`<p>${text}</p>`, submit, danger });
+
+  // --- Base64 / Bilder ---
+  TK.toB64 = (bytes) => {
+    let s = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    return btoa(s);
+  };
+  TK.fromB64 = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+  TK.blobToDataURL = async (blob) => `data:${blob.type};base64,${TK.toB64(new Uint8Array(await blob.arrayBuffer()))}`;
+  // Nimmt nur Rasterbilder an – importierte Dateien könnten sonst SVG/HTML einschleusen.
+  TK.dataURLToBlob = (url) => {
+    const m = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(url || '');
+    return m ? new Blob([TK.fromB64(m[2])], { type: m[1] }) : null;
+  };
+
+  // --- Dateien ausgeben ---
+  TK.saveFile = async (name, text) => {
+    if (window.claude?.use) { // Vorschau in einer Sandbox, die eigene Downloads sperrt
+      const dl = await window.claude.use('downloads');
+      if (!dl) throw new Error('In dieser Vorschau sind Downloads gesperrt.');
+      await dl.save({ filename: name, data: new Blob([text], { type: 'application/json' }) });
+      return;
+    }
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+    a.download = name;
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  };
+  // Browser teilen .json meist nicht, .txt schon. Der Import liest beide.
+  const asShare = (name, text) => ({ files: [new File([text], name.replace(/\.json$/, '.txt'), { type: 'text/plain' })] });
+  TK.canShareFiles = () => { try { return !!navigator.canShare?.(asShare('a.json', '{}')); } catch { return false; } };
+  TK.shareFile = async (name, text) => {
+    try { await navigator.share(asShare(name, text)); return true; } catch (e) {
+      if (e.name === 'AbortError') return false;
+      // z. B. abgelaufene Nutzergeste nach langer Verschlüsselung
+      await TK.saveFile(name, text);
+      return true;
+    }
+  };
+  TK.pickFile = () => new Promise((resolve) => {
+    const i = document.createElement('input');
+    i.type = 'file';
+    i.id = 'import-file';
+    i.hidden = true;
+    i.addEventListener('change', () => { resolve(i.files[0] || null); i.remove(); });
+    i.addEventListener('cancel', () => { resolve(null); i.remove(); });
+    document.body.append(i);
+    i.click();
+  });
+}
