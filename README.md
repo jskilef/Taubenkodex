@@ -64,11 +64,14 @@ Eine Gruppe sieht zusammengezählte Zahlen: Aufnahmen, Belegung, Befunde, Ausgä
 - Jede Taube folgt dem Profil-Standard oder einer eigenen Einstellung: *nur für mich* oder *anonym zur Gruppenstatistik*. Voreingestellt ist *nur für mich*. Beim Gründen und Beitreten fragt die App einmal nach.
 - Freitexte und selbst angelegte Tags werden nie übertragen, eigene Tags zählen als „Sonstiges“. Die Vorschau im Steckbrief zeigt genau, was von einer Taube in die Statistik eingeht.
 - Fotos verlieren beim Hinzufügen alle Metadaten (EXIF mit Standort, Zeitpunkt und Gerät), noch bevor sie gespeichert werden. Dasselbe gilt für Fotos aus eingespielten Backups. Das Original in der Galerie bleibt unverändert.
+- „Alle Daten löschen“ fragt bei Gruppen nach: *Austreten* zieht die eigenen Zahlen auch bei den anderen zurück. *Mitglied bleiben* ist für den Umzug per Backup gedacht, weil altes und neues Gerät denselben Schlüssel haben.
 - Die Daten auf dem Gerät selbst sind nicht verschlüsselt. Schutz bietet die Gerätesperre.
 
 ## Backup
 
-Download oder Teilen-Menü, eine Datei mit allen Daten samt Fotos, auf Wunsch mit Passwort. Mit Passwort ist das Backup verschlüsselt (PBKDF2 mit 600.000 Runden, AES-256-GCM). Die App erinnert an fällige Backups.
+Download oder Teilen-Menü, eine Datei mit allen Daten samt Fotos, auf Wunsch mit Passwort. Mit Passwort ist das Backup verschlüsselt (PBKDF2 mit 600.000 Runden, AES-256-GCM). Vor der Erfolgsmeldung öffnet die App die Datei zur Probe. Sie erinnert an fällige Backups.
+
+Aufbau: erste Zeile die Daten, danach je Zeile ein Foto, jede Zeile für sich JSON. Dateien bis 0.9.0 (alles in einer Zeile) liest die App weiter.
 
 ### Zurückgestellt: automatisches Backup
 
@@ -107,7 +110,7 @@ Die Anbindungen sind bisher nur gegen nachgebaute Schnittstellen getestet, noch 
 node tests/e2e.js
 ```
 
-Vier Teile laufen gleichzeitig (`allein`, `cloud`, `zahlen`, `gruppen`), einzeln per Argument. Braucht [Playwright](https://playwright.dev/) mit Chromium.
+Fünf Teile laufen gleichzeitig (`allein`, `cloud`, `zahlen`, `stoerung`, `gruppen`), einzeln per Argument. Braucht [Playwright](https://playwright.dev/) mit Chromium.
 
 ## Version
 

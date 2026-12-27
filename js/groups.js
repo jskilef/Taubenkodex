@@ -151,6 +151,24 @@
     const key = st && g.keys[st.keyId];
     return key ? b64url(mac(unb64url(key), 'einladung').subarray(0, 16)) : g.invite;
   };
+  // Passt eine Mitgliederliste nicht in ein Ereignis, geht sie in Teilen hinaus, jeder unter eigener Kennung:
+  // liste.<Prüfsumme des Ganzen>.<Nummer>.<Anzahl>.<Stück>
+  const PAGE = /^liste\.([\w-]{16})\.(\d{1,2})\.(\d{1,2})\.(.*)$/s;
+  const MAX_PAGES = 99;
+  const MAX_STEPS = 5000; // passt auch mit langen Namen sicher in MAX_PAGES
+  const tagCache = new Map();
+  const listTags = (g) => {
+    if (!tagCache.has(g.id)) tagCache.set(g.id, Array.from({ length: MAX_PAGES }, (_, i) => dTag(g, i ? `liste|${i}` : 'liste')));
+    return tagCache.get(g.id);
+  };
+  const isList = (g, e) => listTags(g).includes(tag(e, 'd'));
+  const checksum = (s) => b64url(hash(s)).slice(0, 16);
+  const split = (s) => {
+    if (s.length <= MAX_CONTENT) return [s];
+    const size = MAX_CONTENT - 40;
+    const n = Math.ceil(s.length / size);
+    return Array.from({ length: n }, (_, i) => `liste.${checksum(s)}.${i}.${n}.${s.slice(i * size, (i + 1) * size)}`);
+  };
   const askTopic = (secret) => hex(mac(unb64url(secret), 'anfragen'));
   TK.groupTopics = (g) => {
     const s = inviteSecret(g);
@@ -217,6 +235,38 @@
     } catch { return null; }
   };
 
+  // Eigene Liste als [Kennung, Eintrag]. Alle Teile stammen aus demselben Guss: Ist einer veraltet, wird neu gepackt.
+  const listParts = async (g, st) => {
+    const mine = rowsOf(g).filter((r) => r.ev.pubkey === S.me && r.ev.content && isList(g, r.ev));
+    const n = Number(PAGE.exec(mine[0]?.ev.content || '')?.[3] || 1);
+    if (mine.length === n && mine.every((r) => r.h === st.tip && r.ev.created_at > now() - 30 * DAY)) return mine.map((r) => [tag(r.ev, 'd'), { current: true }]);
+    return split(await packState(g, S.settings.sk)).map((c, i) => [listTags(g)[i], { t: topic(g), h: st.tip, current: false, make: async () => c }]);
+  };
+  // Setzt eine geteilte Liste zusammen: { content, parts } oder null, solange noch Teile fehlen
+  const pending = new Map(); // Teile unvollständiger Listen, nur im Arbeitsspeicher
+  const assemble = (g, ev) => {
+    const m = PAGE.exec(ev.content);
+    if (!m) return { content: ev.content, parts: [ev] };
+    const st = TK.groupState(g);
+    if (st && !st.members.has(ev.pubkey)) return null; // Fremde sollen den Speicher nicht füllen
+    if (pending.size > 500) pending.clear();
+    const own = rowKey(g, ev);
+    if (!(pending.get(own)?.created_at > ev.created_at)) pending.set(own, ev);
+    const parts = [];
+    let content = '';
+    for (let i = 0; i < Number(m[3]); i++) {
+      const key = `${g.id}|${ev.pubkey}|${listTags(g)[i]}`;
+      const p = pending.get(key) || rows.get(key)?.ev;
+      const q = PAGE.exec(p?.content || '');
+      if (!q || q[1] !== m[1] || Number(q[2]) !== i || q[3] !== m[3]) return null;
+      parts.push(p);
+      content += q[4];
+    }
+    if (checksum(content) !== m[1]) return null;
+    for (const p of parts) pending.delete(rowKey(g, p));
+    return { content, parts };
+  };
+
   const saveGroup = async (g) => { await TK.store.write([['groups', 'put', g]]); };
 
   // Eigene Schritte anhängen. Nach einem Ausschluss entsteht sofort ein neuer Schlüssel.
@@ -259,14 +309,23 @@
       const plain = JSON.stringify(obj);
       out.set(d, { t: topic(g), h: `${st.keyId}|${hex(hash(plain))}`, make: async () => `${st.keyId}.${await sealJSON(raw, obj, `${g.id}|${S.me}|${d}`)}` });
     };
-    if (st.admins.includes(S.me)) out.set(dTag(g, 'liste'), { t: topic(g), h: st.tip, make: () => packState(g, S.settings.sk) });
+    if (st.admins.includes(S.me)) for (const [d, part] of await listParts(g, st)) out.set(d, part);
     add(dTag(g, 'profil'), { k: 'profil', name: me });
     const { full, anon } = TK.shareSets();
     for (const { photoId, ...b } of full) {
       const photo = await miniPhoto(photoId);
       add(dTag(g, `taube|${b.id}`), { k: 'taube', bird: photo ? { ...b, photo } : b });
     }
-    for (let i = 0; i < anon.length; i += 200) add(dTag(g, `anonym|${i}`), { k: 'anonym', list: anon.slice(i, i + 200) });
+    // Nach Größe teilen: Tauben mit vielen Befunden brauchen mehr Platz. Verschlüsselt und als Base64 wächst alles um ein Drittel.
+    const lists = [[]];
+    let size = 0;
+    for (const a of anon) {
+      const n = enc.encode(JSON.stringify(a)).length + 1;
+      if (lists.at(-1).length === 200 || (size && size + n > MAX_CONTENT * 0.72)) { lists.push([]); size = 0; }
+      lists.at(-1).push(a);
+      size += n;
+    }
+    lists.forEach((list, i) => { if (list.length) add(dTag(g, `anonym|${i * 200}`), { k: 'anonym', list }); });
     return out;
   };
   const refresh = async (g) => {
@@ -275,7 +334,7 @@
     const list = [];
     for (const [d, w] of want) {
       const old = mine.get(d);
-      if (old && old.h === w.h && tag(old.ev, 't') === w.t && old.ev.created_at > now() - 30 * DAY) continue;
+      if (w.current ?? (old && old.h === w.h && tag(old.ev, 't') === w.t && old.ev.created_at > now() - 30 * DAY)) continue;
       let content = await w.make();
       if (content.length > MAX_CONTENT) { console.warn('Eintrag zu groß für den Abgleich'); continue; }
       // Höchstens 20 Ereignisse je Sekunde, sonst bliebe der seitenweise Abruf an gleichen Zeitstempeln hängen
@@ -324,35 +383,38 @@
   };
   const ingest = async (g, events) => {
     const mainTopic = topic(g);
-    const listTag = dTag(g, 'liste');
     const fresh = events.filter((e) => {
       const old = e?.tags && Array.isArray(e.tags) && rows.get(rowKey(g, e));
       return !(old && (old.ev.id === e.id || old.ev.created_at >= e.created_at));
     }).filter((e) => validEvent(e) && e.pubkey !== S.me);
     let changed = false;
     const list = [];
-    for (const ev of fresh.filter((e) => tag(e, 't') === mainTopic && tag(e, 'd') === listTag).sort((a, b) => a.created_at - b.created_at)) {
+    for (const ev of fresh.filter((e) => tag(e, 't') === mainTopic && isList(g, e)).sort((a, b) => a.created_at - b.created_at)) {
       const st = TK.groupState(g);
       if (!ev.content) { if (st?.members.has(ev.pubkey)) list.push(ev); continue; }
-      const got = await unpackState(g, ev);
+      const whole = assemble(g, ev);
+      if (!whole) continue;
+      const { content, parts } = whole;
+      const at = parts[0].created_at;
+      const got = await unpackState(g, { pubkey: ev.pubkey, content });
       if (got === 'kein-fach') {
         // Liste einer bekannten Admin-Person ohne Fach für mich: ausgeschlossen
-        const own = rows.get(`${g.id}|${S.me}|${listTag}`)?.ev.created_at || 0;
-        if (g.status === 'aktiv' && st?.admins.includes(ev.pubkey) && JSON.parse(ev.content).k !== st.keyId && ev.created_at > Math.max(g.listAt, own)) {
-          g.status = 'draussen'; g.outAt = ev.created_at; changed = true; list.push(ev);
+        const own = rows.get(`${g.id}|${S.me}|${listTags(g)[0]}`)?.ev.created_at || 0;
+        if (g.status === 'aktiv' && st?.admins.includes(ev.pubkey) && JSON.parse(content).k !== st.keyId && at > Math.max(g.listAt, own)) {
+          g.status = 'draussen'; g.outAt = at; changed = true; list.push(...parts);
         }
       } else if (got) {
         if (await adopt(g, got)) changed = true;
-        g.listAt = Math.max(g.listAt, ev.created_at);
-        const state = TK.groupState(g).members.has(S.me) ? (ev.created_at >= g.outAt ? 'aktiv' : g.status) : 'draussen';
+        g.listAt = Math.max(g.listAt, at);
+        const state = TK.groupState(g).members.has(S.me) ? (at >= g.outAt ? 'aktiv' : g.status) : 'draussen';
         if (state !== g.status) { g.status = state; changed = true; }
-        list.push(ev);
+        list.push(...parts);
       }
     }
     const st = TK.groupState(g);
     const secret = inviteSecret(g);
     for (const ev of fresh) {
-      if (tag(ev, 'd') === listTag) continue;
+      if (isList(g, ev)) continue;
       if (tag(ev, 't') === mainTopic ? st?.members.has(ev.pubkey) : secret && tag(ev, 't') === askTopic(secret) && !st?.members.has(ev.pubkey)) list.push(ev);
     }
     if (list.length) await keep(list.map((ev) => ({ key: rowKey(g, ev), gid: g.id, ev })));
@@ -371,7 +433,7 @@
       const byPk = new Map();
       const secret = inviteSecret(g);
       for (const { ev } of rowsOf(g)) {
-        if (ev.pubkey === S.me || tag(ev, 'd') === dTag(g, 'liste')) continue;
+        if (ev.pubkey === S.me || isList(g, ev)) continue;
         if (tag(ev, 't') !== topic(g)) {
           if (!ev.content || tag(ev, 't') !== askTopic(secret) || st.members.has(ev.pubkey) || g.declined.includes(ev.pubkey)) continue;
           try {
@@ -463,6 +525,7 @@
     // t: aufnahme | ausschluss | admin | kein-admin | name
     groupAct: (gid, body) => queue(async () => {
       const g = S.groups.find((x) => x.id === gid);
+      if (g.log.length >= MAX_STEPS) throw new Error('Diese Gruppe hat zu viele Änderungen hinter sich. Bitte eine neue Gruppe gründen.');
       if (!append(g, body)) throw new Error('Das geht nicht mehr. Vielleicht hat eine andere Admin-Person schneller gehandelt.');
       g.name = TK.groupState(g).name;
       g.declined = g.declined.filter((x) => x !== body.m);
@@ -486,7 +549,7 @@
         let content = '';
         if (d === dTag(g, 'profil') && g.status === 'aktiv') content = `${st.keyId}.${await sealJSON(unb64url(g.keys[st.keyId]), { k: 'profil', name: S.settings.memberName, left: true }, `${g.id}|${S.me}|${d}`)}`;
         // Die letzte Mitgliederliste bleibt stehen, sonst fänden neue Geräte die Gruppe nicht mehr.
-        if (d === dTag(g, 'liste')) continue;
+        if (isList(g, r.ev)) continue;
         out.push(makeEvent(S.settings.sk, tag(r.ev, 't'), d, content, r.ev.created_at));
       }
       return out;

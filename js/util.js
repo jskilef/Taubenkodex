@@ -120,10 +120,11 @@ window.TK = {};
     TK.sheet({ title, body: h`<p>${text}</p>`, submit, danger });
 
   // --- Base64 / Bilder ---
+  // Stückweise (Vielfache von 3): btoa gibt bei sehr großen Texten ohne Fehlermeldung einen leeren Text zurück.
   TK.toB64 = (bytes) => {
     let s = '';
-    for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-    return btoa(s);
+    for (let i = 0; i < bytes.length; i += 0x7ffe) s += btoa(String.fromCharCode(...bytes.subarray(i, i + 0x7ffe)));
+    return s;
   };
   TK.fromB64 = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
   TK.blobToDataURL = async (blob) => `data:${blob.type};base64,${TK.toB64(new Uint8Array(await blob.arrayBuffer()))}`;
