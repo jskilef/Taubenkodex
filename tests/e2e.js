@@ -1,5 +1,6 @@
-// End-to-End-Test im echten Browser. Aufruf: node tests/e2e.js [allein|gruppen] (braucht Playwright mit Chromium)
-// Ohne Angabe laufen beide Teile gleichzeitig.
+// End-to-End-Test im echten Browser. Aufruf: node tests/e2e.js [allein|zahlen|gruppen] (braucht Playwright mit Chromium)
+// Teile: allein (Pflegebuch), zahlen (Gruppenstatistik), gruppen (Admins, Abgleich und die zurückgestellten
+// Steckbriefe, dafür schaltet der Testserver die Funktion ein). Ohne Angabe laufen alle gleichzeitig.
 const { chromium } = require('playwright');
 const http = require('http');
 const fs = require('fs');
@@ -10,7 +11,7 @@ const assert = require('assert');
 const PART = process.argv[2];
 if (!PART) {
   const { spawn } = require('child_process');
-  const runs = ['allein', 'gruppen'].map((p) => new Promise((r) => {
+  const runs = ['allein', 'zahlen', 'gruppen'].map((p) => new Promise((r) => {
     let out = '';
     const c = spawn(process.execPath, [__filename, p]);
     c.stdout.on('data', (x) => { out += x; }); c.stderr.on('data', (x) => { out += x; });
@@ -24,7 +25,7 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
 const server = http.createServer((q, r) => {
   const f = path.join(ROOT, q.url.split('?')[0].replace(/\/$/, '/index.html'));
   if (!f.startsWith(ROOT) || !fs.existsSync(f)) { r.writeHead(404).end(); return; }
-  r.writeHead(200, { 'Content-Type': TYPES[path.extname(f)] || 'application/octet-stream' }).end(fs.readFileSync(f));
+  r.writeHead(200, { 'Content-Type': TYPES[path.extname(f)] || 'application/octet-stream' }).end(PART === 'gruppen' && f.endsWith('model.js') ? fs.readFileSync(f, 'utf8').replace('steckbriefe: false', 'steckbriefe: true') : fs.readFileSync(f));
 });
 
 // Nachgebautes Nostr-Relay (NIP-01, ersetzbare Ereignisse) je Adresse
@@ -147,9 +148,9 @@ if (PART) (async () => {
 
   await step('Entlassen, wieder aufnehmen, Mittel bearbeiten und löschen', async () => {
     await a.click('[data-to=entlassen]');
-    await a.fill('#e-text', 'Schlag Süd');
+    await a.locator('dialog .chip', { hasText: 'Betreuter Schlag' }).click(); await a.fill('#e-text', 'Schlag Süd');
     await sheet(a, 'Speichern'); await gone(a);
-    assert.match(await a.textContent('.facts'), /Pflegedauer\s*10 Tage[\s\S]*Schlag Süd/);
+    assert.match(await a.textContent('.facts'), /Pflegedauer\s*10 Tage[\s\S]*Situation\s*Betreuter Schlag[\s\S]*Schlag Süd/);
     await a.click('[data-act=reopen]'); await sheet(a, 'Wieder aufnehmen'); await gone(a);
     assert.match(await a.textContent('.title'), /In Pflege/);
     await a.click('[data-act=med-edit]'); await a.click('#m-del'); await gone(a);
@@ -175,12 +176,13 @@ if (PART) (async () => {
   await step('Statistik rechnet richtig', async () => {
     await go(a, 'statistik');
     const k = await a.locator('.kpi b').allTextContents();
-    assert.deepEqual(k.map((x) => x.replace(/\s/g, ' ')), ['2', '4', '50 %', '16Tage']);
+    assert.deepEqual(k.map((x) => x.replace(/\s/g, ' ')), ['2', '4', '16Tage']);
     const s = await a.evaluate(() => TK.stats([
-      { intakeDate: '2024-01-10', status: 'entlassen', releaseDate: '2024-01-20', tags: ['PMV'] },
+      { intakeDate: '2024-01-10', status: 'entlassen', situation: 'schlag', releaseDate: '2024-01-20', tags: ['PMV'] },
       { intakeDate: '2024-02-28', status: 'entlassen', releaseDate: '2024-03-01', tags: ['PMV'] },
       { intakeDate: '2023-05-01', status: 'verstorben', deathDate: '', tags: [] }], { year: '2024' }));
-    assert.equal(s.total, 2); assert.equal(s.rate, 1); assert.equal(s.avgDays, 6); assert.equal(s.series.length, 12); assert.equal(s.tags[0].n, 2);
+    assert.equal(s.total, 2); assert.equal(s.outcomes[1].n, 2); assert.equal(s.avgDays, 6); assert.equal(s.series.length, 12); assert.deepEqual(s.outcomes[1].parts.map((p) => p.n), [0, 1, 0, 0, 0, 1]); assert.equal(s.series[0].count.entlassen, 1);
+    assert.doesNotMatch(await a.textContent('.stats'), /Erfolgsquote/); assert.equal(await a.locator('.stackbar i').count(), 4); assert.equal(s.tags[0].n, 2);
     await a.selectOption('#s-year', { index: 1 }); assert(await a.locator('#s-month').isEnabled());
     await a.selectOption('#s-year', '');
   });
@@ -279,6 +281,33 @@ if (PART) (async () => {
     for (const r of ['kodex', 'neu', 'statistik', 'gruppen', 'privatsphaere', 'backup']) { await go(s, r); assert.equal(await s.evaluate(() => document.documentElement.scrollWidth), 360, r); }
   });
 
+  } else if (PART === 'zahlen') {
+  await step('Gruppe sieht nur zusammengezählte Statistik, keine Steckbriefe', async () => {
+    const wait = (p, fn, arg) => p.waitForFunction(fn, arg, { timeout: 15000 });
+    await go(a, 'gruppen'); await a.click('[data-act=new-group]');
+    assert.equal(await a.locator('dialog [name=level]').count(), 2);
+    await a.fill('#g-name', 'Nord'); await a.fill('#g-me', 'Station A'); await sheet(a, 'Gründen');
+    const link = await a.inputValue('#invite'); await a.locator('dialog footer .btn').last().click(); await gone(a);
+    const c = await device({ hash: link.slice(link.indexOf('#')) });
+    await c.fill('#g-me', 'Station C'); await c.click('#join-form .btn');
+    await a.waitForSelector('.ask'); await a.click('[data-act=accept]');
+    await wait(c, () => TK.state.packages[0]?.anon.length === 1);
+    await c.evaluate(() => TK.store.saveBird(TK.cleanBird({ nr: 1, name: 'Lotte', area: 'Kai', status: 'verstorben', situation: 'eingeschlaefert', deathDate: TK.today(), tags: ['PMV', 'Geheimtag'] })));
+    // Freigabe aus der Vorversion zählt nur anonym
+    await c.evaluate(() => TK.store.saveBird({ ...TK.cleanBird({ nr: 2, name: 'Alt', area: 'Kai' }), privacy: { level: 'gruppe' } }));
+    await c.evaluate(() => TK.store.saveBird({ ...TK.cleanBird({ nr: 3, name: 'Privat' }), privacy: TK.cleanPrivacy({ level: 'privat' }) }));
+    await wait(a, () => TK.state.packages[0]?.anon.length === 2);
+    const got = await a.evaluate(() => JSON.stringify(TK.state.packages));
+    assert.doesNotMatch(got, /Lotte|Kai|Alt|Privat|Geheimtag/);
+    assert.match(got, /"birds":\[\]/);
+    await wait(a, () => /3aufgenommen/.test(document.querySelector('.sums')?.textContent)); // Testtaube + zwei von C
+    assert.match(await a.textContent('.group'), /Eingeschläfert[\s\S]*PMV/); assert.equal(await a.locator('.group .card').count(), 0);
+    if (process.env.SHOTS) await a.screenshot({ path: `${process.env.SHOTS}/s1.png`, fullPage: true });
+    await a.click('[data-act=group-stats]'); await a.waitForSelector('.stats');
+    assert.equal(await a.locator('.kpi b').nth(1).textContent(), '3');
+    await go(a, 'privatsphaere'); assert.equal(await a.locator('[name=p_level]').count(), 2); assert.equal(await a.locator('.when-group').count(), 0);
+    assert.equal(await a.locator('[name=p_level]:checked').getAttribute('value'), 'statistik');
+  });
   } else {
   const b = await device();
   let link; let c; let d; let gid;

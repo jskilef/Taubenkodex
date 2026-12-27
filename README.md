@@ -28,6 +28,12 @@ Neue Dateien auch in `sw.js` in die Liste `FILES` eintragen.
 
 ## Gruppen
 
+Eine Gruppe sieht zusammengezählte Zahlen: Aufnahmen, Belegung, Befunde, Ausgänge und Situationen. Steckbriefe, Namen, Fotos und Orte bleiben auf dem eigenen Gerät.
+
+Übertragen wird pro Taube ein anonymer Datensatz (Aufnahmemonat, Alter, Status, Situation, Pflegedauer, vorgegebene Befund-Tags), damit sich die Statistik filtern lässt. Die App zeigt nur Summen. In sehr kleinen Gruppen lässt sich trotzdem erschließen, von wem eine Zahl stammt.
+
+**Zurückgestellt:** das Teilen einzelner Steckbriefe. Der Code ist noch da und getestet, aber über `TK.FEATURES.steckbriefe` in `js/model.js` abgeschaltet.
+
 **So geht es:** Eine Person gründet die Gruppe und zeigt den QR-Code oder verschickt den Link. Die andere tippt darauf, gibt einen Namen ein und fragt an. Eine Admin-Person tippt auf „Aufnehmen“. Ab dann gleichen sich die Geräte von selbst ab, auch wenn nie zwei gleichzeitig online sind. Einladungslinks setzen voraus, dass die App unter einer Webadresse läuft.
 
 **Admins** nehmen auf, schließen aus, benennen um und ernennen weitere Admins. Wer die Gruppe gegründet hat, steht ganz oben und kann nicht ausgeschlossen werden. Unter Admins gilt: Wer früher ernannt wurde, darf spätere entmachten oder ausschließen, nicht umgekehrt.
@@ -47,8 +53,8 @@ Neue Dateien auch in `sw.js` in die Liste `FILES` eintragen.
 
 ## Privatsphäre
 
-- Jede Taube folgt dem Profil-Standard oder einer eigenen Einstellung: *nur für mich*, *nur anonyme Statistik* oder *in der Gruppe sichtbar*, Letzteres mit Freigabe pro Feld. Voreingestellt ist *nur für mich*. Beim Gründen und Beitreten fragt die App einmal nach.
-- Freitexte werden nicht durchsucht: Steht eine Adresse in den Notizen, wird sie mit den Notizen geteilt. Die Vorschau im Steckbrief zeigt genau, was andere sehen.
+- Jede Taube folgt dem Profil-Standard oder einer eigenen Einstellung: *nur für mich* oder *anonym zur Gruppenstatistik*. Voreingestellt ist *nur für mich*. Beim Gründen und Beitreten fragt die App einmal nach.
+- Freitexte und selbst angelegte Tags werden nie übertragen, eigene Tags zählen als „Sonstiges“. Die Vorschau im Steckbrief zeigt genau, was von einer Taube in die Statistik eingeht.
 - Fotos verlieren beim Hinzufügen alle Metadaten (EXIF mit Standort, Zeitpunkt und Gerät), noch bevor sie gespeichert werden. Dasselbe gilt für Fotos aus eingespielten Backups. Das Original in der Galerie bleibt unverändert.
 - Die Daten auf dem Gerät selbst sind nicht verschlüsselt. Schutz bietet die Gerätesperre.
 
@@ -71,6 +77,6 @@ Erst beim Tippen auf „Zu Drive sichern“ wird Google kontaktiert. Die App sie
 node tests/e2e.js
 ```
 
-Zwei Teile laufen gleichzeitig (`allein`, `gruppen`), einzeln per Argument. Braucht [Playwright](https://playwright.dev/) mit Chromium.
+Drei Teile laufen gleichzeitig (`allein`, `zahlen`, `gruppen`), einzeln per Argument. Braucht [Playwright](https://playwright.dev/) mit Chromium.
 
 Die App ersetzt keine tierärztliche Beratung. Schrift: Rubik, SIL Open Font License (`fonts/OFL.txt`).

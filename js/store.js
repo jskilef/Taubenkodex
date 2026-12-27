@@ -98,8 +98,9 @@
     },
     async reload() {
       const [birds, settings] = await Promise.all([all('birds'), get('kv', 'settings')]);
-      S.birds = birds;
+      S.birds = birds.map((b) => (b.privacy ? { ...b, privacy: TK.cleanPrivacy(b.privacy) } : b));
       S.settings = settings || S.settings || DEFAULTS();
+      S.settings.privacy = TK.cleanPrivacy(S.settings.privacy);
       if (!TK.validSecret(S.settings.sk)) { // erster Start oder Vorversion
         S.settings = cleanSettings(S.settings);
         await write([['kv', 'put', S.settings]]);
@@ -155,21 +156,21 @@
     const share = (level, extra = {}) => ({ ...TK.cleanPrivacy(null), level, ...extra });
     return [
       {
-        nr: 1, name: 'Frieda', status: 'entlassen', intakeDate: TK.daysAgo(74), releaseDate: TK.daysAgo(46), releasePlace: 'Betreuter Taubenschlag, Westpark',
+        nr: 1, name: 'Frieda', status: 'entlassen', situation: 'schlag', intakeDate: TK.daysAgo(74), releaseDate: TK.daysAgo(46), releasePlace: 'Betreuter Taubenschlag, Westpark',
         ageClass: 'adult', ageEst: 'etwa 2 Jahre', plumage: 'gehaemmert', area: 'Altstadt', exact: 'Vor der Glasfassade am Marktplatz',
         tags: ['Anflugtrauma', 'Flügelverletzung'], findings: 'Nach Scheibenanflug benommen, Schwellung am linken Flügel. Kein Bruch im Röntgenbild.',
         meds: [{ name: 'Schmerzmittel', dose: 'laut Tierarztpraxis', from: TK.daysAgo(74), to: TK.daysAgo(69), notes: 'Mit dem Futter gegeben' }],
         traits: 'Kleine weiße Feder über dem rechten Auge', character: 'Ruhig, frisst schnell selbstständig', ring: 'DV-0000-00-000', privacy: share('gruppe'),
       },
       {
-        nr: 2, name: 'Pünktchen', status: 'verstorben', intakeDate: TK.daysAgo(33), deathDate: TK.daysAgo(29), deathReason: 'Fortgeschrittene Trichomonaden-Infektion',
+        nr: 2, name: 'Pünktchen', status: 'verstorben', situation: 'gestorben', intakeDate: TK.daysAgo(33), deathDate: TK.daysAgo(29), deathReason: 'Fortgeschrittene Trichomonaden-Infektion',
         ageClass: 'jung', ageEst: 'etwa 6 Wochen', plumage: 'gescheckt', area: 'Bahnhofsviertel', tags: ['Trichomonaden', 'Abgemagert'],
         findings: 'Gelbliche Beläge im Rachen, stark untergewichtig, konnte nicht mehr schlucken.',
         meds: [{ name: 'Mittel gegen Trichomonaden', dose: 'laut Tierarztpraxis', from: TK.daysAgo(33), to: TK.daysAgo(29), notes: '' }],
         character: 'Suchte viel Nähe', privacy: share('statistik'),
       },
       {
-        nr: 3, name: 'Krümel', status: 'pflege', intakeDate: TK.daysAgo(12), ageClass: 'aestling', ageEst: 'etwa 4 Wochen', plumage: 'blau',
+        nr: 3, name: 'Krümel', status: 'pflege', situation: 'erholung', intakeDate: TK.daysAgo(12), ageClass: 'aestling', ageEst: 'etwa 4 Wochen', plumage: 'blau',
         area: 'Nordstadt', exact: 'Innenhof, unter der Feuertreppe', tags: ['Verschnürung', 'Beinverletzung'],
         findings: 'Haare und Faden um beide Füße, eine Zehe rechts stark geschwollen. Fäden vollständig entfernt.',
         meds: [{ name: 'Wundsalbe', dose: 'laut Tierarztpraxis, einmal täglich dünn', from: TK.daysAgo(12), to: '', notes: 'Füße vorher lauwarm baden' }],

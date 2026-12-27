@@ -1,10 +1,19 @@
 // Datenmodell: Stammlisten, Normalisierung, Privatsphäre-Filter und Auswertung (ohne DOM).
 {
+  // Zurückgestellt: einzelne Steckbriefe in der Gruppe teilen. Solange aus, gehen nur anonyme Zahlen in die Gruppe.
+  TK.FEATURES = { steckbriefe: false };
   TK.STATUS = {
     pflege: { label: 'In Pflege', icon: 'house' },
     entlassen: { label: 'Entlassen', icon: 'wing' },
     verstorben: { label: 'Verstorben', icon: 'flower' },
   };
+  // Genauere Angabe zum Status, optional. Die Reihenfolge bestimmt die Abstufung im Diagramm.
+  TK.SITUATIONS = {
+    pflege: { behandlung: 'In Behandlung', erholung: 'Erholt sich', bereit: 'Bereit zur Auswilderung', dauer: 'Dauerpflegling' },
+    entlassen: { ausgewildert: 'Ausgewildert', schlag: 'Betreuter Schlag', vermittelt: 'Vermittelt', halter: 'Zurück zum Halter', uebergabe: 'Andere Pflegestelle' },
+    verstorben: { gestorben: 'Gestorben', eingeschlaefert: 'Eingeschläfert' },
+  };
+  TK.situation = (b) => TK.SITUATIONS[b.status][b.situation] || '';
   TK.AGES = { kueken: 'Küken', aestling: 'Ästling', jung: 'Jungtaube', adult: 'Adult', unbekannt: 'Unbekannt' };
   TK.PLUMAGE = { blau: 'Blau', gehaemmert: 'Gehämmert', rot: 'Rot', weiss: 'Weiß', schwarz: 'Schwarz', gescheckt: 'Gescheckt' };
   TK.TAGS = ['Anflugtrauma', 'Trichomonaden', 'PMV', 'Verschnürung', 'Abgemagert', 'Flügelverletzung', 'Beinverletzung',
@@ -13,9 +22,10 @@
   // Stufen: nur für mich · nur anonyme Statistik · Steckbrief für die Gruppe
   TK.LEVELS = {
     privat: { label: 'Nur für mich', hint: 'Bleibt vollständig auf diesem Gerät.', icon: 'lock' },
-    statistik: { label: 'Nur anonyme Statistik', hint: 'Ohne Name, Foto und Ort. Nur Aufnahmemonat, Alter, Status, Pflegedauer und Befund-Tags.', icon: 'chart' },
+    statistik: { label: 'Anonym zur Gruppenstatistik', hint: 'Ohne Name, Foto und Ort. Nur Aufnahmemonat, Alter, Status, Situation, Pflegedauer und Befund-Tags.', icon: 'chart' },
     gruppe: { label: 'In meiner Gruppe sichtbar', hint: 'Steckbrief mit den Feldern, die du unten freigibst.', icon: 'group' },
   };
+  if (!TK.FEATURES.steckbriefe) delete TK.LEVELS.gruppe;
   TK.PLACES = { verborgen: 'Verbergen', stadtteil: 'Nur Stadtteil', genau: 'Genaue Stelle' };
   TK.SHARE_FIELDS = {
     foto: 'Foto', befunde: 'Erkrankungen und Befunde', medikation: 'Medikation', sonstiges: 'Merkmale, Charakter und Notizen',
@@ -34,7 +44,8 @@
   TK.str = str;
 
   TK.cleanPrivacy = (p) => ({
-    level: oneOf(p?.level, TK.LEVELS, TK.DEFAULT_PRIVACY.level),
+    // Früher freigegebene Steckbriefe zählen bei abgeschalteter Funktion nur noch anonym
+    level: p?.level === 'gruppe' && !TK.FEATURES.steckbriefe ? 'statistik' : oneOf(p?.level, TK.LEVELS, TK.DEFAULT_PRIVACY.level),
     ort: oneOf(p?.ort, TK.PLACES, TK.DEFAULT_PRIVACY.ort),
     felder: Object.fromEntries(Object.keys(TK.SHARE_FIELDS).map((k) =>
       [k, typeof p?.felder?.[k] === 'boolean' ? p.felder[k] : TK.DEFAULT_PRIVACY.felder[k]])),
@@ -51,7 +62,7 @@
     const nr = Math.trunc(Number(b.nr));
     return {
       id: id(b.id), nr: nr > 0 && nr < 1e6 ? nr : 0,
-      name: str(b.name, 80), status,
+      name: str(b.name, 80), status, situation: oneOf(b.situation, TK.SITUATIONS[status], ''),
       intakeDate: date(b.intakeDate) || TK.today(),
       ageClass: oneOf(b.ageClass, TK.AGES, 'unbekannt'), ageEst: str(b.ageEst, 80),
       plumage: oneOf(b.plumage, TK.PLUMAGE, 'blau'),
@@ -90,7 +101,7 @@
     const o = {
       id: b.id, nr: b.nr, name: b.name, status: b.status, intakeDate: b.intakeDate,
       ageClass: b.ageClass, ageEst: b.ageEst, plumage: b.plumage,
-      releaseDate: b.releaseDate, deathDate: b.deathDate,
+      releaseDate: b.releaseDate, deathDate: b.deathDate, situation: b.situation,
     };
     if (p.ort !== 'verborgen') o.area = b.area;
     if (p.ort === 'genau') o.exact = b.exact;
@@ -105,13 +116,13 @@
   };
   // Nur vorgegebene Tags: selbst angelegte könnten Namen oder Orte enthalten.
   TK.anonView = (b) => ({
-    month: b.intakeDate.slice(0, 7), status: b.status, ageClass: b.ageClass,
+    month: b.intakeDate.slice(0, 7), status: b.status, situation: b.situation, ageClass: b.ageClass,
     tags: b.tags.map((t) => (TK.TAGS.includes(t) ? t : 'Sonstiges')),
     careDays: TK.careDays(b),
   });
   TK.cleanAnon = (a) => {
     const n = a?.careDays == null ? NaN : Number(a.careDays);
-    const b = TK.cleanBird({ status: a?.status, ageClass: a?.ageClass, tags: a?.tags, intakeDate: `${str(a?.month, 7)}-01` });
+    const b = TK.cleanBird({ status: a?.status, situation: a?.situation, ageClass: a?.ageClass, tags: a?.tags, intakeDate: `${str(a?.month, 7)}-01` });
     b.anon = true;
     b.careDays = n >= 0 ? Math.round(n) : null;
     return b;
@@ -128,7 +139,7 @@
       if (f.to && b.intakeDate > f.to) return false;
       if (!q) return true;
       return [TK.nr(b.nr), String(b.nr), b.name, b.area, b.exact, b.findings, b.ring, b.traits, b.character, b.notes,
-        b.releasePlace, b.ageEst, TK.AGES[b.ageClass], TK.STATUS[b.status].label, ...b.tags, ...b.meds.map((m) => m.name)]
+        b.releasePlace, b.ageEst, TK.AGES[b.ageClass], TK.STATUS[b.status].label, TK.situation(b), ...b.tags, ...b.meds.map((m) => m.name)]
         .some((s) => s.toLowerCase().includes(q));
     });
     const by = {
@@ -151,7 +162,6 @@
       count[b.status]++;
       for (const t of b.tags) tags.set(t, (tags.get(t) || 0) + 1);
     }
-    const closed = count.entlassen + count.verstorben;
     const doneDays = set.filter((b) => b.status !== 'pflege').map(TK.careDays).filter((d) => d != null);
     const releasedDays = set.filter((b) => b.status === 'entlassen').map(TK.careDays).filter((d) => d != null);
 
@@ -174,14 +184,22 @@
         }
       } else for (let y = Math.max(y0, y1 - 29); y <= y1; y++) series.push({ key: String(y), short: String(y), long: String(y) });
     }
+    // Je Status alle Situationen in fester Reihenfolge, zuletzt die ohne Angabe
+    const outcomes = Object.entries(TK.SITUATIONS).map(([status, sits]) => ({
+      status, n: count[status],
+      parts: [...Object.entries(sits), ['', 'Ohne nähere Angabe']].map(([key, label], i) => ({
+        key, label, i, n: set.filter((b) => b.status === status && (b.situation || '') === key).length,
+      })),
+    }));
     for (const s of series) {
-      s.value = scoped.filter((b) => b.intakeDate.startsWith(s.key)).length;
+      const hits = scoped.filter((b) => b.intakeDate.startsWith(s.key));
+      s.value = hits.length;
+      s.count = Object.fromEntries(Object.keys(TK.STATUS).map((k) => [k, hits.filter((b) => b.status === k).length]));
       s.dim = !!month && s.key !== prefix;
     }
     return {
       inCare: birds.filter((b) => b.status === 'pflege').length, // Belegung gilt immer für heute
-      total: set.length, count, closed,
-      rate: closed ? count.entlassen / closed : null,
+      total: set.length, count, outcomes,
       avgDays: avg(doneDays), avgReleased: avg(releasedDays), doneN: doneDays.length,
       avgCurrent: avg(birds.filter((b) => b.status === 'pflege').map(TK.careDays).filter((d) => d != null)),
       tags: [...tags].map(([name, n]) => ({ name, n })).sort((a, b) => b.n - a.n || a.name.localeCompare(b.name, 'de')),

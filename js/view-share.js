@@ -26,7 +26,7 @@
       <button class="link danger-text" data-act="leave">Gruppe verlassen</button></div></details>`;
   const groupPanel = (g, folder) => {
     if (g.status === 'draussen') {
-      return h`<section class="panel" data-group="${g.id}"><h2>${g.name}</h2><p>Du gehörst nicht mehr zu dieser Gruppe. Deine geteilten Steckbriefe werden zurückgezogen, deine eigenen Daten hier bleiben unverändert.</p><button class="btn" data-act="forget">Aus der Liste entfernen</button></section>`;
+      return h`<section class="panel" data-group="${g.id}"><h2>${g.name}</h2><p>Du gehörst nicht mehr zu dieser Gruppe. Deine Zahlen werden zurückgezogen, deine eigenen Daten hier bleiben unverändert.</p><button class="btn" data-act="forget">Aus der Liste entfernen</button></section>`;
     }
     if (g.status === 'wartet') {
       return h`<section class="panel" data-group="${g.id}"><h2>${g.name}</h2><p>Deine Anfrage ist unterwegs. Sobald eine Admin-Person dich aufnimmt, erscheint die Gruppe hier von selbst.</p>
@@ -41,12 +41,13 @@
       ${asks.length > 0 && (admin ? asks.map((a) => h`<div class="ask"><p><b>${a.name}</b> möchte in die Gruppe.${a.known && ' Dieses Gerät wurde schon einmal ausgetragen.'}</p><p class="hint">Nimm nur auf, wen du kennst. Den Namen kann jede Person frei wählen, frag im Zweifel kurz nach.</p>
         <div class="btns"><button class="btn primary" data-act="accept" data-pk="${a.pk}">Aufnehmen</button><button class="btn" data-act="decline" data-pk="${a.pk}">Ablehnen</button></div></div>`)
     : h`<p class="hint">${plural(asks.length, 'Eine Person wartet', 'Personen warten')} auf die Aufnahme durch eine Admin-Person.</p>`)}
+      ${TK.groupSummary(g.id)}
       <button class="btn primary" data-act="invite">${icon('plus')}Jemanden einladen</button>
       <h3>${plural(people.length, '1 Pflegestelle', 'Pflegestellen')}</h3><ul class="people">${people.map(([pk, first]) => {
     const p = packs.get(pk);
     const n = p ? p.birds.length + p.anon.length : 0;
     const name = pk === S.me ? S.settings.memberName : p?.senderName || first;
-    return h`<li><div><b>${name}</b>${pk === S.me && ' (du)'}${roleOf(st, pk) && h`<span class="role">${roleOf(st, pk)}</span>`}<small>${pk === S.me ? 'dieses Gerät' : p ? `${plural(n, '1 Taube', 'Tauben')} geteilt, Stand ${TK.fmtTime(p.createdAt)}` : 'noch nichts geteilt'}</small></div>
+    return h`<li><div><b>${name}</b>${pk === S.me && ' (du)'}${roleOf(st, pk) && h`<span class="role">${roleOf(st, pk)}</span>`}<small>${pk === S.me ? 'dieses Gerät' : n ? `trägt zur Statistik bei, Stand ${TK.fmtTime(p.createdAt)}` : 'noch keine Zahlen'}</small></div>
         ${admin && pk !== S.me && h`<button class="btn small" data-act="member" data-pk="${pk}" aria-label="${name} verwalten">Verwalten</button>`}</li>`;
   })}</ul>
       ${[...packs.values()].filter((p) => p.birds.length && !p.left).map((p) => h`<div class="member"><h3>Tauben von ${p.senderName}</h3><div class="cards small">${p.birds.map((b) => TK.card(b, `#gast-${p.id}.${b.id}`))}</div></div>`)}
@@ -60,19 +61,21 @@
     const hidden = S.birds.filter((b) => !b.demo).length - full.length - anon.length;
     const opened = TK.$$('.group details[open], [data-group] details[open]').map((d) => d.closest('[data-group]').dataset.group);
     el.innerHTML = frame('gruppen', h`<h1>Gruppen</h1>
-      ${!S.groups.length && h`<p class="lead">Behaltet gemeinsam den Überblick: Eine Person gründet die Gruppe und verschickt einen Link. Danach gleichen sich die Geräte von selbst ab, ohne Konto und ohne zentralen Server.</p>`}
+      ${!S.groups.length && h`<p class="lead">Seht gemeinsam, wie viele Tauben ihr aufgenommen habt und was ihnen fehlte. Eine Person gründet die Gruppe und verschickt einen Link. Danach gleichen sich die Geräte von selbst ab, ohne Konto und ohne zentralen Server.</p>`}
       ${S.groups.map((g, i) => groupPanel(g, folders[i]))}
       <div class="btns"><button class="btn ${!S.groups.length && 'primary'}" data-act="new-group">${icon('plus')}Gruppe gründen</button><button class="btn" data-act="join-group">${icon('group')}Einladung annehmen</button></div>
       <section class="panel"><header><h2>Was du teilst</h2><a class="btn small" href="#privatsphaere">Ändern</a></header>
-        <ul class="share-sum"><li>${icon('group')}<b>${full.length}</b> mit Steckbrief</li><li>${icon('chart')}<b>${anon.length}</b> nur anonym</li><li>${icon('lock')}<b>${hidden}</b> privat</li></ul>
-        <p class="hint">Gilt für alle deine Gruppen. Beispieltauben werden nie geteilt.</p></section>`);
+        <ul class="share-sum">${TK.FEATURES.steckbriefe && h`<li>${icon('group')}<b>${full.length}</b> mit Steckbrief</li>`}<li>${icon('chart')}<b>${anon.length}</b> anonym in der Statistik</li><li>${icon('lock')}<b>${hidden}</b> privat</li></ul>
+        <p class="hint">Gilt für alle deine Gruppen. Namen, Fotos und Fundorte bleiben auf deinem Gerät. Beispieltauben zählen nicht mit.</p></section>`);
     TK.$$('[data-group]', el).forEach((p) => { if (opened.includes(p.dataset.group)) p.querySelector('details')?.setAttribute('open', ''); });
     TK.$$('[data-auto]', el).forEach((x) => x.addEventListener('change', () => run(async () => { await TK.updateGroup(group(x).id, { auto: x.checked }); x.blur(); TK.render(); })));
   };
 
   // Name und Freigabe werden einmal beim Gründen oder Beitreten gefragt
+  // In der ersten Gruppe ist Mitzählen vorausgewählt, danach gilt die bisherige Wahl.
+  const suggested = () => (!S.groups.length && S.settings.privacy.level === 'privat' ? 'statistik' : S.settings.privacy.level);
   const setupFields = () => h`<label class="field">Name deiner Pflegestelle (sieht die Gruppe)<input id="g-me" name="me" maxlength="60" value="${S.settings.memberName}" placeholder="Ein Spitzname genügt"></label>
-    <fieldset><legend>Was soll die Gruppe von deinen Tauben sehen?</legend><div class="levels">${[['gruppe', 'Steckbriefe', 'Mit Stadtteil, aber ohne genaue Fundstelle'], ['statistik', 'Nur anonyme Zahlen', 'Für die gemeinsame Statistik'], ['privat', 'Vorerst nichts', 'Du siehst nur, was andere teilen']].map(([k, l, t]) => h`<label class="level"><input type="radio" name="level" value="${k}" ${k === S.settings.privacy.level && TK.raw('checked')}><span><b>${l}</b><small>${t}</small></span></label>`)}</div></fieldset>
+    <fieldset><legend>Was darf die Gruppe von deinen Tauben wissen?</legend><div class="levels">${[...(TK.FEATURES.steckbriefe ? [['gruppe', 'Steckbriefe', 'Mit Stadtteil, aber ohne genaue Fundstelle']] : []), ['statistik', 'Anonyme Zahlen', 'Aufnahmen, Befunde und Ausgänge für die gemeinsame Statistik, ohne Namen, Fotos und Orte'], ['privat', 'Vorerst nichts', 'Du siehst nur die Zahlen der anderen']].map(([k, l, t]) => h`<label class="level"><input type="radio" name="level" value="${k}" ${k === suggested() && TK.raw('checked')}><span><b>${l}</b><small>${t}</small></span></label>`)}</div></fieldset>
     <p class="hint">Lässt sich jederzeit ändern, auch für einzelne Tauben. Der Abgleich läuft Ende-zu-Ende-verschlüsselt über öffentliche Server, die nichts davon lesen können.</p>`;
   const saveSetup = async (fd) => {
     const memberName = TK.str(fd.get('me'), 60);
@@ -230,10 +233,10 @@
       const g = group(el);
       const st = TK.groupState(g);
       const alone = st?.admins.length === 1 && st.admins[0] === S.me && st.members.size > 1;
-      if (!await TK.confirm(`„${g.name}“ verlassen?`, `${alone ? 'Du bist die einzige Admin-Person. Ohne dich kann niemand mehr aufnehmen oder ausschließen, ernenne besser vorher jemanden. ' : ''}Deine geteilten Steckbriefe werden zurückgezogen. Deine eigenen Tauben bleiben hier erhalten.`, 'Verlassen')) return;
+      if (!await TK.confirm(`„${g.name}“ verlassen?`, `${alone ? 'Du bist die einzige Admin-Person. Ohne dich kann niemand mehr aufnehmen oder ausschließen, ernenne besser vorher jemanden. ' : ''}Deine Zahlen werden aus der Gruppenstatistik zurückgezogen. Deine eigenen Tauben bleiben hier erhalten.`, 'Verlassen')) return;
       const bye = await TK.sayGoodbye(g.id);
       const told = !bye.length || await TK.sync.farewell(g, bye);
-      if (!told && g.auto && !await TK.confirm('Keine Verbindung', 'Die anderen können gerade nicht informiert werden. Deine geteilten Steckbriefe bleiben dann bei ihnen sichtbar.', 'Trotzdem verlassen')) return;
+      if (!told && g.auto && !await TK.confirm('Keine Verbindung', 'Die anderen können gerade nicht informiert werden. Deine Zahlen bleiben dann bei ihnen in der Statistik.', 'Trotzdem verlassen')) return;
       await TK.dropGroup(g.id);
       TK.render();
     },
@@ -274,7 +277,7 @@
     $('#privacy-form').addEventListener('submit', (e) => e.preventDefault());
     $('#privacy-form').addEventListener('change', (e) => run(async () => {
       const fd = new FormData(e.currentTarget);
-      await TK.store.saveSettings({ memberName: TK.str(fd.get('me'), 60), privacy: TK.readPrivacy(fd) });
+      await TK.store.saveSettings({ memberName: TK.str(fd.get('me'), 60), privacy: TK.readPrivacy(fd, S.settings.privacy) });
       TK.toast('Gespeichert');
     }));
   };

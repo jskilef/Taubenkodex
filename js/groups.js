@@ -386,7 +386,7 @@
         byPk.set(ev.pubkey, p);
         p.createdAt = Math.max(p.createdAt, ev.created_at * 1000);
         if (v?.k === 'profil') { p.senderName = TK.str(v.name, 60) || p.senderName; p.left = v.left === true && ev.content.startsWith(`${st.keyId}.`); } // ein Abschied gilt nur bis zum nächsten Schlüsselwechsel
-        if (v?.k === 'taube' && v.bird) p.birds.push(v.bird);
+        if (v?.k === 'taube' && v.bird) { if (TK.FEATURES.steckbriefe) p.birds.push(v.bird); else p.anon.push(TK.anonView(TK.cleanBird(v.bird))); }
         if (v?.k === 'anonym' && Array.isArray(v.list)) p.anon.push(...v.list);
       }
       for (const p of byPk.values()) {
@@ -521,8 +521,8 @@
       await post(dTag(g, 'profil'), { k: 'profil', name: 'Pflegestelle Beispiel' });
       await post(dTag(g, 'taube|olga'), { k: 'taube', bird: { id: 'olga', nr: 14, name: 'Olga', status: 'pflege', intakeDate: TK.daysAgo(20), ageClass: 'adult', plumage: 'rot', area: 'Südstadt', tags: ['PMV'], findings: 'Kopfverdrehen, frisst mit Unterstützung.', traits: 'Rotfahles Gefieder' } });
       await post(dTag(g, 'anonym|0'), { k: 'anonym', list: [
-        { month: TK.daysAgo(60).slice(0, 7), status: 'entlassen', ageClass: 'jung', tags: ['Abgemagert'], careDays: 24 },
-        { month: TK.daysAgo(95).slice(0, 7), status: 'entlassen', ageClass: 'adult', tags: ['Verschnürung'], careDays: 11 }] });
+        { month: TK.daysAgo(60).slice(0, 7), status: 'entlassen', situation: 'ausgewildert', ageClass: 'jung', tags: ['Abgemagert'], careDays: 24 },
+        { month: TK.daysAgo(95).slice(0, 7), status: 'entlassen', situation: 'vermittelt', ageClass: 'adult', tags: ['Verschnürung'], careDays: 11 }] });
     }
   };
   TK.demoMember = (gid) => queue(async () => {

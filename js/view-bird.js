@@ -7,10 +7,10 @@
   // --- Privatsphäre-Felder (Profil und einzelne Taube) ---
   TK.privacyFields = (p) => h`<div class="privacy">
     <div class="levels" role="radiogroup" aria-label="Sichtbarkeit">${Object.entries(TK.LEVELS).map(([k, l]) => h`<label class="level"><input type="radio" name="p_level" value="${k}" ${checked(p.level === k)}>${icon(l.icon)}<span><b>${l.label}</b><small>${l.hint}</small></span></label>`)}</div>
-    <div class="when-group"><fieldset><legend>Fundort</legend><div class="segment">${Object.entries(TK.PLACES).map(([k, l]) => h`<label><input type="radio" name="p_ort" value="${k}" ${checked(p.ort === k)}><span>${l}</span></label>`)}</div></fieldset>
+    ${TK.FEATURES.steckbriefe && h`<div class="when-group"><fieldset><legend>Fundort</legend><div class="segment">${Object.entries(TK.PLACES).map(([k, l]) => h`<label><input type="radio" name="p_ort" value="${k}" ${checked(p.ort === k)}><span>${l}</span></label>`)}</div></fieldset>
     <fieldset><legend>Diese Felder sieht die Gruppe</legend>${Object.entries(TK.SHARE_FIELDS).map(([k, l]) => h`<label class="switch">${l}<input type="checkbox" name="p_${k}" ${checked(p.felder[k])}></label>`)}</fieldset>
-    <p class="hint">Name, Status, Alter, Gefieder sowie Aufnahme- und Enddatum gehören immer zum geteilten Steckbrief.</p></div></div>`;
-  TK.readPrivacy = (fd) => TK.cleanPrivacy({
+    <p class="hint">Name, Status, Alter, Gefieder sowie Aufnahme- und Enddatum gehören immer zum geteilten Steckbrief.</p></div>`}</div>`;
+  TK.readPrivacy = (fd, old) => TK.cleanPrivacy(!TK.FEATURES.steckbriefe ? { ...old, level: fd.get('p_level') } : {
     level: fd.get('p_level'), ort: fd.get('p_ort'),
     felder: Object.fromEntries(Object.keys(TK.SHARE_FIELDS).map((k) => [k, fd.has(`p_${k}`)])),
   });
@@ -27,7 +27,7 @@
   TK.sheetBody = (b, own) => {
     const d = TK.careDays(b);
     const misc = [row('Merkmale', b.traits), row('Charakter', b.character), row('Fußring', b.ring), row('Notizen', b.notes)].filter(Boolean);
-    return h`${section('Steckbrief', h`<dl>${row('Aufgenommen am', TK.fmt(b.intakeDate))}${d != null && (b.status === 'pflege' ? row('In Pflege seit', TK.sinceDays(d)) : row('Pflegedauer', TK.nDays(d)))}${end(b)}
+    return h`${section('Steckbrief', h`<dl>${row('Aufgenommen am', TK.fmt(b.intakeDate))}${d != null && (b.status === 'pflege' ? row('In Pflege seit', TK.sinceDays(d)) : row('Pflegedauer', TK.nDays(d)))}${row('Situation', TK.situation(b))}${end(b)}
         ${row('Alter', [TK.AGES[b.ageClass], b.ageEst].filter(Boolean).join(', '))}${row('Gefieder', TK.PLUMAGE[b.plumage])}
         ${row('Fundort', [b.area, b.exact].filter(Boolean).join(', '))}</dl>`)}
       ${(b.tags.length > 0 || b.findings || own) && section('Erkrankungen und Befunde', h`${b.tags.length > 0 && h`<div class="chips">${b.tags.map((t) => h`<span class="chip tag">${t}</span>`)}</div>`}
@@ -57,7 +57,7 @@
     : h`<button class="btn" data-act="reopen">${icon('house')}Wieder in Pflege</button>`}
           <a class="btn primary" href="#bearbeiten-${b.id}">${icon('edit')}Bearbeiten</a></div></div>
       <div class="facts">${TK.sheetBody(b, true)}
-        ${section('Privatsphäre', h`${b.demo && h`<p class="hint">Beispieltauben werden nie geteilt.</p>`}<p class="with-icon">${icon(TK.LEVELS[p.level].icon)}<span><b>${TK.LEVELS[p.level].label}</b><br><small>${b.privacy ? 'Eigene Einstellung für diese Taube' : 'Folgt deinem Profil-Standard'}</small></span></p>`,
+        ${section('Freigabe für die Gruppe', h`${b.demo && h`<p class="hint">Beispieltauben werden nie geteilt.</p>`}<p class="with-icon">${icon(TK.LEVELS[p.level].icon)}<span><b>${TK.LEVELS[p.level].label}</b><br><small>${b.privacy ? 'Eigene Einstellung für diese Taube' : 'Folgt deinem Profil-Standard'}</small></span></p>`,
     h`<button class="btn small" data-act="preview-share">${icon('eye')}Vorschau</button>`)}
         <button class="btn quiet danger-text" data-act="delete-bird">${icon('trash')}Taube löschen</button></div></div>`;
   };
@@ -96,6 +96,9 @@
   };
   const mergeMed = (meds, m, id) => (!m ? meds.filter((x) => x.id !== id) : meds.some((x) => x.id === id) ? meds.map((x) => (x.id === id ? m : x)) : [...meds, m]);
 
+  // Optionale Auswahl; „Keine Angabe“ macht eine Wahl wieder rückgängig
+  const situationChips = (status, name, val) => h`<fieldset><legend>${{ pflege: 'Aktuelle Situation', entlassen: 'Wohin?', verstorben: 'Wie?' }[status]} (optional)</legend><div class="chips">${[...Object.entries(TK.SITUATIONS[status]), ['', 'Keine Angabe']].map(([k, l]) => h`<label class="chip"><input type="radio" name="${name}" value="${k}" ${checked(val === k)}>${l}</label>`)}</div></fieldset>`;
+
   const endError = (b) => {
     const e = TK.endDate(b);
     if (e && e < b.intakeDate) return `Das Datum liegt vor der Aufnahme am ${TK.fmt(b.intakeDate)}.`;
@@ -110,11 +113,11 @@
       const b = current; const to = el.dataset.to; const free = to === 'entlassen';
       TK.sheet({
         title: free ? `${TK.birdName(b)} entlassen` : `${TK.birdName(b)} ist verstorben`, submit: 'Speichern',
-        body: h`<label class="field">Datum<input type="date" id="e-date" name="date" value="${TK.today()}" min="${b.intakeDate}" max="${TK.today()}"></label>
+        body: h`<label class="field">Datum<input type="date" id="e-date" name="date" value="${TK.today()}" min="${b.intakeDate}" max="${TK.today()}"></label>${situationChips(to, 'situation', '')}
           <label class="field">${free ? 'Auswilderungsort oder Abgabe (optional)' : 'Grund (optional)'}<input id="e-text" name="text" maxlength="300"></label>`,
         onSubmit: async (fd) => {
           if (!fd.get('date')) return 'Bitte ein Datum angeben.';
-          const n = { ...b, status: to, [free ? 'releaseDate' : 'deathDate']: fd.get('date'), [free ? 'releasePlace' : 'deathReason']: fd.get('text') };
+          const n = { ...b, status: to, situation: fd.get('situation'), [free ? 'releaseDate' : 'deathDate']: fd.get('date'), [free ? 'releasePlace' : 'deathReason']: fd.get('text') };
           const err = endError(n);
           if (err) return err;
           await TK.store.saveBird(n);
@@ -142,8 +145,8 @@
       const a = TK.anonView(b);
       TK.sheet({
         title: 'Das sehen andere in der Gruppe',
-        body: p.level === 'privat' ? h`<p>Nichts. Diese Taube wird mit keiner Gruppe geteilt.</p>`
-          : p.level === 'statistik' ? h`<p>Nur diese Werte, ohne Bezug zur Taube:</p><dl>${row('Aufnahmemonat', `${TK.MONTHS[a.month.slice(5) - 1]} ${a.month.slice(0, 4)}`)}${row('Alter', TK.AGES[a.ageClass])}${row('Status', TK.STATUS[a.status].label)}${row('Pflegedauer', a.careDays == null ? 'unbekannt' : TK.nDays(a.careDays))}${row('Befunde', a.tags.join(', ') || 'keine')}</dl>`
+        body: p.level === 'privat' ? h`<p>Nichts. Diese Taube fließt in keine Gruppenstatistik ein.</p>`
+          : p.level === 'statistik' ? h`<p>Nur diese Werte, ohne Bezug zur Taube:</p><dl>${row('Aufnahmemonat', `${TK.MONTHS[a.month.slice(5) - 1]} ${a.month.slice(0, 4)}`)}${row('Alter', TK.AGES[a.ageClass])}${row('Status', TK.STATUS[a.status].label)}${row('Situation', TK.situation(a))}${row('Pflegedauer', a.careDays == null ? 'unbekannt' : TK.nDays(a.careDays))}${row('Befunde', a.tags.join(', ') || 'keine')}</dl>`
             : h`<div class="mini-portrait">${TK.portrait(TK.cleanBird(v))}<div><b>${TK.nr(v.nr)} ${TK.birdName(v)}</b><br>${TK.badge(v.status)}</div></div>${TK.sheetBody(TK.cleanBird(v), false)}`,
       });
     },
@@ -169,8 +172,9 @@
         <button type="button" class="btn quiet danger-text" id="photo-del">Foto entfernen</button><p class="hint" id="photo-info">Wird auf dem Gerät verkleinert. Alle Metadaten (EXIF, auch der Standort) werden automatisch entfernt.</p></div></section>
       <section class="panel"><div class="pair name"><label class="field">Nummer<input id="f-nr" name="nr" inputmode="numeric" value="${b.nr || ''}"></label><label class="field">Name<input id="f-name" name="name" value="${b.name}" maxlength="80" autocomplete="off" placeholder="z. B. Krümel"></label></div>
         <fieldset><legend>Status</legend>${seg('status', { pflege: 'In Pflege', entlassen: 'Entlassen', verstorben: 'Verstorben' }, b.status)}</fieldset>
-        <div class="only-entlassen"><label class="field">Entlassen am<input type="date" id="f-rel" name="releaseDate" value="${b.releaseDate}" max="${TK.today()}"></label><label class="field">Auswilderungsort oder Abgabe (optional)<input id="f-relp" name="releasePlace" value="${b.releasePlace}" maxlength="300"></label></div>
-        <div class="only-verstorben"><label class="field">Verstorben am<input type="date" id="f-dea" name="deathDate" value="${b.deathDate}" max="${TK.today()}"></label><label class="field">Grund (optional)<input id="f-dear" name="deathReason" value="${b.deathReason}" maxlength="1000"></label></div>
+        <div class="only-pflege">${situationChips('pflege', 's_pflege', b.status === 'pflege' ? b.situation : '')}</div>
+        <div class="only-entlassen">${situationChips('entlassen', 's_entlassen', b.status === 'entlassen' ? b.situation : '')}<label class="field">Entlassen am<input type="date" id="f-rel" name="releaseDate" value="${b.releaseDate}" max="${TK.today()}"></label><label class="field">Auswilderungsort oder Abgabe (optional)<input id="f-relp" name="releasePlace" value="${b.releasePlace}" maxlength="300"></label></div>
+        <div class="only-verstorben">${situationChips('verstorben', 's_verstorben', b.status === 'verstorben' ? b.situation : '')}<label class="field">Verstorben am<input type="date" id="f-dea" name="deathDate" value="${b.deathDate}" max="${TK.today()}"></label><label class="field">Grund (optional)<input id="f-dear" name="deathReason" value="${b.deathReason}" maxlength="1000"></label></div>
         <label class="field">Aufgenommen am<input type="date" id="f-in" name="intakeDate" value="${b.intakeDate}" max="${TK.today()}"></label></section>
       <section class="panel"><h2>Fundort</h2><label class="field">Stadtteil oder Gegend<input id="f-area" name="area" value="${b.area}" maxlength="120" list="areas"></label><datalist id="areas">${[...new Set(S.birds.map((x) => x.area).filter(Boolean))].map((a) => h`<option value="${a}">`)}</datalist>
         <label class="field">Genaue Stelle (getrennt gespeichert, damit sie privat bleiben kann)<input id="f-exact" name="exact" value="${b.exact}" maxlength="300"></label></section>
@@ -183,7 +187,7 @@
       <section class="panel"><header><h2>Medikation und Behandlung</h2><button type="button" class="btn small" id="med-new">${icon('plus')}Mittel</button></header><ul class="meds" id="form-meds"></ul></section>
       <section class="panel"><h2>Sonstiges</h2><label class="field">Besondere Merkmale<input id="f-traits" name="traits" value="${b.traits}" maxlength="2000"></label><label class="field">Charakter<input id="f-char" name="character" value="${b.character}" maxlength="2000"></label>
         <label class="field">Fußring-Nummer<input id="f-ring" name="ring" value="${b.ring}" maxlength="60" autocapitalize="characters" autocomplete="off"></label><label class="field">Notizen<textarea id="f-notes" name="notes" rows="3" maxlength="5000">${b.notes}</textarea></label></section>
-      <section class="panel"><h2>Privatsphäre</h2><label class="switch">Eigene Einstellung für diese Taube<input type="checkbox" name="own_privacy" id="own-privacy" ${checked(b.privacy)}></label>
+      <section class="panel"><h2>Freigabe für die Gruppe</h2><label class="switch">Eigene Einstellung für diese Taube<input type="checkbox" name="own_privacy" id="own-privacy" ${checked(b.privacy)}></label>
         <p class="hint">Sonst gilt dein Profil-Standard: ${TK.LEVELS[S.settings.privacy.level].label}.</p><div id="privacy-box" ${!b.privacy && raw('hidden')}>${TK.privacyFields(b.privacy || S.settings.privacy)}</div></section>
       <div class="savebar"><p class="form-error" role="alert"></p><button class="btn primary">Speichern</button></div></form>`;
 
@@ -249,7 +253,7 @@
       const inDate = fd.get('intakeDate');
       if (!inDate) { error('Bitte ein Aufnahmedatum angeben.', '#f-in'); return; }
       if (inDate > TK.today()) { error('Das Aufnahmedatum liegt in der Zukunft.', '#f-in'); return; }
-      const next = { ...b, demo: false, ...Object.fromEntries([...fd].filter(([k]) => !k.startsWith('p_') && k !== 'own_privacy')), nr: Number(nr) || TK.store.nextNr(), tags: fd.getAll('tags'), meds, privacy: fd.has('own_privacy') ? TK.readPrivacy(fd) : null };
+      const next = { ...b, demo: false, ...Object.fromEntries([...fd].filter(([k]) => !/^[ps]_/.test(k) && k !== 'own_privacy')), nr: Number(nr) || TK.store.nextNr(), situation: fd.get(`s_${fd.get('status')}`), tags: fd.getAll('tags'), meds, privacy: fd.has('own_privacy') ? TK.readPrivacy(fd, b.privacy) : null };
       if (next.status !== 'entlassen') next.releaseDate = next.releasePlace = '';
       if (next.status !== 'verstorben') next.deathDate = next.deathReason = '';
       const err = endError(next);

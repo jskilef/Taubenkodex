@@ -14,16 +14,17 @@
   const pct = (x) => `${TK.num(x * 100)} %`;
   const taube = (n) => (n === 1 ? '1 Taube' : `${n} Tauben`);
 
-  const outcome = (s) => {
-    const parts = Object.entries(TK.STATUS).map(([k, v]) => ({ k, label: v.label, n: s.count[k] }));
-    return h`<div class="stackbar">${parts.filter((p) => p.n).map((p) => h`<i class="s-${p.k}" style="flex:${p.n}" tabindex="0" data-tip="${p.label}: ${taube(p.n)}, ${pct(p.n / s.total)}"></i>`)}</div>
-      <ul class="legend">${parts.map((p) => h`<li><i class="s-${p.k}"></i>${p.label}<b>${p.n}</b><small>${pct(p.n / s.total)}</small></li>`)}</ul>`;
-  };
+  // Ein Balken über alle Ausgänge: Farbe = Status, Abstufung = Situation
+  const outcome = (s) => h`<div class="stackbar">${s.outcomes.flatMap((o) => o.parts.filter((p) => p.n).map((p) => h`<i class="s-${o.status} t${p.key ? p.i : 'x'}" style="flex:${p.n}" tabindex="0" data-tip="${TK.STATUS[o.status].label}, ${p.label}: ${taube(p.n)}, ${pct(p.n / s.total)}"></i>`))}</div>
+      <div class="outcomes">${s.outcomes.map((o) => h`<div class="s-${o.status}"><h3><i class="t0"></i>${TK.STATUS[o.status].label}<b>${o.n}</b><small>${pct(o.n / s.total)}</small></h3>
+        ${o.n > 0 && h`<ul>${o.parts.filter((p) => p.n).map((p) => h`<li><i class="t${p.key ? p.i : 'x'}"></i>${p.label}<b>${p.n}</b><small>${pct(p.n / s.total)}</small></li>`)}</ul>`}</div>`)}</div>`;
   const columns = (s) => {
     const max = Math.max(1, ...s.series.map((x) => x.value));
     const step = Math.ceil(s.series.length / 12);
-    return h`<div class="columns" style="--n:${s.series.length}">${s.series.map((x, i) => h`<div class="col${x.dim ? ' dim' : ''}" tabindex="0" data-tip="${x.long}: ${taube(x.value)}">
-      <span class="bar"><b style="bottom:${(x.value / max) * 86}%">${x.value > 0 && (x.value === max || s.series.length <= 12) && x.value}</b><i style="height:${(x.value / max) * 86}%"></i></span><small>${i % step === 0 ? x.short : ''}</small></div>`)}</div>`;
+    const detail = (x) => Object.entries(TK.STATUS).filter(([k]) => x.count[k]).map(([k, v]) => `${x.count[k]} ${v.label}`).join(', ');
+    return h`<ul class="legend row">${Object.entries(TK.STATUS).map(([k, v]) => h`<li><i class="s-${k} t0"></i>${v.label}</li>`)}</ul>
+      <div class="columns" style="--n:${s.series.length}">${s.series.map((x, i) => h`<div class="col${x.dim ? ' dim' : ''}" tabindex="0" data-tip="${x.long}: ${taube(x.value)}${x.value > 0 && ` (${detail(x)})`}">
+      <span class="bar"><b style="bottom:${(x.value / max) * 86}%">${x.value > 0 && (x.value === max || s.series.length <= 12) && x.value}</b><span class="stack-col" style="height:${(x.value / max) * 86}%">${Object.keys(TK.STATUS).filter((k) => x.count[k]).reverse().map((k) => h`<i class="s-${k} t0" style="flex:${x.count[k]}"></i>`)}</span></span><small>${i % step === 0 ? x.short : ''}</small></div>`)}</div>`;
   };
   const bars = (s) => {
     const top = s.tags.slice(0, 8);
@@ -31,6 +32,16 @@
       ${s.tags.length > 8 && h`<p class="hint">${s.tags.length - 8} weitere stehen in der Tabelle.</p>`}`;
   };
   const table = (head, rows) => h`<details><summary>Als Tabelle</summary><table><thead><tr>${head.map((x) => h`<th>${x}</th>`)}</tr></thead><tbody>${rows.map((r) => h`<tr>${r.map((c) => h`<td>${c}</td>`)}</tr>`)}</tbody></table></details>`;
+
+  // Kurzfassung für die Gruppenansicht: nur Summen, nie einzelne Pflegestellen
+  TK.groupSummary = (gid) => {
+    const s = TK.stats(birdsFor(gid));
+    if (!s.total) return h`<p class="hint">Noch hat niemand Zahlen beigetragen.</p>`;
+    return h`<div class="sums"><div><b>${s.total}</b><span>aufgenommen</span></div><div><b>${s.inCare}</b><span>gerade in Pflege</span></div></div>
+      <h3>Ausgänge und Situationen</h3>${outcome(s)}${s.tags.length > 0 && h`<h3>Was die Tauben haben</h3>${bars(s)}`}
+      <button class="btn small" data-act="group-stats">${TK.icon('stats')}Ausführliche Statistik</button>`;
+  };
+  TK.actions['group-stats'] = (el) => { f.scope = el.closest('[data-group]').dataset.group; f.year = f.month = ''; TK.go('statistik'); };
 
   TK.views.statistik = (el) => {
     if (f.scope && !S.groups.some((g) => g.id === f.scope && g.status === 'aktiv')) f.scope = '';
@@ -47,11 +58,10 @@
       <div class="kpis">
         <div class="kpi main"><span>Aktuell in Pflege</span><b>${s.inCare}</b><small>${s.avgCurrent == null ? 'Alle Plätze frei' : `im Schnitt seit ${TK.sinceDays(s.avgCurrent)}`}</small></div>
         <div class="kpi"><span>Aufgenommen</span><b>${s.total}</b><small>${period}</small></div>
-        <div class="kpi"><span>Erfolgsquote</span><b>${s.rate == null ? '–' : pct(s.rate)}</b><small>${s.closed ? `${s.count.entlassen} von ${s.closed} abgeschlossenen Fällen entlassen` : 'Noch kein abgeschlossener Fall'}</small></div>
         <div class="kpi"><span>Mittlere Pflegedauer</span><b>${s.avgDays == null ? '–' : TK.num(s.avgDays)}${s.avgDays != null && h`<em>Tage</em>`}</b><small>${s.avgReleased == null ? 'Bis Entlassung oder Tod' : `bis zur Entlassung ${TK.num(s.avgReleased)} Tage`}</small></div></div>
       ${s.total ? h`<div class="charts">
-        <section class="panel"><h2>Wie es ausging</h2>${outcome(s)}<p class="hint">Bezogen auf die Aufnahmen im gewählten Zeitraum.</p></section>
-        <section class="panel"><h2>Aufnahmen ${f.year ? `im Jahr ${f.year}` : s.series[0]?.key.length === 4 ? 'pro Jahr' : 'pro Monat'}</h2>${columns(s)}${table(['Zeitraum', 'Aufnahmen'], s.series.map((x) => [x.long, x.value]))}</section>
+        <section class="panel wide"><h2>Ausgänge und Situationen</h2>${outcome(s)}${table(['Status', 'Situation', 'Tauben', 'Anteil'], s.outcomes.flatMap((o) => o.parts.filter((p) => p.n).map((p) => [TK.STATUS[o.status].label, p.label, p.n, pct(p.n / s.total)])))}</section>
+        <section class="panel wide"><h2>Aufnahmen ${f.year ? `im Jahr ${f.year}` : s.series[0]?.key.length === 4 ? 'pro Jahr' : 'pro Monat'}</h2>${columns(s)}${table(['Zeitraum', 'Gesamt', ...Object.values(TK.STATUS).map((v) => v.label)], s.series.map((x) => [x.long, x.value, ...Object.keys(TK.STATUS).map((k) => x.count[k])]))}</section>
         <section class="panel wide"><h2>Häufigste Erkrankungen und Aufnahmegründe</h2>${s.tags.length ? [bars(s), table(['Befund', 'Tauben', 'Anteil'], s.tags.map((t) => [t.name, t.n, pct(t.n / s.total)]))] : h`<p class="hint">Im gewählten Zeitraum sind keine Befund-Tags eingetragen.</p>`}</section></div>`
     : h`<div class="empty"><p>${birds.length ? 'In diesem Zeitraum gab es keine Aufnahmen.' : 'Sobald Tauben eingetragen sind, erscheint hier die Auswertung.'}</p></div>`}</div>`;
     TK.$$('[data-f]', el).forEach((x) => x.addEventListener('change', () => {
