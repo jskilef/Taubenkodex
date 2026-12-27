@@ -14,6 +14,7 @@
   const quick = (b) => {
     const d = TK.careDays(b);
     if (b.status === 'pflege') return d === 0 ? 'Heute aufgenommen' : `Seit ${TK.sinceDays(d)} in Pflege`;
+    if (b.status === 'haustaube' && b.homeDate) return `Zuhause seit ${TK.fmt(b.homeDate)}`;
     if (d == null) return 'Pflegedauer unbekannt';
     return `${TK.nDays(d)} in Pflege`;
   };
@@ -59,7 +60,7 @@
           ${home === 'pflege' && h`<p>${n('pflege') === 1 ? '1 Taube' : `${n('pflege')} Tauben`} in Pflege${treated > 0 && `, ${treated} mit laufender Behandlung`}</p>`}</div></div>
         ${home === 'kodex' && h`<div class="status-row" role="group" aria-label="Nach Status filtern">
           <button data-act="status" data-key=""><b>${S.birds.length}</b>Alle</button>
-          ${['pflege', 'entlassen'].map((k) => h`<button data-act="status" data-key="${k}"><b><i class="led s-${k}"></i>${n(k)}</b>${TK.STATUS[k].label}</button>`)}
+          ${['pflege', 'entlassen', 'haustaube'].map((k) => h`<button data-act="status" data-key="${k}"><b><i class="led s-${k}"></i>${n(k)}</b>${TK.STATUS[k].label}</button>`)}
         </div>`}</div></header>
       <div class="wrap">
         <div class="searchbar"><label class="search">${icon('search')}<span class="sr">Suche</span><input id="q" type="search" placeholder="Name, Nummer, Ort, Befund" value="${f.q}" autocomplete="off"></label>

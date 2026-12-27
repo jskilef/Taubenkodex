@@ -12,7 +12,7 @@ Daten gehören immer zu einem Browser und einer Adresse. Wer die App umzieht, ni
 
 ## Bedienung
 
-Die Startseite „In Pflege“ zeigt nur die Tauben, die gerade da sind. Der „Kodex“ daneben enthält alle. Verstorbene lassen sich dort über „Filter und Sortierung“ einzeln anzeigen.
+Die Startseite „In Pflege“ zeigt nur die Tauben, die gerade da sind. Der „Kodex“ daneben enthält alle. Wer als „Haustaube“ dauerhaft ein Zuhause gefunden hat, belegt keinen Pflegeplatz mehr; die Pflegedauer endet mit dem Einzug. Verstorbene lassen sich dort über „Filter und Sortierung“ einzeln anzeigen.
 
 ## Aufbau
 

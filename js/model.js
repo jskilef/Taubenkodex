@@ -5,13 +5,15 @@
   TK.STATUS = {
     pflege: { label: 'In Pflege', icon: 'house' },
     entlassen: { label: 'Entlassen', icon: 'wing' },
+    haustaube: { label: 'Haustaube', icon: 'heart' }, // lebt dauerhaft bei Menschen, belegt keinen Pflegeplatz mehr
     verstorben: { label: 'Verstorben', icon: 'flower' },
   };
   // Genauere Angabe zum Status, optional. Die Reihenfolge bestimmt die Abstufung im Diagramm.
   TK.SITUATIONS = {
     pflege: { behandlung: 'In Behandlung', erholung: 'Erholt sich', bereit: 'Bereit zur Auswilderung', dauer: 'Dauerpflegling' },
     entlassen: { ausgewildert: 'Ausgewildert', schlag: 'Betreuter Schlag', vermittelt: 'Vermittelt', halter: 'Zurück zum Halter', uebergabe: 'Andere Pflegestelle' },
-    verstorben: { gestorben: 'Gestorben', eingeschlaefert: 'Eingeschläfert' },
+    haustaube: { bei_mir: 'Bei mir', anderswo: 'Bei jemand anderem' },
+    verstorben: { gestorben: 'Gestorben', eingeschlaefert: 'Eingeschläfert', haustaube: 'Als Haustaube gestorben' },
   };
   TK.situation = (b) => TK.SITUATIONS[b.status][b.situation] || '';
   TK.AGES = { kueken: 'Küken', aestling: 'Ästling', jung: 'Jungtaube', adult: 'Adult', unbekannt: 'Unbekannt' };
@@ -73,6 +75,9 @@
       traits: str(b.traits, 2000), character: str(b.character, 2000), ring: str(b.ring, 60), notes: str(b.notes, 5000),
       releaseDate: status === 'entlassen' ? date(b.releaseDate) : '',
       releasePlace: status === 'entlassen' ? str(b.releasePlace, 300) : '',
+      // Bleibt nach dem Tod erhalten: Die Pflege endete mit dem Einzug, nicht mit dem Tod.
+      homeDate: ['haustaube', 'verstorben'].includes(status) ? date(b.homeDate) : '',
+      homePlace: ['haustaube', 'verstorben'].includes(status) ? str(b.homePlace, 300) : '',
       deathDate: status === 'verstorben' ? date(b.deathDate) : '',
       deathReason: status === 'verstorben' ? str(b.deathReason, 1000) : '',
       privacy: b.privacy ? TK.cleanPrivacy(b.privacy) : null, // null = Profil-Standard
@@ -84,11 +89,11 @@
 
   TK.nr = (n) => (n ? `#${String(n).padStart(3, '0')}` : '#–');
   TK.birdName = (b) => b.name || `Taube ${TK.nr(b.nr)}`;
-  TK.endDate = (b) => (b.status === 'entlassen' ? b.releaseDate : b.status === 'verstorben' ? b.deathDate : '');
+  TK.endDate = (b) => (b.status === 'entlassen' ? b.releaseDate : b.status === 'haustaube' ? b.homeDate : b.status === 'verstorben' ? b.deathDate : '');
   // Tage in Pflege; bei abgeschlossenen Fällen ohne Enddatum unbekannt (null).
   TK.careDays = (b) => {
     if (typeof b.careDays === 'number') return b.careDays;
-    const end = b.status === 'pflege' ? TK.today() : TK.endDate(b);
+    const end = b.status === 'pflege' ? TK.today() : b.homeDate || TK.endDate(b);
     return end ? Math.max(0, TK.days(b.intakeDate, end)) : null;
   };
   TK.medActive = (m) => (!m.from || m.from <= TK.today()) && (!m.to || m.to >= TK.today());
@@ -101,7 +106,7 @@
     const o = {
       id: b.id, nr: b.nr, name: b.name, status: b.status, intakeDate: b.intakeDate,
       ageClass: b.ageClass, ageEst: b.ageEst, plumage: b.plumage,
-      releaseDate: b.releaseDate, deathDate: b.deathDate, situation: b.situation,
+      releaseDate: b.releaseDate, homeDate: b.homeDate, deathDate: b.deathDate, situation: b.situation,
     };
     if (p.ort !== 'verborgen') o.area = b.area;
     if (p.ort === 'genau') o.exact = b.exact;
@@ -110,7 +115,7 @@
     if (f.medikation) o.meds = b.meds;
     if (f.sonstiges) { o.traits = b.traits; o.character = b.character; o.notes = b.notes; }
     if (f.ring) o.ring = b.ring;
-    if (f.auswilderung) o.releasePlace = b.releasePlace;
+    if (f.auswilderung) { o.releasePlace = b.releasePlace; o.homePlace = b.homePlace; }
     if (f.todesgrund) o.deathReason = b.deathReason;
     return o;
   };
@@ -139,7 +144,7 @@
       if (f.to && b.intakeDate > f.to) return false;
       if (!q) return true;
       return [TK.nr(b.nr), String(b.nr), b.name, b.area, b.exact, b.findings, b.ring, b.traits, b.character, b.notes,
-        b.releasePlace, b.ageEst, TK.AGES[b.ageClass], TK.STATUS[b.status].label, TK.situation(b), ...b.tags, ...b.meds.map((m) => m.name)]
+        b.releasePlace, b.homePlace, b.ageEst, TK.AGES[b.ageClass], TK.STATUS[b.status].label, TK.situation(b), ...b.tags, ...b.meds.map((m) => m.name)]
         .some((s) => s.toLowerCase().includes(q));
     });
     const by = {
@@ -156,7 +161,7 @@
   TK.stats = (birds, { year = '', month = '' } = {}) => {
     const prefix = year ? (month ? `${year}-${month}` : year) : '';
     const set = birds.filter((b) => b.intakeDate.startsWith(prefix));
-    const count = { pflege: 0, entlassen: 0, verstorben: 0 };
+    const count = Object.fromEntries(Object.keys(TK.STATUS).map((k) => [k, 0]));
     const tags = new Map();
     for (const b of set) {
       count[b.status]++;

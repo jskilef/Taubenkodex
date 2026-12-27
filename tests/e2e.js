@@ -167,6 +167,26 @@ if (PART) (async () => {
     assert.match(await a.textContent('.facts'), /Keine Behandlung eingetragen/);
   });
 
+  await step('Haustaube: verlässt die Pflege, Pflegedauer endet beim Einzug, auch nach dem Tod', async () => {
+    const n = () => a.evaluate(() => TK.state.birds.filter((x) => x.status === 'pflege').length);
+    const before = await n(); const [d4, d1] = await a.evaluate(() => [TK.daysAgo(4), TK.daysAgo(1)]);
+    if (process.env.SHOTS) { await a.evaluate(() => scrollTo(0, 0)); await a.screenshot({ path: `${process.env.SHOTS}/h1.png` }); }
+    await a.click('[data-to=haustaube]'); await a.fill('#e-date', d4); await a.locator('dialog .chip', { hasText: 'Bei mir' }).click(); await a.fill('#e-text', 'Wohnzimmer'); await sheet(a, 'Speichern'); await gone(a);
+    assert.equal(await n(), before - 1);
+    assert.match(await a.textContent('.facts'), /Pflegedauer\s*6 Tage[\s\S]*Bei mir[\s\S]*Haustaube seit[\s\S]*Wohnzimmer/);
+    await go(a, 'kodex'); await a.click('[data-act=status][data-key=haustaube]'); assert.equal(await a.locator('.card').count(), 1);
+    if (process.env.SHOTS) await a.screenshot({ path: `${process.env.SHOTS}/h2.png` });
+    await a.click('[data-act=status][data-key=""]');
+    await go(a, `bearbeiten-${await id()}`); assert.equal(await a.inputValue('#f-homep'), 'Wohnzimmer');
+    if (process.env.SHOTS) { await a.locator('.two-rows').scrollIntoViewIfNeeded(); await a.screenshot({ path: `${process.env.SHOTS}/h3.png` }); }
+    await a.click('.savebar .btn'); await a.waitForSelector('.portrait');
+    await a.click('[data-to=verstorben]'); await a.fill('#e-date', await a.evaluate(() => TK.daysAgo(5))); await sheet(a, 'Speichern'); await a.waitForSelector('text=vor dem Einzug');
+    await a.fill('#e-date', d1); await sheet(a, 'Speichern'); await gone(a);
+    assert.match(await a.textContent('.facts'), /Pflegedauer\s*6 Tage[\s\S]*Als Haustaube gestorben[\s\S]*Verstorben am/);
+    await a.click('[data-act=reopen]'); await sheet(a, 'Wieder aufnehmen'); await gone(a);
+    assert.equal(await a.evaluate((i) => TK.store.bird(i).homeDate, await id()), '');
+  });
+
   await step('Suche und Filter', async () => {
     await go(a, 'kodex');
     await a.fill('#q', 'hafen'); assert.equal(await a.locator('.card').count(), 1);
