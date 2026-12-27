@@ -57,7 +57,7 @@
     ? h`<button class="btn" data-act="finish" data-to="entlassen">${icon('wing')}Entlassen</button><button class="btn" data-act="finish" data-to="verstorben">${icon('flower')}Verstorben</button><button class="btn" data-act="finish" data-to="haustaube">${icon('heart')}Haustaube</button>`
     : h`<button class="btn" data-act="reopen">${icon('house')}Wieder in Pflege</button>${b.status === 'haustaube' && h`<button class="btn" data-act="finish" data-to="verstorben">${icon('flower')}Verstorben</button>`}`}
           <a class="btn primary" href="#bearbeiten-${b.id}">${icon('edit')}Bearbeiten</a></div></div>
-      <div class="facts">${TK.sheetBody(b, true)}
+      <div class="facts">${TK.diarySection(b)}${TK.sheetBody(b, true)}
         ${section('Freigabe für die Gruppe', h`${b.demo && h`<p class="hint">Beispieltauben werden nie geteilt.</p>`}<p class="with-icon">${icon(TK.LEVELS[p.level].icon)}<span><b>${TK.LEVELS[p.level].label}</b><br><small>${b.privacy ? 'Eigene Einstellung für diese Taube' : 'Folgt deinem Profil-Standard'}</small></span></p>`,
     h`<button class="btn small" data-act="preview-share">${icon('eye')}Vorschau</button>`)}
         <button class="btn quiet danger-text" data-act="delete-bird">${icon('trash')}Taube löschen</button></div></div>`;
@@ -140,7 +140,7 @@
     },
     'delete-bird': async () => {
       const b = current;
-      if (!await TK.confirm(`${TK.birdName(b)} löschen?`, 'Steckbrief, Foto und Medikation werden endgültig von diesem Gerät entfernt.')) return;
+      if (!await TK.confirm(`${TK.birdName(b)} löschen?`, 'Steckbrief, Foto, Tagebuch und Medikation werden endgültig von diesem Gerät entfernt.')) return;
       await TK.store.deleteBird(b);
       TK.toast('Taube gelöscht');
       TK.go(TK.home, true);

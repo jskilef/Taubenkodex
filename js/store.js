@@ -101,7 +101,7 @@
     },
     async reload() {
       const [birds, settings] = await Promise.all([all('birds'), get('kv', 'settings')]);
-      S.birds = birds.map((b) => ({ ...b, ageClass: TK.cleanAge(b.ageClass), ...(b.privacy && { privacy: TK.cleanPrivacy(b.privacy) }) }));
+      S.birds = birds.map((b) => ({ ...b, diary: b.diary || [], ageClass: TK.cleanAge(b.ageClass), ...(b.privacy && { privacy: TK.cleanPrivacy(b.privacy) }) }));
       S.settings = settings || S.settings || DEFAULTS();
       S.settings.privacy = TK.cleanPrivacy(S.settings.privacy);
       if (!TK.validSecret(S.settings.sk)) { // erster Start oder Vorversion
@@ -178,6 +178,11 @@
         area: 'Nordstadt', exact: 'Innenhof, unter der Feuertreppe', tags: ['Verschnürung', 'Beinverletzung'],
         findings: 'Haare und Faden um beide Füße, eine Zehe rechts stark geschwollen. Fäden vollständig entfernt.',
         meds: [{ name: 'Wundsalbe', dose: 'laut Tierarztpraxis, einmal täglich dünn', from: TK.daysAgo(12), to: '', notes: 'Füße vorher lauwarm baden' }],
+        diary: [
+          [12, '18:40', 236, 'hand', '10 ml Aufzuchtbrei', ['breiig', 'gruen'], 'matt', 'Kommt mit verschnürten Füßen, lässt sich gut halten.'], [10, '08:10', 233, 'hand', '15 ml Aufzuchtbrei', ['breiig'], 'ruhig', ''],
+          [8, '08:05', 239, 'hand', '15 ml Aufzuchtbrei', ['breiig'], 'ruhig', ''], [6, '08:20', 247, 'hand', 'Aufzuchtbrei und erste Körner', ['normal'], 'munter', 'Pickt zum ersten Mal selbst.'],
+          [4, '08:00', 252, 'selbst', '20 g Körner', ['normal'], 'munter', ''], [2, '08:15', 263, 'selbst', '25 g Körner', ['normal'], 'munter', ''], [1, '08:10', 268, 'selbst', '30 g Körner', ['normal'], 'munter', ''],
+        ].map(([n, time, weight, feeding, food, droppings, condition, note]) => ({ at: `${TK.daysAgo(n)}T${time}`, weight, feeding, food, droppings, condition, note })),
         traits: 'Noch einzelne gelbe Flaumfedern am Kopf', character: 'Neugierig, pickt an Schnürsenkeln', notes: 'Kontrolle der Zehe vor dem Umzug in die Voliere.', privacy: share('gruppe'),
       },
     ].map((b) => TK.cleanBird({ ...b, id: TK.uuid(), demo: true, createdAt: t, updatedAt: t }));

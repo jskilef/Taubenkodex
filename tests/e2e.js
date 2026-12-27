@@ -439,6 +439,50 @@ if (PART) (async () => {
     await b.reload(); await b.waitForSelector('text=Noch keine Taube im Kodex');
   });
 
+  await step('Tagebuch: Gewicht, Fütterung und Kot mit Kurve, bleibt auf dem Gerät', async () => {
+    const p = await device({ viewport: { width: 360, height: 740 } });
+    // Datensatz aus einer Version ohne Tagebuch
+    await p.evaluate(async () => { const t = await TK.store.saveBird(TK.cleanBird({ id: 'patient', nr: 80, name: 'Patient' })); const alt = { ...t }; delete alt.diary; await new Promise((ok, no) => { const q = indexedDB.open('taubenkodex'); q.onerror = no; q.onsuccess = () => { const x = q.result.transaction('birds', 'readwrite'); x.objectStore('birds').put(alt); x.oncomplete = () => { q.result.close(); ok(); }; x.onerror = no; }; }); });
+    await p.reload(); await go(p, 'taube-patient'); assert.match(await p.textContent('.diary'), /Noch keine Einträge/); assert.equal(await p.locator('.weight').count(), 0);
+    const at = (n, time) => p.evaluate(([d, t]) => `${TK.daysAgo(d)}T${t}`, [n, time]);
+    const error = () => p.textContent('dialog .form-error');
+    await p.click('[data-act=diary-add]'); await p.waitForSelector('#d-weight');
+    await sheet(p, 'Speichern'); assert.match(await error(), /mindestens eine Angabe/);
+    for (const w of ['viel', '-5', '0', '2001', '1.234,5']) { await p.fill('#d-weight', w); await sheet(p, 'Speichern'); assert.match(await error(), /Gewicht in Gramm/, w); }
+    await p.fill('#d-weight', '32,5 g'); await p.fill('#d-at', await at(-1, '08:00')); await sheet(p, 'Speichern'); assert.match(await error(), /Zukunft/);
+    await p.fill('#d-at', ''); await sheet(p, 'Speichern'); assert.match(await error(), /Datum und Uhrzeit/);
+    await p.fill('#d-at', await at(4, '08:00'));
+    for (const c of ['Handfütterung', 'Breiig', 'Grünlich', 'Matt']) await p.locator('dialog .chip', { hasText: c }).click();
+    await p.fill('#d-food', '5 ml Brei'); await p.fill('#d-note', '<img src=x onerror="window.xss=1">'); await sheet(p, 'Speichern'); await gone(p);
+    const first = await p.textContent('.diary'); assert.match(first, /32,5 g[\s\S]*gewogen am/); assert.match(first, /08:00[\s\S]*Fütterung\s*Handfütterung, 5 ml Brei[\s\S]*Kot\s*Breiig, Grünlich[\s\S]*Zustand\s*Matt/); assert(first.includes('<img src=x')); assert.equal(await p.evaluate(() => window.xss), undefined); assert.equal(await p.locator('.curve').count(), 0);
+    // Nachgetragenes ordnet sich nach dem Zeitpunkt ein, nicht nach dem Eintippen
+    for (const [n, w] of [[0, '40'], [2, '30']]) { await p.click('[data-act=diary-add]'); await p.fill('#d-weight', w); await p.fill('#d-at', await at(n, '00:00')); await sheet(p, 'Speichern'); await gone(p); }
+    assert.match(await p.textContent('.weight'), /^40 g\+10 g seit \d\d\.\d\d\. · \+7,5 g seit/);
+    assert.deepEqual(await p.evaluate(() => TK.store.bird('patient').diary.map((e) => e.weight)), [32.5, 30, 40]);
+    const pts = await p.evaluate(() => document.querySelector('.plot polyline').getAttribute('points').split(' ').map((x) => x.split(',').map(Number))); assert(pts[0][0] === 0 && pts[2][0] === 100 && Math.abs(pts[1][0] - 45.45) < 2 && pts[1][1] > pts[0][1] && pts[0][1] > pts[2][1], JSON.stringify(pts));
+    // Der Punkt sitzt auf der Linie, der Wert erscheint beim Antippen und mit der Tastatur
+    const off = await p.evaluate(([x, y]) => { const q = document.querySelector('.plot').getBoundingClientRect(); const i = document.querySelectorAll('.hit i')[1].getBoundingClientRect(); return [i.left + 5 - q.left - (x / 100) * q.width, i.top + 5 - q.top - (y / 100) * q.height].map(Math.abs); }, pts[1]); assert(Math.max(...off) < 1, String(off));
+    await p.locator('.hit').nth(1).hover(); assert.match(await p.textContent('#tip'), /00:00 Uhr: 30 g/); await p.locator('.hit').nth(2).focus(); assert.match(await p.textContent('#tip'), /Heute, 00:00 Uhr: 40 g/);
+    // Ändern und Löschen; das Formular der Taube lässt das Tagebuch in Ruhe
+    await p.locator('[data-act=diary-edit]').last().click(); assert.deepEqual(await p.evaluate(() => [document.querySelector('#d-weight').value, document.querySelector('[name=feeding]:checked').value, [...document.querySelectorAll('[name=droppings]:checked')].map((x) => x.value).join()]), ['32,5', 'hand', 'breiig,gruen']);
+    await p.fill('#d-weight', ''); await sheet(p, 'Speichern'); await gone(p); assert.deepEqual(await p.evaluate(() => TK.store.bird('patient').diary.map((e) => e.weight)), [null, 30, 40]);
+    await p.locator('[data-act=diary-edit]').first().click(); await p.click('#d-del'); await gone(p); assert.deepEqual(await p.evaluate(() => TK.store.bird('patient').diary.map((e) => e.weight)), [null, 30]);
+    await go(p, 'bearbeiten-patient'); await p.fill('#f-name', 'Patient neu'); await p.click('.savebar .btn'); await p.waitForSelector('.diary'); assert.equal(await p.evaluate(() => TK.store.bird('patient').diary.length), 2);
+    // Gruppe sieht nichts davon, auch nicht bei voller Freigabe; das eigene Backup enthält alles
+    const seen = await p.evaluate(() => { const b = TK.store.bird('patient'); const felder = new Proxy({}, { get: () => true }); return JSON.stringify([TK.shareView(b, { level: 'gruppe', ort: 'genau', felder }), TK.anonView(b)]); }); assert.doesNotMatch(seen, /diary|Brei|onerror/);
+    await go(p, 'backup'); const file = await download(p, () => p.click('[data-act=b-save]')); assert.match(fs.readFileSync(file, 'utf8'), /5 ml Brei/);
+    const q = await device(); await go(q, 'backup'); await upload(q, () => q.click('[data-act=import]'), file); await q.waitForSelector('[name=mode]', { state: 'attached' }); await q.locator('.level', { hasText: 'Alles ersetzen' }).click(); await sheet(q, 'Einspielen'); await gone(q); await q.waitForFunction(() => TK.store.bird('patient')?.diary.length === 2);
+    await q.context().close();
+    // Unsinn aus Dateien wird verworfen, sehr lange Tagebücher bleiben flott und schmal
+    assert.deepEqual(await p.evaluate(() => [{}, null, { at: '2026-02-30T08:00' }, { at: '2026-02-01T24:00' }, { at: 5 }].map(TK.cleanEntry)), [null, null, null, null, null]);
+    assert.deepEqual(await p.evaluate(() => { const { id, ...e } = TK.cleanEntry({ at: '2026-02-01T08:00', weight: 'x', feeding: 'constructor', droppings: ['breiig', 'toString', 7, 'breiig'], condition: {}, note: 3 }); return e; }), { at: '2026-02-01T08:00', weight: null, feeding: '', food: '', droppings: ['breiig'], condition: '', note: '3' });
+    await p.evaluate(async () => { await TK.store.saveBird({ ...TK.store.bird('patient'), diary: Array.from({ length: 1500 }, (_, i) => ({ at: `${TK.daysAgo(Math.floor(i / 3) + 1)}T0${7 + (i % 3)}:00`, weight: 300 + (i % 40), food: 'W'.repeat(120) })) }); });
+    const ms = await p.evaluate(async () => { const t = performance.now(); location.hash = 'taube-patient'; await new Promise((r) => { const w = () => (document.querySelector('.diary .curve.many') ? r() : setTimeout(w, 5)); w(); }); document.querySelector('.diary details').open = true; document.body.getBoundingClientRect(); return performance.now() - t; });
+    assert(ms < 4000, `${ms} ms`); assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), 360);
+    await p.evaluate(async () => { await TK.store.saveBird({ ...TK.store.bird('patient'), meds: [{ name: 'M'.repeat(120), dose: 'D'.repeat(200) }] }); TK.render(); }); assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), 360);
+    await p.context().close();
+  });
+
   await step('Kein seitliches Scrollen bei 360 px', async () => {
     const s = await device({ viewport: { width: 360, height: 740 } });
     for (const r of ['pflege', 'kodex', 'neu', 'statistik', 'gruppen', 'privatsphaere', 'backup']) { await go(s, r); assert.equal(await s.evaluate(() => document.documentElement.scrollWidth), 360, r); }
