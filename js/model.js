@@ -1,7 +1,9 @@
 // Datenmodell: Stammlisten, Normalisierung, Privatsphäre-Filter und Auswertung (ohne DOM).
 {
-  // Zurückgestellt: einzelne Steckbriefe in der Gruppe teilen. Solange aus, gehen nur anonyme Zahlen in die Gruppe.
-  TK.FEATURES = { steckbriefe: false };
+  // Zurückgestellt:
+  // steckbriefe: einzelne Steckbriefe in der Gruppe teilen. Solange aus, gehen nur anonyme Zahlen in die Gruppe.
+  // autoBackup: automatisches Backup in Cloud oder Ordner (cloud.js, autobackup.js).
+  TK.FEATURES = { steckbriefe: false, autoBackup: false };
   TK.STATUS = {
     pflege: { label: 'In Pflege', icon: 'house' },
     entlassen: { label: 'Entlassen', icon: 'wing' },

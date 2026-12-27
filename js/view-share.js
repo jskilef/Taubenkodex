@@ -2,8 +2,10 @@
 {
   const { h, $, icon } = TK;
   const S = TK.state;
+  const REPO = 'https://github.com/jskilef/Taubenkodex';
   const TABS = { gruppen: 'Gruppen', privatsphaere: 'Privatsphäre', backup: 'Backup' };
-  const frame = (tab, body) => h`<div class="wrap narrow"><nav class="tabs" aria-label="Gruppen, Privatsphäre und Backup">${Object.entries(TABS).map(([k, l]) => h`<a href="#${k}" ${k === tab && TK.raw('aria-current="page"')}>${l}</a>`)}</nav>${body}</div>`;
+  const frame = (tab, body) => h`<div class="wrap narrow"><nav class="tabs" aria-label="Gruppen, Privatsphäre und Backup">${Object.entries(TABS).map(([k, l]) => h`<a href="#${k}" ${k === tab && TK.raw('aria-current="page"')}>${l}</a>`)}</nav>${body}
+    <footer class="about">Taubenkodex ${TK_VERSION} · <a href="${REPO}/blob/HEAD/CHANGELOG.md" target="_blank" rel="noopener">Neuerungen</a> · <a href="${REPO}" target="_blank" rel="noopener">Quellcode</a> · <a href="${REPO}/blob/HEAD/LICENSE" target="_blank" rel="noopener">Freie Software (AGPL)</a></footer></div>`;
   const run = async (fn) => { try { await fn(); } catch (e) { if (e.name !== 'AbortError') TK.toast(e.message || 'Das hat nicht geklappt.', true); } };
   const group = (el) => S.groups.find((g) => g.id === el.closest('[data-group]').dataset.group);
 
@@ -351,7 +353,7 @@
     const { lastBackup, remindDays } = S.settings;
     el.innerHTML = frame('backup', h`<h1>Backup</h1>
       <p class="lead">${lastBackup ? `Zuletzt gesichert: ${TK.fmtTime(lastBackup)}.` : 'Noch nie gesichert.'} Alles liegt nur in diesem Browser. Geht das Gerät verloren oder werden Browserdaten gelöscht, hilft nur ein Backup.</p>
-      ${autoPanel()}
+      ${TK.FEATURES.autoBackup && autoPanel()}
       <section class="panel"><h2>Als Datei sichern</h2><label class="field">Passwort (empfohlen, vor allem für Cloud-Speicher)<input id="b-pass" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Leer lassen für ein offenes Backup"></label>
         <p class="hint">Das Passwort wird nirgends gespeichert. Ohne es lässt sich das Backup nicht mehr öffnen. Ein offenes Backup enthält auch Fundorte und die Schlüssel deiner Gruppen im Klartext.</p>
         <div class="btns"><button class="btn primary" data-act="b-save">${icon('down')}Herunterladen</button>

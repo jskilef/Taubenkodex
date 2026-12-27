@@ -1,4 +1,6 @@
 // Speicherorte für das automatische Backup: Dropbox, Google Drive, OneDrive oder ein Ordner am Computer.
+// Beim Einschalten (TK.FEATURES.autoBackup) in index.html unter connect-src ergänzen:
+// https://www.googleapis.com https://api.dropboxapi.com https://content.dropboxapi.com https://login.microsoftonline.com https://graph.microsoft.com https://*.1drv.com https://*.microsoftpersonalcontent.com https://*.sharepoint.com
 // Alle bieten dieselben vier Schritte: list, read, write, remove. Anmeldung per Weiterleitung, ohne fremde Skripte.
 {
   const S = TK.state;

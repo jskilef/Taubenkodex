@@ -6,8 +6,8 @@
 <meta name="claude:search" content="Taubenkodex ist ein digitales Pflegebuch für Taubenpflegestellen im Stil eines Pokédex. Man legt Steckbriefe mit Foto, Status, Befunden und Medikation an, filtert die Karten, sieht Statistiken und sieht in Gruppen eine gemeinsame anonyme Statistik. Gestaltet in Taubenblau und Salbei mit gezeichneten Tauben. Pigeon rescue care log, tracker app.">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="description" content="Pflegebuch für Taubenschützer:innen. Alle Daten bleiben im eigenen Browser.">
-<!-- Netzwerkzugriffe: eigene Seite, Relays für Gruppen (wss, nur mit Gruppe) und der selbst verbundene Cloud-Speicher. -->
-<meta http-equiv="Content-Security-Policy" content="connect-src 'self' wss: https://www.googleapis.com https://api.dropboxapi.com https://content.dropboxapi.com https://login.microsoftonline.com https://graph.microsoft.com https://*.1drv.com https://*.microsoftpersonalcontent.com https://*.sharepoint.com; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'">
+<!-- Netzwerkzugriffe: eigene Seite und Relays für Gruppen (wss, nur mit Gruppe). -->
+<meta http-equiv="Content-Security-Policy" content="connect-src 'self' wss:; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'">
 <meta name="theme-color" content="#3a5672">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
@@ -27,6 +27,7 @@
 <div id="toast" role="status" aria-live="polite"></div>
 <script src="vendor/noble.js"></script>
 <script src="vendor/qrcode.js"></script>
+<script src="js/version.js"></script>
 <script src="js/util.js"></script>
 <script src="js/model.js"></script>
 <script src="js/store.js"></script>

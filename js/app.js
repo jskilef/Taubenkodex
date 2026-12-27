@@ -112,7 +112,7 @@
       $('#view').innerHTML = TK.h`<div class="wrap empty"><h2>Die Datenbank lässt sich nicht öffnen</h2><p>${e.message}</p><p>Bitte andere Tabs mit dem Taubenkodex schließen und neu laden.</p></div>`;
     }
     if ('serviceWorker' in navigator && location.protocol.startsWith('http') && self === top) {
-      navigator.serviceWorker.register('sw.js').catch((e) => console.warn('Offline-Modus nicht verfügbar', e));
+      navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch((e) => console.warn('Offline-Modus nicht verfügbar', e));
     }
   })();
 }

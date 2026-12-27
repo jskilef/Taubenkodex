@@ -345,3 +345,5 @@ form#privacy-form { display: grid; gap: 16px; }
 .cloud:disabled { background: none; border-style: dashed; cursor: default; }
 .check { display: flex; align-items: center; gap: 12px; min-height: 44px; }
 .check input { width: 22px; height: 22px; flex: none; accent-color: var(--blue); }
+
+.about { margin-top: 8px; font-size: 14px; line-height: 1.9; color: var(--soft); text-align: center; }
