@@ -1,6 +1,6 @@
 // End-to-End-Test im echten Browser. Aufruf: node tests/e2e.js [allein|cloud|zahlen|gruppen] (braucht Playwright mit Chromium)
 // Teile: allein (Pflegebuch), cloud (automatisches Backup), zahlen (Gruppenstatistik), gruppen (Admins, Abgleich und die zurückgestellten
-// Steckbriefe, dafür schaltet der Testserver die Funktion ein). Ohne Angabe laufen alle gleichzeitig.
+// Steckbriefe). Zurückgestelltes (Steckbriefe, automatisches Backup) schaltet der Testserver dafür ein. Ohne Angabe laufen alle gleichzeitig.
 const { chromium } = require('playwright');
 const http = require('http');
 const fs = require('fs');
@@ -22,10 +22,11 @@ if (!PART) {
 
 const ROOT = path.join(__dirname, '..');
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json' };
+const CLOUD_HOSTS = /^\/\/( https:\/\/.*)$/m.exec(fs.readFileSync(path.join(ROOT, 'js/cloud.js'), 'utf8'))[1];
 const server = http.createServer((q, r) => {
   const f = path.join(ROOT, q.url.split('?')[0].replace(/\/$/, '/index.html'));
   if (!f.startsWith(ROOT) || !fs.existsSync(f)) { r.writeHead(404).end(); return; }
-  r.writeHead(200, { 'Content-Type': TYPES[path.extname(f)] || 'application/octet-stream' }).end(PART === 'gruppen' && f.endsWith('model.js') ? fs.readFileSync(f, 'utf8').replace('steckbriefe: false', 'steckbriefe: true') : PART === 'cloud' && f.endsWith('config.js') ? "TK.CLOUD_IDS = { dropbox: 'dbx', google: 'goo', onedrive: 'one' };" : fs.readFileSync(f));
+  r.writeHead(200, { 'Content-Type': TYPES[path.extname(f)] || 'application/octet-stream' }).end(PART === 'gruppen' && f.endsWith('model.js') ? fs.readFileSync(f, 'utf8').replace('steckbriefe: false', 'steckbriefe: true') : PART === 'cloud' && f.endsWith('model.js') ? fs.readFileSync(f, 'utf8').replace('autoBackup: false', 'autoBackup: true') : PART === 'cloud' && f.endsWith('index.html') ? fs.readFileSync(f, 'utf8').replace("connect-src 'self' wss:", `connect-src 'self' wss:${CLOUD_HOSTS}`) : PART === 'cloud' && f.endsWith('config.js') ? "TK.CLOUD_IDS = { dropbox: 'dbx', google: 'goo', onedrive: 'one' };" : fs.readFileSync(f));
 });
 
 // Nachgebautes Nostr-Relay (NIP-01, ersetzbare Ereignisse) je Adresse
@@ -220,6 +221,7 @@ if (PART) (async () => {
   let plain; let locked;
   await step('Backup offen und mit Passwort', async () => {
     await go(a, 'backup');
+    assert.equal(await a.locator('.auto, .clouds, [data-act^=cloud]').count(), 0); assert.doesNotMatch(await a.textContent('#view'), /Dropbox|Google|OneDrive|Automatisches Backup/);
     plain = await download(a, () => a.click('[data-act=b-save]'));
     await a.waitForSelector('text=Zuletzt gesichert');
     await a.fill('#b-pass', 'gurr gurr');

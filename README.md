@@ -67,6 +67,12 @@ Eine Gruppe sieht zusammengezählte Zahlen: Aufnahmen, Belegung, Befunde, Ausgä
 
 ## Backup
 
+Download oder Teilen-Menü, eine Datei mit allen Daten samt Fotos, auf Wunsch mit Passwort. Mit Passwort ist das Backup verschlüsselt (PBKDF2 mit 600.000 Runden, AES-256-GCM). Die App erinnert an fällige Backups.
+
+### Zurückgestellt: automatisches Backup
+
+Der Code ist noch da und getestet, aber über `TK.FEATURES.autoBackup` in `js/model.js` abgeschaltet. Zum Einschalten zusätzlich die Adressen aus dem Kopf von `js/cloud.js` in der CSP der `index.html` ergänzen. Der Rest dieses Abschnitts gilt nur dann.
+
 **Automatisch:** Unter „Backup“ einmal einen Speicherort verbinden. Danach sichert die App kurz nach jeder Änderung. Ist sie geschlossen, kann sie nichts tun und holt es beim nächsten Öffnen nach.
 
 | Speicherort | Wie selbstständig? |
@@ -82,8 +88,6 @@ Die Startseite bittet erst um Bestätigung, wenn Änderungen seit 20 Stunden ung
 - Fotos liegen einzeln daneben und werden nur einmal hochgeladen. Gelöschte Fotos verschwinden, sobald kein behaltener Stand sie mehr braucht.
 - Mit Passwort (empfohlen) ist alles verschlüsselt (PBKDF2 mit 600.000 Runden, AES-256-GCM). Auf dem Gerät liegt nur der abgeleitete, nicht auslesbare Schlüssel. Der Cloud-Zugang liegt in der Browser-Datenbank.
 - Es ist ein Backup, kein Abgleich: Zwei Geräte am selben Speicher sichern getrennt nebeneinander.
-
-**Als Datei:** Download oder Teilen-Menü, eine Datei mit allen Daten samt Fotos, auf Wunsch mit Passwort.
 
 ### Cloud-Anbieter freischalten
 

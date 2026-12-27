@@ -117,6 +117,7 @@
     run,
     // Beim Start: kommt jemand gerade von der Anmeldung zurück?
     async init() {
+      if (!TK.FEATURES.autoBackup) return null;
       show(await load());
       const rec = await TK.cloudReturn();
       if (rec) await fresh(rec);

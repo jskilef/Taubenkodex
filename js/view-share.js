@@ -351,7 +351,7 @@
     const { lastBackup, remindDays } = S.settings;
     el.innerHTML = frame('backup', h`<h1>Backup</h1>
       <p class="lead">${lastBackup ? `Zuletzt gesichert: ${TK.fmtTime(lastBackup)}.` : 'Noch nie gesichert.'} Alles liegt nur in diesem Browser. Geht das Gerät verloren oder werden Browserdaten gelöscht, hilft nur ein Backup.</p>
-      ${autoPanel()}
+      ${TK.FEATURES.autoBackup && autoPanel()}
       <section class="panel"><h2>Als Datei sichern</h2><label class="field">Passwort (empfohlen, vor allem für Cloud-Speicher)<input id="b-pass" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Leer lassen für ein offenes Backup"></label>
         <p class="hint">Das Passwort wird nirgends gespeichert. Ohne es lässt sich das Backup nicht mehr öffnen. Ein offenes Backup enthält auch Fundorte und die Schlüssel deiner Gruppen im Klartext.</p>
         <div class="btns"><button class="btn primary" data-act="b-save">${icon('down')}Herunterladen</button>
