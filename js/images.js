@@ -65,14 +65,17 @@
     schwarz:    ['#d9c9bb', '#e9ded4', '#454c57', '#343a44', '#2b313b', '#525a66', '#2f353e'],
     gescheckt:  ['#d6cde0', '#e6e0ec', '#e9e9e6', '#c9ccce', '#5c6c7f', '#8b9bab', '#475666'],
   };
+  const DOWN = ['#efd68a', '#dfc06a', '#f3dd9c', '#f7e8b8', '#dfc06a']; // Gelbling: überall gelber Flaum statt Gefieder
   let uid = 0;
   TK.pigeon = (b) => {
-    const [bg, disc, body, shade, head, wing, bar] = LOOK[b.plumage] || LOOK.blau;
+    const baby = b.ageClass === 'gelbling';
+    const [bg, disc, ...own] = LOOK[b.plumage] || LOOK.blau;
+    const [body, shade, head, wing, bar] = baby ? DOWN : own;
     const i = `pg${++uid}`;
-    const young = b.ageClass === 'kueken' || b.ageClass === 'aestling';
+    const young = baby || b.ageClass === 'kueken';
     const white = b.plumage === 'weiss';
     const torso = 'M8 210C4 164 24 134 58 116C68 110 72 100 71 86C68 54 86 34 113 34C138 34 154 51 154 74C154 88 148 97 149 110C151 134 172 158 168 210Z';
-    const checks = b.plumage === 'gehaemmert'
+    const checks = b.plumage === 'gehaemmert' && !baby
       ? [[30, 160], [48, 152], [66, 158], [40, 172], [58, 172], [78, 172], [28, 182], [88, 186]].map(([x, y]) => `<path d="M${x} ${y}l9-5 6 8-9 5z" fill="${bar}"/>`).join('') : '';
     const down = young ? '<g stroke="#ecc75c" stroke-width="3" stroke-linecap="round"><path d="M96 36l-6-12M106 32l-2-14M117 32l2-13M128 36l6-11M86 44l-10-8M72 78l-11-3M71 94l-10 2"/></g>' : '';
     return TK.raw(`<svg class="pigeon" viewBox="0 0 200 200" preserveAspectRatio="xMidYMax meet" role="img" aria-label="Gezeichneter Platzhalter">
@@ -81,7 +84,7 @@
 <path d="${torso}" fill="${body}"/><g clip-path="url(#${i})">
 <path d="M150 90C150 130 130 170 128 212H190V100Z" fill="${shade}"/>
 <path d="M50 20H170V108C140 124 100 122 60 108Z" fill="${head}"/>
-<path d="M56 98C84 112 122 116 160 100L166 134C130 158 84 154 44 130Z" fill="url(#${i}n)" opacity="${white ? 0.22 : young ? 0.45 : 0.92}"/>
+<path d="M56 98C84 112 122 116 160 100L166 134C130 158 84 154 44 130Z" fill="url(#${i}n)" opacity="${baby ? 0 : white ? 0.22 : young ? 0.45 : 0.92}"/>
 <path d="M74 122q8 6 16 1M98 126q8 6 16 1M122 125q8 5 15-1M84 136q8 6 16 1M110 139q8 6 16 0" fill="none" stroke="#fff" stroke-opacity=".35" stroke-width="2.500" stroke-linecap="round"/>
 <path d="M4 214C2 172 26 146 58 142C92 140 108 168 104 214Z" fill="${wing}"/>${checks}
 <path d="M10 196C36 182 70 180 104 190V200C70 190 38 192 9 207Z" fill="${bar}"/>

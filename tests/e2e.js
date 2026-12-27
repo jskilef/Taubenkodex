@@ -75,7 +75,7 @@ if (PART) (async () => {
   await new Promise((r) => { server.listen(0, r); });
   const URL_ = `http://localhost:${server.address().port}/`;
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kodex-'));
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({ channel: 'chromium' }); // das vollständige Chromium: Die „headless shell“ stürzt bei Ordnerzugriffen ab
   const problems = [];
   const device = async ({ hash = '', ...opts } = {}) => {
     const c = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, locale: 'de-DE', acceptDownloads: true, ...opts });
@@ -195,6 +195,32 @@ if (PART) (async () => {
     assert.match(await a.textContent('.facts'), /Pflegedauer\s*6 Tage[\s\S]*Als Haustaube gestorben[\s\S]*Verstorben am/);
     await a.click('[data-act=reopen]'); await sheet(a, 'Wieder aufnehmen'); await gone(a); await a.waitForSelector('.title:has-text("In Pflege")');
     assert.equal(await a.evaluate((i) => TK.store.bird(i).homeDate, await id()), '');
+  });
+
+  await step('Altersstufen und Schieberegler für das geschätzte Alter', async () => {
+    const p = await device(); const chips = p.locator('fieldset:has(> legend:text-is("Altersstufe")) .chip');
+    const age = () => p.evaluate(() => [document.querySelector('#age-out').textContent, document.querySelector('#f-age').getAttribute('aria-valuetext'), document.querySelector('[name=ageEst]').value]);
+    const slide = (text) => p.evaluate((t) => { const x = document.querySelector('#f-age'); x.value = TK.AGE_STEPS.findIndex((s) => s.text === t); x.dispatchEvent(new Event('input', { bubbles: true })); }, text);
+    await go(p, 'neu'); assert.deepEqual(await chips.allTextContents(), ['Gelbling', 'Küken', 'Jungtaube', 'Adult', 'Unbekannt']);
+    assert.deepEqual(await age(), ['Keine Angabe', 'Keine Angabe', '']);
+    await p.click('[data-age="-1"]'); assert.equal((await age())[0], 'Keine Angabe'); await p.click('[data-age="1"]'); assert.deepEqual(await age(), ['etwa 1 Tag', 'etwa 1 Tag', 'etwa 1 Tag']);
+    await p.locator('#f-age').focus(); await p.keyboard.press('End'); assert.equal((await age())[0], 'über 15 Jahre');
+    for (const t of ['etwa 13 Tage', 'etwa 2 Wochen', 'etwa 12 Wochen', 'etwa 4 Monate', 'etwa 1 Jahr']) { await slide(t); assert.equal((await age())[2], t); }
+    // Reihenfolge stimmt über die Grenzen der Einheiten hinweg
+    assert(await p.evaluate(() => TK.AGE_STEPS.every((s, i, l) => !i || s.days > l[i - 1].days)));
+    await slide('etwa 9 Tage'); await chips.filter({ hasText: 'Gelbling' }).click(); await p.fill('#f-name', 'Flaum'); await p.click('.savebar .btn'); await p.waitForSelector('h1:has-text("Flaum")');
+    assert.match(await p.textContent('.facts'), /AlterGelbling\s*Geschätzt bei Aufnahmeetwa 9 Tage/);
+    const edit = async (name) => { await go(p, `bearbeiten-${await p.evaluate((n) => TK.state.birds.find((b) => b.name === n).id, name)}`); await p.waitForSelector('#f-age'); };
+    await edit('Flaum'); assert.equal((await age())[0], 'etwa 9 Tage'); assert(await chips.filter({ hasText: 'Gelbling' }).locator('input').isChecked());
+    // Einträge aus früheren Versionen: „Ästling“ wird zu Küken, freie Angaben bleiben, bis jemand den Regler bewegt
+    await p.evaluate(async () => { const old = (n, nr, x) => ['birds', 'put', { ...TK.cleanBird({ id: n, nr, name: n }), ...x }]; await TK.store.write([old('alt1', 50, { ageClass: 'aestling', ageEst: 'ca. 3 Monate' }), old('alt2', 51, { ageClass: 'aestling', ageEst: 'laut Praxis mehrjährig' })]); });
+    await p.reload(); await p.waitForSelector('#f-age'); assert.deepEqual(await p.evaluate(() => ['alt1', 'alt2'].map((n) => TK.store.bird(n).ageClass)), ['kueken', 'kueken']);
+    assert.equal(await p.evaluate(() => TK.cleanBird({ ageClass: 'aestling' }).ageClass), 'kueken');
+    await edit('alt1'); assert.equal((await age())[0], 'ca. 3 Monate'); assert.equal(await p.evaluate(() => TK.AGE_STEPS[document.querySelector('#f-age').value].text), 'etwa 12 Wochen');
+    await edit('alt2'); assert.equal((await age())[0], 'laut Praxis mehrjährig'); await p.fill('#f-area', 'Hafen'); await p.click('.savebar .btn'); await p.waitForSelector('.facts');
+    assert.match(await p.textContent('.facts'), /laut Praxis mehrjährig/);
+    await go(p, 'kodex'); await p.click('#filter-btn'); await p.selectOption('#f-age', 'gelbling'); await sheet(p, 'Anwenden'); await gone(p); assert.equal(await p.locator('.card').count(), 1);
+    await p.context().close();
   });
 
   await step('Suche und Filter', async () => {

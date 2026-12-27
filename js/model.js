@@ -18,7 +18,22 @@
     verstorben: { gestorben: 'Gestorben', eingeschlaefert: 'Eingeschläfert', haustaube: 'Als Haustaube gestorben' },
   };
   TK.situation = (b) => TK.SITUATIONS[b.status][b.situation] || '';
-  TK.AGES = { kueken: 'Küken', aestling: 'Ästling', jung: 'Jungtaube', adult: 'Adult', unbekannt: 'Unbekannt' };
+  TK.AGES = { gelbling: 'Gelbling', kueken: 'Küken', jung: 'Jungtaube', adult: 'Adult', unbekannt: 'Unbekannt' };
+  // Stufen des Schiebereglers für das geschätzte Alter: [Einzahl, Mehrzahl, von, bis, Tage je Einheit].
+  // Gespeichert wird der Text („etwa 4 Wochen“). So bleiben freie Angaben aus früheren Versionen gültig.
+  const SCALE = [['Tag', 'Tage', 1, 13, 1], ['Woche', 'Wochen', 2, 12, 7], ['Monat', 'Monate', 4, 11, 30.4], ['Jahr', 'Jahre', 1, 15, 365]];
+  TK.AGE_STEPS = [{ text: '', days: 0 }, ...SCALE.flatMap(([one, many, from, to, d]) => Array.from({ length: to - from + 1 }, (_, i) => ({ text: `etwa ${from + i} ${from + i === 1 ? one : many}`, days: (from + i) * d }))),
+    { text: 'über 15 Jahre', days: 16 * 365 }];
+  TK.AGE_UNITS = SCALE.map(([, many, from, to]) => [many, to - from + 1]);
+  // Stufe zu einer Angabe, auch zu ähnlichen wie „ca. 3 Monate“. Freier Text ohne klares Alter: 0
+  TK.ageStep = (text) => {
+    const same = TK.AGE_STEPS.findIndex((s) => s.text === text);
+    if (same >= 0) return same;
+    const m = /^(?:ca\.?|circa|etwa|ungefähr|rund|~)?\s*(\d+(?:[.,]\d+)?)\s*(tag|woche|monat|jahr)(?:en|e|n)?$/i.exec(text.trim());
+    if (!m) return 0;
+    const days = Number(m[1].replace(',', '.')) * SCALE.find(([one]) => one.toLowerCase() === m[2].toLowerCase())[4];
+    return TK.AGE_STEPS.reduce((best, s, i) => (i && Math.abs(s.days - days) < Math.abs(TK.AGE_STEPS[best].days - days) ? i : best), 1);
+  };
   TK.PLUMAGE = { blau: 'Blau', gehaemmert: 'Gehämmert', rot: 'Rot', weiss: 'Weiß', schwarz: 'Schwarz', gescheckt: 'Gescheckt' };
   TK.TAGS = ['Anflugtrauma', 'Trichomonaden', 'PMV', 'Verschnürung', 'Abgemagert', 'Flügelverletzung', 'Beinverletzung',
     'Beutegreifer', 'Kokzidien', 'Würmer', 'Salmonellen', 'Pilzinfektion', 'Vergiftung', 'Verwaist'];
@@ -60,6 +75,8 @@
     from: date(m?.from), to: date(m?.to), notes: str(m?.notes, 1000),
   });
 
+  // Bis 0.9.2 gab es „Ästling“, eine Phase, die Tauben nicht haben. Gemeint waren befiederte, noch nicht flügge Tauben.
+  TK.cleanAge = (v) => oneOf(v === 'aestling' ? 'kueken' : v, TK.AGES, 'unbekannt');
   // Einziger Weg, auf dem Datensätze in die App kommen (Formular, Import, Gruppe): Whitelist statt Vertrauen.
   TK.cleanBird = (b) => {
     const status = oneOf(b.status, TK.STATUS, 'pflege');
@@ -68,7 +85,7 @@
       id: id(b.id), nr: nr > 0 && nr < 1e6 ? nr : 0,
       name: str(b.name, 80), status, situation: oneOf(b.situation, TK.SITUATIONS[status], ''),
       intakeDate: date(b.intakeDate) || TK.today(),
-      ageClass: oneOf(b.ageClass, TK.AGES, 'unbekannt'), ageEst: str(b.ageEst, 80),
+      ageClass: TK.cleanAge(b.ageClass), ageEst: str(b.ageEst, 80),
       plumage: oneOf(b.plumage, TK.PLUMAGE, 'blau'),
       area: str(b.area, 120), exact: str(b.exact, 300),
       tags: [...new Set(list(b.tags, 40).map((t) => str(t, 40)).filter(Boolean))],

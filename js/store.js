@@ -101,7 +101,7 @@
     },
     async reload() {
       const [birds, settings] = await Promise.all([all('birds'), get('kv', 'settings')]);
-      S.birds = birds.map((b) => (b.privacy ? { ...b, privacy: TK.cleanPrivacy(b.privacy) } : b));
+      S.birds = birds.map((b) => ({ ...b, ageClass: TK.cleanAge(b.ageClass), ...(b.privacy && { privacy: TK.cleanPrivacy(b.privacy) }) }));
       S.settings = settings || S.settings || DEFAULTS();
       S.settings.privacy = TK.cleanPrivacy(S.settings.privacy);
       if (!TK.validSecret(S.settings.sk)) { // erster Start oder Vorversion
@@ -174,7 +174,7 @@
         character: 'Suchte viel Nähe', privacy: share('statistik'),
       },
       {
-        nr: 3, name: 'Krümel', status: 'pflege', situation: 'erholung', intakeDate: TK.daysAgo(12), ageClass: 'aestling', ageEst: 'etwa 4 Wochen', plumage: 'blau',
+        nr: 3, name: 'Krümel', status: 'pflege', situation: 'erholung', intakeDate: TK.daysAgo(12), ageClass: 'kueken', ageEst: 'etwa 4 Wochen', plumage: 'blau',
         area: 'Nordstadt', exact: 'Innenhof, unter der Feuertreppe', tags: ['Verschnürung', 'Beinverletzung'],
         findings: 'Haare und Faden um beide Füße, eine Zehe rechts stark geschwollen. Fäden vollständig entfernt.',
         meds: [{ name: 'Wundsalbe', dose: 'laut Tierarztpraxis, einmal täglich dünn', from: TK.daysAgo(12), to: '', notes: 'Füße vorher lauwarm baden' }],
