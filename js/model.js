@@ -21,7 +21,7 @@
   TK.AGES = { gelbling: 'Gelbling', kueken: 'Küken', jung: 'Jungtaube', adult: 'Adult', unbekannt: 'Unbekannt' };
   // Stufen des Schiebereglers für das geschätzte Alter: [Einzahl, Mehrzahl, von, bis, Tage je Einheit].
   // Gespeichert wird der Text („etwa 4 Wochen“). So bleiben freie Angaben aus früheren Versionen gültig.
-  const SCALE = [['Tag', 'Tage', 1, 13, 1], ['Woche', 'Wochen', 2, 12, 7], ['Monat', 'Monate', 4, 11, 30.4], ['Jahr', 'Jahre', 1, 15, 365]];
+  const SCALE = [['Tag', 'Tage', 1, 28, 1], ['Woche', 'Wochen', 5, 12, 7], ['Monat', 'Monate', 4, 11, 30.4], ['Jahr', 'Jahre', 1, 15, 365]];
   TK.AGE_STEPS = [{ text: '', days: 0 }, ...SCALE.flatMap(([one, many, from, to, d]) => Array.from({ length: to - from + 1 }, (_, i) => ({ text: `etwa ${from + i} ${from + i === 1 ? one : many}`, days: (from + i) * d }))),
     { text: 'über 15 Jahre', days: 16 * 365 }];
   TK.AGE_UNITS = SCALE.map(([, many, from, to]) => [many, to - from + 1]);
@@ -75,6 +75,25 @@
     from: date(m?.from), to: date(m?.to), notes: str(m?.notes, 1000),
   });
 
+  // --- Tagebuch: Gewicht, Fütterung, Kot und Zustand ---
+  TK.FEEDING = { selbst: 'Frisst selbst', hand: 'Handfütterung', sonde: 'Kropfsonde', nichts: 'Frisst nicht' };
+  TK.DROPPINGS = { normal: 'Normal geformt', breiig: 'Breiig', waessrig: 'Wässrig', gruen: 'Grünlich', gelb: 'Gelblich', schleimig: 'Schleimig', blutig: 'Blutig', unverdaut: 'Unverdaute Körner', keiner: 'Kein Kot' };
+  TK.CONDITION = { munter: 'Munter', ruhig: 'Ruhig', matt: 'Matt', kritisch: 'Kritisch' };
+  TK.MAX_WEIGHT = 2000;
+  // at ist Ortszeit („2026-12-27T08:15“). Ohne gültigen Zeitpunkt: null
+  TK.cleanEntry = (e) => {
+    const [, d] = /^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d$/.exec(typeof e?.at === 'string' ? e.at : '') || [];
+    if (!date(d)) return null;
+    const w = e.weight == null || e.weight === '' ? NaN : Math.round(Number(e.weight) * 10) / 10;
+    return {
+      id: id(e.id), at: e.at, weight: w > 0 && w <= TK.MAX_WEIGHT ? w : null,
+      feeding: oneOf(e.feeding, TK.FEEDING, ''), food: str(e.food, 200),
+      droppings: Object.keys(TK.DROPPINGS).filter((k) => list(e.droppings, 20).includes(k)),
+      condition: oneOf(e.condition, TK.CONDITION, ''), note: str(e.note, 1000),
+    };
+  };
+  const cleanDiary = (v) => (Array.isArray(v) ? v : []).map(TK.cleanEntry).filter(Boolean).sort((a, b) => a.at.localeCompare(b.at)).slice(-5000);
+
   // Bis 0.9.2 gab es „Ästling“, eine Phase, die Tauben nicht haben. Gemeint waren befiederte, noch nicht flügge Tauben.
   TK.cleanAge = (v) => oneOf(v === 'aestling' ? 'kueken' : v, TK.AGES, 'unbekannt');
   // Einziger Weg, auf dem Datensätze in die App kommen (Formular, Import, Gruppe): Whitelist statt Vertrauen.
@@ -91,6 +110,7 @@
       tags: [...new Set(list(b.tags, 40).map((t) => str(t, 40)).filter(Boolean))],
       findings: str(b.findings, 5000),
       meds: list(b.meds, 200).map(TK.cleanMed).filter((m) => m.name),
+      diary: cleanDiary(b.diary),
       traits: str(b.traits, 2000), character: str(b.character, 2000), ring: str(b.ring, 60), notes: str(b.notes, 5000),
       releaseDate: status === 'entlassen' ? date(b.releaseDate) : '',
       releasePlace: status === 'entlassen' ? str(b.releasePlace, 300) : '',

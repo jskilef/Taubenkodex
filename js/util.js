@@ -50,6 +50,7 @@ window.TK = {};
     kodex: '<rect x="3" y="3" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="2"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
     minus: '<path d="M5 12h14"/>',
+    crop: '<path d="M7 2.5V17h14.5M2.5 7H17v14.5"/>',
     stats: '<path d="M5 20v-7M12 20V4M19 20v-11"/>',
     group: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.4-3.8 3-6 6.500-6s6.100 2.200 6.500 6M16 4.800a3.500 3.500 0 0 1 0 6.400M18 14.500c2 .8 3.200 2.700 3.500 5.500"/>',
     search: '<circle cx="11" cy="11" r="6.500"/><path d="m16 16 4.500 4.500"/>',

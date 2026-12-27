@@ -121,6 +121,7 @@ if (PART) (async () => {
     await a.click('#nav .new');
     await a.fill('#f-name', 'Test <b>Taube</b>');
     await a.setInputFiles('#f-camera', photo);
+    await a.waitForSelector('.crop img'); await sheet(a, 'Übernehmen'); await gone(a);
     await a.waitForSelector('#photo-view img');
     await a.fill('#f-area', 'Hafen');
     await a.fill('#f-exact', 'Geheimgasse 7');
@@ -139,13 +140,48 @@ if (PART) (async () => {
 
   if (PART === 'allein') {
   await step('Foto verkleinert und ohne EXIF gespeichert', async () => {
-    const r = await a.evaluate(async () => { const [p] = await TK.store.all('photos'); const b = await createImageBitmap(p.full); return { w: b.width, size: p.full.size, text: await p.full.text() }; });
-    assert.equal(r.w, 1280);
+    const r = await a.evaluate(async () => { const [p] = await TK.store.all('photos'); const b = await createImageBitmap(p.full); return { w: b.width, h: b.height, size: p.full.size, text: await p.full.text() }; });
+    assert.deepEqual([r.w, r.h], [1280, 1280]);
     assert(r.size < fs.statSync(photo).size);
     assert(!r.text.includes('GEHEIMER'));
     assert(segments(fs.readFileSync(photo)).includes('e1')); // das Original hat EXIF
     const urls = await a.evaluate(async () => { const [p] = await TK.store.all('photos'); return [await TK.blobToDataURL(p.full), await TK.blobToDataURL(p.thumb)]; });
     urls.forEach((u, i) => assertClean(u, ['groß', 'klein'][i]));
+  });
+
+  await step('Fotos sind quadratisch, der Ausschnitt ist frei wählbar', async () => {
+    const p = await device(); await go(p, 'neu');
+    // Drei Quadrate nebeneinander: rot, grün, blau. Gedreht (EXIF-Ausrichtung 6) liegen sie untereinander.
+    const strip = Buffer.from(await p.evaluate(() => { const c = document.createElement('canvas'); c.width = 1200; c.height = 400; const x = c.getContext('2d'); ['#f00', '#0f0', '#00f'].forEach((f, i) => { x.fillStyle = f; x.fillRect(i * 400, 0, 400, 400); }); return c.toDataURL('image/jpeg', 0.95).split(',')[1]; }), 'base64');
+    const tiff = Buffer.from('4578696600004d4d002a000000080001011200030000000100060000' + '00000000', 'hex');
+    const file = (name, data) => { const f = path.join(tmp, name); fs.writeFileSync(f, data); return f; };
+    const flat = file('streifen.jpg', strip); const turned = file('gedreht.jpg', Buffer.concat([strip.subarray(0, 2), Buffer.from([0xff, 0xe1, 0, tiff.length + 2]), tiff, strip.subarray(2)]));
+    const color = (el) => p.evaluate(async (q) => { const i = document.querySelector(q); await i.decode(); const c = document.createElement('canvas'); c.width = i.naturalWidth; c.height = i.naturalHeight; const x = c.getContext('2d'); x.drawImage(i, 0, 0); const at = (u, v) => { const d = x.getImageData(Math.floor(u * (c.width - 1)), Math.floor(v * (c.height - 1)), 1, 1).data; return ['r', 'g', 'b'][[...d].slice(0, 3).indexOf(Math.max(d[0], d[1], d[2]))]; }; return [c.width, c.height, at(0.02, 0.02) + at(0.5, 0.5) + at(0.98, 0.98)]; }, el);
+    const open = async (f) => { await p.setInputFiles('#f-gallery', f); await p.waitForSelector('.crop img'); };
+    const take = async () => { await sheet(p, 'Übernehmen'); await gone(p); await p.waitForFunction(() => /Verkleinert von/.test(document.querySelector('#photo-info').textContent)); return color('#photo-view img'); };
+    const keys = async (k, n) => { await p.locator('.crop').focus(); for (let i = 0; i < n; i++) await p.keyboard.press(k); };
+    // Abbrechen ändert nichts, danebentippen schließt nicht
+    await open(flat); await p.mouse.click(10, 10); assert.equal(await p.locator('.crop').count(), 1); await sheet(p, 'Abbrechen'); await gone(p); assert.equal(await p.locator('#photo-view img').count(), 0); assert(await p.locator('#photo-crop').isHidden());
+    await open(flat); assert.deepEqual(await take(), [400, 400, 'ggg']); // Vorgabe: Mitte
+    // Neu zuschneiden beginnt beim letzten Ausschnitt und kennt noch das ganze Foto
+    await p.click('#photo-crop'); await p.waitForSelector('.crop img'); await keys('ArrowLeft', 20); assert.deepEqual(await take(), [400, 400, 'rrr']);
+    await p.click('#photo-crop'); await p.waitForSelector('.crop img'); const r = await p.locator('.crop').boundingBox();
+    assert(Math.abs(r.width - r.height) < 1); await p.mouse.move(r.x + r.width - 5, r.y + 50); await p.mouse.down(); await p.mouse.move(r.x + 5, r.y + 50, { steps: 4 }); await p.mouse.move(r.x + 5 - r.width * 1.5, r.y + 50, { steps: 4 }); await p.mouse.up();
+    assert.deepEqual(await take(), [400, 400, 'bbb']);
+    // Vergrößern per Regler und mit zwei Fingern, nie über das Bild hinaus
+    await p.click('#photo-crop'); await p.waitForSelector('.crop img'); await p.locator('#crop-zoom').focus(); await p.keyboard.press('End'); await keys('ArrowRight', 30); assert.deepEqual(await take(), [200, 200, 'bbb']);
+    await open(flat); await p.evaluate(() => { const b = document.querySelector('.crop'); b.setPointerCapture = () => {}; const q = b.getBoundingClientRect(); const f = (t, id, u) => b.dispatchEvent(new PointerEvent(t, { pointerId: id, clientX: q.left + u * q.width, clientY: q.top + q.height / 2, bubbles: true })); f('pointerdown', 1, 0.4); f('pointerdown', 2, 0.6); f('pointermove', 1, 0.35); f('pointermove', 2, 0.65); f('pointerup', 1, 0.35); f('pointerup', 2, 0.65); });
+    const pinched = await take(); assert(Math.abs(pinched[0] - 267) <= 2 && pinched[0] === pinched[1] && pinched[2] === 'ggg', String(pinched));
+    // Hochkant aufgenommen: Der Ausschnitt gilt für das Bild, wie man es sieht
+    await open(turned); await keys('ArrowUp', 20); assert.deepEqual(await take(), [400, 400, 'rrr']); await p.click('#photo-crop'); await p.waitForSelector('.crop img'); await keys('ArrowDown', 40); assert.deepEqual(await take(), [400, 400, 'bbb']);
+    await p.fill('#f-name', 'Quadrat'); await p.click('.savebar .btn'); await p.waitForSelector('.portrait .art img');
+    // Älteres Foto im Querformat: quadratisch gezeigt, unverändert gespeichert, später zuschneidbar
+    await p.evaluate(async (b64) => { const full = TK.dataURLToBlob(`data:image/jpeg;base64,${b64}`); await TK.store.saveBird(TK.cleanBird({ id: 'quer', nr: 60, name: 'Quer' }), { full, thumb: full }); }, strip.toString('base64'));
+    await go(p, 'taube-quer'); const shown = await p.evaluate(() => { const i = document.querySelector('.portrait .art img'); const q = i.getBoundingClientRect(); return [Math.round(q.width - q.height), getComputedStyle(i).objectFit, i.naturalWidth]; }); assert.deepEqual(shown, [0, 'cover', 1200]);
+    await go(p, 'bearbeiten-quer'); await p.click('#photo-crop'); await p.waitForSelector('.crop img'); await keys('ArrowRight', 20); assert.deepEqual(await take(), [400, 400, 'bbb']); await p.click('.savebar .btn'); await p.waitForSelector('.portrait .art img'); assert.deepEqual(await color('.portrait .art img'), [400, 400, 'bbb']);
+    // Schon quadratisch und unverändert übernommen: kein erneutes Speichern mit Qualitätsverlust
+    await go(p, 'bearbeiten-quer'); await p.click('#photo-crop'); await p.waitForSelector('.crop img'); await sheet(p, 'Übernehmen'); await gone(p); await p.waitForTimeout(200); assert.equal(await p.evaluate(() => TK.dirty), false);
+    await p.context().close();
   });
 
   await step('Neuladen behält alles', async () => { await a.reload(); await a.waitForSelector('.portrait .art img'); });
@@ -205,7 +241,9 @@ if (PART) (async () => {
     assert.deepEqual(await age(), ['Keine Angabe', 'Keine Angabe', '']);
     await p.click('[data-age="-1"]'); assert.equal((await age())[0], 'Keine Angabe'); await p.click('[data-age="1"]'); assert.deepEqual(await age(), ['etwa 1 Tag', 'etwa 1 Tag', 'etwa 1 Tag']);
     await p.locator('#f-age').focus(); await p.keyboard.press('End'); assert.equal((await age())[0], 'über 15 Jahre');
-    for (const t of ['etwa 13 Tage', 'etwa 2 Wochen', 'etwa 12 Wochen', 'etwa 4 Monate', 'etwa 1 Jahr']) { await slide(t); assert.equal((await age())[2], t); }
+    for (const t of ['etwa 14 Tage', 'etwa 28 Tage', 'etwa 5 Wochen', 'etwa 12 Wochen', 'etwa 4 Monate', 'etwa 1 Jahr']) { await slide(t); assert.equal((await age())[2], t); }
+    await slide('etwa 28 Tage'); await p.click('[data-age="1"]'); assert.equal((await age())[0], 'etwa 5 Wochen'); // lückenlos, ohne „4 Wochen“ doppelt
+    assert.deepEqual(await p.evaluate(() => ['etwa 2 Wochen', 'etwa 3 Wochen', 'etwa 4 Wochen'].map((t) => TK.AGE_STEPS[TK.ageStep(t)].text)), ['etwa 14 Tage', 'etwa 21 Tage', 'etwa 28 Tage']); // Angaben aus 0.10.0
     // Reihenfolge stimmt über die Grenzen der Einheiten hinweg
     assert(await p.evaluate(() => TK.AGE_STEPS.every((s, i, l) => !i || s.days > l[i - 1].days)));
     await slide('etwa 9 Tage'); await chips.filter({ hasText: 'Gelbling' }).click(); await p.fill('#f-name', 'Flaum'); await p.click('.savebar .btn'); await p.waitForSelector('h1:has-text("Flaum")');
@@ -399,6 +437,50 @@ if (PART) (async () => {
     await a.waitForSelector('text=Noch keine Taube im Kodex');
     await go(b, 'backup'); await b.click('[data-act=wipe]'); await sheet(b, 'Alles löschen'); await gone(b); await b.waitForSelector('text=Noch keine Taube im Kodex');
     await b.reload(); await b.waitForSelector('text=Noch keine Taube im Kodex');
+  });
+
+  await step('Tagebuch: Gewicht, Fütterung und Kot mit Kurve, bleibt auf dem Gerät', async () => {
+    const p = await device({ viewport: { width: 360, height: 740 } });
+    // Datensatz aus einer Version ohne Tagebuch
+    await p.evaluate(async () => { const t = await TK.store.saveBird(TK.cleanBird({ id: 'patient', nr: 80, name: 'Patient' })); const alt = { ...t }; delete alt.diary; await new Promise((ok, no) => { const q = indexedDB.open('taubenkodex'); q.onerror = no; q.onsuccess = () => { const x = q.result.transaction('birds', 'readwrite'); x.objectStore('birds').put(alt); x.oncomplete = () => { q.result.close(); ok(); }; x.onerror = no; }; }); });
+    await p.reload(); await go(p, 'taube-patient'); assert.match(await p.textContent('.diary'), /Noch keine Einträge/); assert.equal(await p.locator('.weight').count(), 0);
+    const at = (n, time) => p.evaluate(([d, t]) => `${TK.daysAgo(d)}T${t}`, [n, time]);
+    const error = () => p.textContent('dialog .form-error');
+    await p.click('[data-act=diary-add]'); await p.waitForSelector('#d-weight');
+    await sheet(p, 'Speichern'); assert.match(await error(), /mindestens eine Angabe/);
+    for (const w of ['viel', '-5', '0', '2001', '1.234,5']) { await p.fill('#d-weight', w); await sheet(p, 'Speichern'); assert.match(await error(), /Gewicht in Gramm/, w); }
+    await p.fill('#d-weight', '32,5 g'); await p.fill('#d-at', await at(-1, '08:00')); await sheet(p, 'Speichern'); assert.match(await error(), /Zukunft/);
+    await p.fill('#d-at', ''); await sheet(p, 'Speichern'); assert.match(await error(), /Datum und Uhrzeit/);
+    await p.fill('#d-at', await at(4, '08:00'));
+    for (const c of ['Handfütterung', 'Breiig', 'Grünlich', 'Matt']) await p.locator('dialog .chip', { hasText: c }).click();
+    await p.fill('#d-food', '5 ml Brei'); await p.fill('#d-note', '<img src=x onerror="window.xss=1">'); await sheet(p, 'Speichern'); await gone(p);
+    const first = await p.textContent('.diary'); assert.match(first, /32,5 g[\s\S]*gewogen am/); assert.match(first, /08:00[\s\S]*Fütterung\s*Handfütterung, 5 ml Brei[\s\S]*Kot\s*Breiig, Grünlich[\s\S]*Zustand\s*Matt/); assert(first.includes('<img src=x')); assert.equal(await p.evaluate(() => window.xss), undefined); assert.equal(await p.locator('.curve').count(), 0);
+    // Nachgetragenes ordnet sich nach dem Zeitpunkt ein, nicht nach dem Eintippen
+    for (const [n, w] of [[0, '40'], [2, '30']]) { await p.click('[data-act=diary-add]'); await p.fill('#d-weight', w); await p.fill('#d-at', await at(n, '00:00')); await sheet(p, 'Speichern'); await gone(p); }
+    assert.match(await p.textContent('.weight'), /^40 g\+10 g seit \d\d\.\d\d\. · \+7,5 g seit/);
+    assert.deepEqual(await p.evaluate(() => TK.store.bird('patient').diary.map((e) => e.weight)), [32.5, 30, 40]);
+    const pts = await p.evaluate(() => document.querySelector('.plot polyline').getAttribute('points').split(' ').map((x) => x.split(',').map(Number))); assert(pts[0][0] === 0 && pts[2][0] === 100 && Math.abs(pts[1][0] - 45.45) < 2 && pts[1][1] > pts[0][1] && pts[0][1] > pts[2][1], JSON.stringify(pts));
+    // Der Punkt sitzt auf der Linie, der Wert erscheint beim Antippen und mit der Tastatur
+    const off = await p.evaluate(([x, y]) => { const q = document.querySelector('.plot').getBoundingClientRect(); const i = document.querySelectorAll('.hit i')[1].getBoundingClientRect(); return [i.left + 5 - q.left - (x / 100) * q.width, i.top + 5 - q.top - (y / 100) * q.height].map(Math.abs); }, pts[1]); assert(Math.max(...off) < 1, String(off));
+    await p.locator('.hit').nth(1).hover(); assert.match(await p.textContent('#tip'), /00:00 Uhr: 30 g/); await p.locator('.hit').nth(2).focus(); assert.match(await p.textContent('#tip'), /Heute, 00:00 Uhr: 40 g/);
+    // Ändern und Löschen; das Formular der Taube lässt das Tagebuch in Ruhe
+    await p.locator('[data-act=diary-edit]').last().click(); assert.deepEqual(await p.evaluate(() => [document.querySelector('#d-weight').value, document.querySelector('[name=feeding]:checked').value, [...document.querySelectorAll('[name=droppings]:checked')].map((x) => x.value).join()]), ['32,5', 'hand', 'breiig,gruen']);
+    await p.fill('#d-weight', ''); await sheet(p, 'Speichern'); await gone(p); assert.deepEqual(await p.evaluate(() => TK.store.bird('patient').diary.map((e) => e.weight)), [null, 30, 40]);
+    await p.locator('[data-act=diary-edit]').first().click(); await p.click('#d-del'); await gone(p); assert.deepEqual(await p.evaluate(() => TK.store.bird('patient').diary.map((e) => e.weight)), [null, 30]);
+    await go(p, 'bearbeiten-patient'); await p.fill('#f-name', 'Patient neu'); await p.click('.savebar .btn'); await p.waitForSelector('.diary'); assert.equal(await p.evaluate(() => TK.store.bird('patient').diary.length), 2);
+    // Gruppe sieht nichts davon, auch nicht bei voller Freigabe; das eigene Backup enthält alles
+    const seen = await p.evaluate(() => { const b = TK.store.bird('patient'); const felder = new Proxy({}, { get: () => true }); return JSON.stringify([TK.shareView(b, { level: 'gruppe', ort: 'genau', felder }), TK.anonView(b)]); }); assert.doesNotMatch(seen, /diary|Brei|onerror/);
+    await go(p, 'backup'); const file = await download(p, () => p.click('[data-act=b-save]')); assert.match(fs.readFileSync(file, 'utf8'), /5 ml Brei/);
+    const q = await device(); await go(q, 'backup'); await upload(q, () => q.click('[data-act=import]'), file); await q.waitForSelector('[name=mode]', { state: 'attached' }); await q.locator('.level', { hasText: 'Alles ersetzen' }).click(); await sheet(q, 'Einspielen'); await gone(q); await q.waitForFunction(() => TK.store.bird('patient')?.diary.length === 2);
+    await q.context().close();
+    // Unsinn aus Dateien wird verworfen, sehr lange Tagebücher bleiben flott und schmal
+    assert.deepEqual(await p.evaluate(() => [{}, null, { at: '2026-02-30T08:00' }, { at: '2026-02-01T24:00' }, { at: 5 }].map(TK.cleanEntry)), [null, null, null, null, null]);
+    assert.deepEqual(await p.evaluate(() => { const { id, ...e } = TK.cleanEntry({ at: '2026-02-01T08:00', weight: 'x', feeding: 'constructor', droppings: ['breiig', 'toString', 7, 'breiig'], condition: {}, note: 3 }); return e; }), { at: '2026-02-01T08:00', weight: null, feeding: '', food: '', droppings: ['breiig'], condition: '', note: '3' });
+    await p.evaluate(async () => { await TK.store.saveBird({ ...TK.store.bird('patient'), diary: Array.from({ length: 1500 }, (_, i) => ({ at: `${TK.daysAgo(Math.floor(i / 3) + 1)}T0${7 + (i % 3)}:00`, weight: 300 + (i % 40), food: 'W'.repeat(120) })) }); });
+    const ms = await p.evaluate(async () => { const t = performance.now(); location.hash = 'taube-patient'; await new Promise((r) => { const w = () => (document.querySelector('.diary .curve.many') ? r() : setTimeout(w, 5)); w(); }); document.querySelector('.diary details').open = true; document.body.getBoundingClientRect(); return performance.now() - t; });
+    assert(ms < 4000, `${ms} ms`); assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), 360);
+    await p.evaluate(async () => { await TK.store.saveBird({ ...TK.store.bird('patient'), meds: [{ name: 'M'.repeat(120), dose: 'D'.repeat(200) }] }); TK.render(); }); assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), 360);
+    await p.context().close();
   });
 
   await step('Kein seitliches Scrollen bei 360 px', async () => {

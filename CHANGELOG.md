@@ -6,6 +6,12 @@ Versionen folgen dem Schema `HAUPT.NEBEN.FEHLER`:
 - **NEBEN** (0.9.0 → 0.10.0): neue oder geänderte Funktionen
 - **HAUPT** (→ 1.0.0): erste Fassung, die im Pflegealltag auf echten Handys erprobt ist; danach nur bei großen Umbrüchen
 
+## 0.11.0 (27.12.2026)
+
+- Tagebuch für jede Taube, wie eine Patientenkurve: Gewicht, Fütterung, Kot, Allgemeinzustand und Notizen mit Zeitpunkt. Das Gewicht erscheint als Kurve. Das Tagebuch bleibt auf dem Gerät und kommt mit ins Backup, eine Gruppe sieht nichts davon.
+- Fotos sind quadratisch. Beim Hinzufügen wählst du den Ausschnitt: verschieben, mit zwei Fingern oder dem Regler vergrößern. „Zuschneiden“ geht auch später noch. Ältere Fotos in anderem Format zeigt die App mittig zugeschnitten, gespeichert bleiben sie ganz, bis jemand sie zuschneidet.
+- Geschätztes Alter: Der Schieberegler geht jetzt tageweise bis 28 Tage, danach folgen 5 bis 12 Wochen. Schon gespeicherte Angaben wie „etwa 3 Wochen“ bleiben stehen.
+
 ## 0.10.0 (27.12.2026)
 
 - Altersstufen: Gelbling, Küken, Jungtaube und Adult. „Ästling“ entfällt, weil Tauben keine solche Phase haben. Vorhandene Einträge mit „Ästling“ werden zu „Küken“.

@@ -1,27 +1,87 @@
-// Fotos verkleinern und gezeichnete Platzhalter-Tauben.
+// Fotos zuschneiden, verkleinern und gezeichnete Platzhalter-Tauben.
 {
   // Neu zeichnen über Canvas verkleinert das Bild und entfernt dabei alle Metadaten (auch GPS).
-  const shrink = (img, max, quality) => new Promise((resolve, reject) => {
-    const k = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+  // cut: Ausschnitt in Bildpunkten des Originals, ohne Angabe das ganze Bild
+  const shrink = (img, max, quality, cut = { x: 0, y: 0, w: img.naturalWidth, h: img.naturalHeight }) => new Promise((resolve, reject) => {
+    const k = Math.min(1, max / Math.max(cut.w, cut.h));
     const c = document.createElement('canvas');
-    c.width = Math.max(1, Math.round(img.naturalWidth * k));
-    c.height = Math.max(1, Math.round(img.naturalHeight * k));
+    c.width = Math.max(1, Math.round(cut.w * k));
+    c.height = Math.max(1, Math.round(cut.h * k));
+    const kx = c.width / cut.w; const ky = c.height / cut.h;
     const ctx = c.getContext('2d');
     ctx.fillStyle = '#fff';
     ctx.fillRect(0, 0, c.width, c.height);
     ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(img, 0, 0, c.width, c.height);
+    ctx.drawImage(img, -cut.x * kx, -cut.y * ky, img.naturalWidth * kx, img.naturalHeight * ky);
     c.toBlob((b) => (b ? resolve(b) : reject(new Error('Das Bild konnte nicht verarbeitet werden.'))), 'image/jpeg', quality);
   });
-  TK.processPhoto = async (file) => {
-    const url = URL.createObjectURL(file);
+  const withImage = async (blob, fn) => {
+    const url = URL.createObjectURL(blob);
     const img = new Image();
     try {
       img.src = url;
       try { await img.decode(); } catch { throw new Error('Dieses Bildformat kann der Browser nicht lesen. Bitte JPEG oder PNG verwenden.'); }
-      return { full: await shrink(img, 1280, 0.82), thumb: await shrink(img, 480, 0.78), before: file.size };
+      return await fn(img);
     } finally { URL.revokeObjectURL(url); }
   };
+  // Fotos sind immer quadratisch. crop: { x, y, side } in Bildpunkten des Originals
+  TK.processPhoto = (file, { x, y, side }) => withImage(file, async (img) => {
+    const cut = { x, y, w: side, h: side };
+    return { full: await shrink(img, 1280, 0.82, cut), thumb: await shrink(img, 480, 0.78, cut), before: file.size };
+  });
+
+  // Quadratischen Ausschnitt wählen: verschieben, mit zwei Fingern, Mausrad oder Regler vergrößern, auch per Tastatur.
+  // Ergebnis: { x, y, side, whole } oder null bei Abbruch. start: früherer Ausschnitt desselben Bildes
+  TK.cropPhoto = (blob, start) => withImage(blob, async (img) => {
+    const W = img.naturalWidth; const H = img.naturalHeight; const base = Math.min(W, H);
+    const maxZoom = Math.max(1, Math.min(5, base / 200)); // weiter hinein würde es nur unscharf
+    const between = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+    let { x, y, side } = start || { x: (W - base) / 2, y: (H - base) / 2, side: base };
+    const ok = await TK.sheet({
+      title: 'Ausschnitt wählen', submit: 'Übernehmen',
+      body: TK.h`<div class="crop" tabindex="0" role="group" aria-label="Ausschnitt, mit den Pfeiltasten verschieben"></div>
+        <div class="crop-zoom">${TK.icon('minus')}<input type="range" id="crop-zoom" min="0" max="100" step="any" aria-label="Vergrößern" ${maxZoom === 1 && TK.raw('disabled')}>${TK.icon('plus')}</div>
+        <p class="hint">Verschiebe das Foto, bis die Taube gut im Quadrat sitzt.</p>`,
+      onOpen: (d) => {
+        const box = TK.$('.crop', d); const zoom = TK.$('#crop-zoom', d);
+        img.alt = ''; img.draggable = false;
+        box.append(img);
+        const draw = () => {
+          x = between(x, 0, W - side); y = between(y, 0, H - side);
+          Object.assign(img.style, { width: `${(W / side) * 100}%`, left: `${(-x / side) * 100}%`, top: `${(-y / side) * 100}%` });
+          if (maxZoom > 1) zoom.value = (Math.log(base / side) / Math.log(maxZoom)) * 100;
+        };
+        // Der Punkt (fx, fy) des Rahmens, 0 bis 1, bleibt beim Vergrößern an seiner Stelle
+        const resize = (to, fx = 0.5, fy = 0.5) => {
+          const n = between(to, base / maxZoom, base);
+          x += fx * (side - n); y += fy * (side - n); side = n;
+          draw();
+        };
+        const fingers = new Map();
+        const middle = () => { const p = [...fingers.values()]; return { x: p.reduce((s, q) => s + q.x, 0) / p.length, y: p.reduce((s, q) => s + q.y, 0) / p.length, gap: p.length > 1 ? Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y) : 0 }; };
+        box.addEventListener('pointerdown', (e) => { if (e.button) return; box.setPointerCapture(e.pointerId); fingers.set(e.pointerId, { x: e.clientX, y: e.clientY }); });
+        box.addEventListener('pointermove', (e) => {
+          if (!fingers.has(e.pointerId)) return;
+          const a = middle(); fingers.set(e.pointerId, { x: e.clientX, y: e.clientY }); const b = middle();
+          const r = box.getBoundingClientRect();
+          x -= ((b.x - a.x) / r.width) * side; y -= ((b.y - a.y) / r.height) * side;
+          if (a.gap && b.gap) resize((side * a.gap) / b.gap, (b.x - r.left) / r.width, (b.y - r.top) / r.height); else draw();
+        });
+        for (const t of ['pointerup', 'pointercancel']) box.addEventListener(t, (e) => fingers.delete(e.pointerId));
+        box.addEventListener('wheel', (e) => { e.preventDefault(); const r = box.getBoundingClientRect(); resize(side * Math.exp(between(e.deltaY, -100, 100) / 400), (e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height); }, { passive: false });
+        box.addEventListener('keydown', (e) => {
+          const move = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+          if (!move) return;
+          e.preventDefault(); x += move[0] * side * 0.05; y += move[1] * side * 0.05; draw();
+        });
+        zoom.addEventListener('input', () => resize(base / maxZoom ** (zoom.value / 100)));
+        // Danebentippen schließt hier nicht: Ein gerade aufgenommenes Foto wäre sonst verloren
+        d.addEventListener('click', (e) => { if (e.target === d) e.stopImmediatePropagation(); }, true);
+        draw();
+      },
+    });
+    return ok ? { x, y, side, whole: W === H && side === base } : null;
+  });
 
   // JPEG ohne EXIF, XMP, IPTC und Kommentare? Erlaubt sind nur JFIF (APP0), Farbprofil (APP2) und Adobe-Farbangabe (APP14).
   const isClean = (b) => {
@@ -45,15 +105,9 @@
 
   // Kleines Bild für Gruppen: muss samt Steckbrief in eine Relay-Nachricht passen
   TK.miniPhoto = async (blob) => {
-    const url = URL.createObjectURL(blob);
-    const img = new Image();
-    try {
-      img.src = url;
-      await img.decode();
-      let out;
-      for (const [max, q] of [[360, 0.7], [320, 0.6], [240, 0.55], [160, 0.5]]) { out = await shrink(img, max, q); if (out.size < 20000) break; }
-      return out;
-    } finally { URL.revokeObjectURL(url); }
+    let out;
+    await withImage(blob, async (img) => { for (const [max, q] of [[360, 0.7], [320, 0.6], [240, 0.55], [160, 0.5]]) { out = await shrink(img, max, q); if (out.size < 20000) break; } });
+    return out;
   };
 
   const LOOK = {
