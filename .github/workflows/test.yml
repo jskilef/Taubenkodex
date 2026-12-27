@@ -25,5 +25,5 @@ jobs:
           BASE: ${{ github.ref == 'refs/heads/main' && github.event.before || 'origin/main' }}
         run: node tests/version-check.js "$BASE"
       - run: npm ci --prefix tests
-      - run: npm exec --prefix tests -- playwright install --with-deps --no-shell chromium
+      - run: npm exec --prefix tests -- playwright install --with-deps --only-shell chromium
       - run: node tests/e2e.js

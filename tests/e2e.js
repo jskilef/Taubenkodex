@@ -75,7 +75,7 @@ if (PART) (async () => {
   await new Promise((r) => { server.listen(0, r); });
   const URL_ = `http://localhost:${server.address().port}/`;
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kodex-'));
-  const browser = await chromium.launch({ channel: 'chromium' }); // das vollständige Chromium: Die „headless shell“ stürzt bei Ordnerzugriffen ab
+  const browser = await chromium.launch();
   const problems = [];
   const device = async ({ hash = '', ...opts } = {}) => {
     const c = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, locale: 'de-DE', acceptDownloads: true, ...opts });
@@ -549,7 +549,12 @@ if (PART) (async () => {
     assert.equal(await a.evaluate(() => TK.state.auto), null); assert.equal(a.url(), `${URL_}#backup`);
   });
   await step('Ordner am Computer', async () => {
-    const r = await a.evaluate(async () => {
+    // Eigenes Profil statt der sonst üblichen Inkognito-Fenster: Dort stürzt Chromium ab, wenn es einen gespeicherten Ordnerzugriff liest
+    const c = await chromium.launchPersistentContext(path.join(tmp, 'profil')); const p = await c.newPage(); p.on('pageerror', (e) => problems.push(e.message));
+    await p.goto(URL_); await p.waitForSelector('.hero');
+    const r = await p.evaluate(async () => {
+      const cv = document.createElement('canvas'); cv.width = cv.height = 60; const full = await new Promise((ok) => { cv.toBlob(ok, 'image/jpeg'); });
+      await TK.store.saveBird(TK.cleanBird({ nr: 9, name: 'Mit Foto' }), { full, thumb: full });
       const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('sicher', { create: true });
       window.showDirectoryPicker = async () => dir;
       for (const m of ['queryPermission', 'requestPermission']) FileSystemHandle.prototype[m] = async () => 'granted';
@@ -558,7 +563,7 @@ if (PART) (async () => {
       const need = TK.state.auto.need; const out = []; for await (const k of dir.keys()) out.push(k);
       return [out.length, need];
     });
-    assert.deepEqual(r, [2, true]);
+    assert.deepEqual(r, [2, true]); await c.close();
   });
   await step('Schmales Display ohne Querscrollen', async () => { await a.setViewportSize({ width: 360, height: 740 }); assert.equal(await a.evaluate(() => document.documentElement.scrollWidth), 360); });
   } else if (PART === 'zahlen') {
