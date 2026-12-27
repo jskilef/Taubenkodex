@@ -153,7 +153,7 @@
       TK.sheet({
         title: 'Das sehen andere in der Gruppe',
         body: p.level === 'privat' ? h`<p>Nichts. Diese Taube fließt in keine Gruppenstatistik ein.</p>`
-          : p.level === 'statistik' ? h`<p>Nur diese Werte, ohne Bezug zur Taube:</p><dl>${row('Aufnahmemonat', `${TK.MONTHS[a.month.slice(5) - 1]} ${a.month.slice(0, 4)}`)}${row('Alter', TK.AGES[a.ageClass])}${row('Status', TK.STATUS[a.status].label)}${row('Situation', TK.situation(a))}${row('Pflegedauer', a.careDays == null ? 'unbekannt' : TK.nDays(a.careDays))}${row('Befunde', a.tags.join(', ') || 'keine')}</dl>`
+          : p.level === 'statistik' ? h`<p>Nur diese Werte. Die App zeigt sie in Summen, technisch bleibt erkennbar, dass sie von deiner Pflegestelle kommen.</p><dl>${row('Aufnahmemonat', `${TK.MONTHS[a.month.slice(5) - 1]} ${a.month.slice(0, 4)}`)}${row('Alter', TK.AGES[a.ageClass])}${row('Status', TK.STATUS[a.status].label)}${row('Situation', TK.situation(a))}${row('Pflegedauer', a.careDays == null ? 'unbekannt' : TK.nDays(a.careDays))}${row('Befunde', a.tags.join(', ') || 'keine')}</dl>`
             : h`<div class="mini-portrait">${TK.portrait(TK.cleanBird(v))}<div><b>${TK.nr(v.nr)} ${TK.birdName(v)}</b><br>${TK.badge(v.status)}</div></div>${TK.sheetBody(TK.cleanBird(v), false)}`,
       });
     },
@@ -163,7 +163,8 @@
   TK.views.form = (el, id) => {
     const old = id && TK.store.bird(id);
     if (id && !old) { TK.go(TK.home, true); return; }
-    const b = old || TK.cleanBird({ nr: TK.store.nextNr(), ageClass: 'unbekannt' });
+    // Gespeichert wird aus einem Beispiel eine echte Taube. Sie folgt dann dem Profil-Standard, nicht der Freigabe des Beispiels.
+    const b = old ? { ...old, ...(old.demo && { privacy: null }) } : TK.cleanBird({ nr: TK.store.nextNr(), ageClass: 'unbekannt' });
     let { meds } = b;
     let photo; // siehe store.saveBird
     let photoURL = old && TK.store.photoURL(old, 'full');
@@ -173,6 +174,7 @@
 
     el.innerHTML = h`<form class="wrap form" id="bird-form" novalidate data-status="${b.status}">
       <div class="topbar"><a class="round" href="${old ? `#taube-${b.id}` : `#${TK.home}`}" aria-label="Abbrechen">${icon('x')}</a><h1 class="grow">${old ? `${TK.birdName(b)} bearbeiten` : 'Neue Taube'}</h1></div>
+      ${b.demo && h`<p class="note">Das ist eine Beispieltaube. Wenn du sie speicherst, wird sie eine echte Taube und zählt mit.</p>`}
       <section class="panel photo-panel"><div class="art" id="photo-view"></div>
         <div class="photo-btns"><label class="btn primary cam">${icon('camera')}Foto machen<input type="file" id="f-camera" accept="image/*" capture="environment"></label>
         <label class="btn">${icon('image')}Bild wählen<input type="file" id="f-gallery" accept="image/*"></label>

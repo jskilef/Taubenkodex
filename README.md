@@ -38,7 +38,7 @@ Neue Dateien auch in `sw.js` in die Liste `FILES` eintragen.
 
 Eine Gruppe sieht zusammengezählte Zahlen: Aufnahmen, Belegung, Befunde, Ausgänge und Situationen. Steckbriefe, Namen, Fotos und Orte bleiben auf dem eigenen Gerät.
 
-Übertragen wird pro Taube ein anonymer Datensatz (Aufnahmemonat, Alter, Status, Situation, Pflegedauer, vorgegebene Befund-Tags), damit sich die Statistik filtern lässt. Die App zeigt nur Summen. In sehr kleinen Gruppen lässt sich trotzdem erschließen, von wem eine Zahl stammt.
+Übertragen wird pro Taube ein Datensatz (Aufnahmemonat, Alter, Status, Situation, Pflegedauer, vorgegebene Befund-Tags), damit sich die Statistik filtern lässt. Die App zeigt nur Summen. **Anonym ist das nicht:** Jeder Datensatz kommt unterschrieben auf den Geräten der Mitglieder an. Wer sich technisch auskennt, kann dort in jeder Gruppe nachsehen, von welcher Pflegestelle er stammt.
 
 **Zurückgestellt:** das Teilen einzelner Steckbriefe. Der Code ist noch da und getestet, aber über `TK.FEATURES.steckbriefe` in `js/model.js` abgeschaltet.
 
@@ -61,7 +61,7 @@ Eine Gruppe sieht zusammengezählte Zahlen: Aufnahmen, Belegung, Befunde, Ausgä
 
 ## Privatsphäre
 
-- Jede Taube folgt dem Profil-Standard oder einer eigenen Einstellung: *nur für mich* oder *anonym zur Gruppenstatistik*. Voreingestellt ist *nur für mich*. Beim Gründen und Beitreten fragt die App einmal nach.
+- Jede Taube folgt dem Profil-Standard oder einer eigenen Einstellung: *nur für mich* oder *Zahlen für die Gruppenstatistik*. Voreingestellt ist *nur für mich*. Beim Gründen und Beitreten fragt die App einmal nach.
 - Freitexte und selbst angelegte Tags werden nie übertragen, eigene Tags zählen als „Sonstiges“. Die Vorschau im Steckbrief zeigt genau, was von einer Taube in die Statistik eingeht.
 - Fotos verlieren beim Hinzufügen alle Metadaten (EXIF mit Standort, Zeitpunkt und Gerät), noch bevor sie gespeichert werden. Dasselbe gilt für Fotos aus eingespielten Backups. Das Original in der Galerie bleibt unverändert.
 - „Alle Daten löschen“ fragt bei Gruppen nach: *Austreten* zieht die eigenen Zahlen auch bei den anderen zurück. *Mitglied bleiben* ist für den Umzug per Backup gedacht, weil altes und neues Gerät denselben Schlüssel haben.
@@ -107,14 +107,16 @@ Die Anbindungen sind bisher nur gegen nachgebaute Schnittstellen getestet, noch 
 ## Test
 
 ```bash
+npm ci --prefix tests                                    # einmalig
+npm exec --prefix tests playwright install chromium      # einmalig
 node tests/e2e.js
 ```
 
-Fünf Teile laufen gleichzeitig (`allein`, `cloud`, `zahlen`, `stoerung`, `gruppen`), einzeln per Argument. Braucht [Playwright](https://playwright.dev/) mit Chromium.
+Fünf Teile laufen gleichzeitig (`allein`, `cloud`, `zahlen`, `stoerung`, `gruppen`), einzeln per Argument. Die Version von [Playwright](https://playwright.dev/) steht fest in `tests/package.json`. Auf GitHub laufen die Tests bei jedem Push und Pull Request (`.github/workflows/test.yml`), dort wird auch geprüft, ob eine geänderte App eine neue Versionsnummer hat.
 
 ## Version
 
-Die Nummer steht nur in `js/version.js`, was sich geändert hat in `CHANGELOG.md`. Beides bei jeder Änderung an der App anpassen, sonst behalten installierte Apps offline den alten Stand.
+Die Nummer steht nur in `js/version.js`, was sich geändert hat in `CHANGELOG.md`. Beides bei jeder Änderung an der App anpassen: Alle Dateien kommen aus dem Offline-Speicher der jeweiligen Version, ohne neue Nummer sieht niemand die Änderung. Eine neue Version lädt im Hintergrund und gilt ab dem nächsten Öffnen. Beim Entwickeln in den Browser-Werkzeugen unter *Application → Service workers* „Update on reload“ einschalten.
 
 ## Lizenz
 

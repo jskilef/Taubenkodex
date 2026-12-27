@@ -12,7 +12,7 @@
   // ---------- Gruppen ----------
   TK.canManage = (g) => g.status === 'aktiv' && !!TK.groupState(g)?.admins.includes(S.me);
   const plural = (n, one, many) => (n === 1 ? one : `${n} ${many}`);
-  const roleOf = (st, pk) => (st.admins[0] === pk ? 'Gründung' : st.admins.includes(pk) ? 'Admin' : '');
+  const roleOf = (st, pk) => (!st.admins.includes(pk) ? '' : pk === st.founder ? 'Gründung' : 'Admin');
   const clock = (ts) => new Date(ts).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
   const syncLine = (g) => {
     if (!g.auto) return h`<p class="sync">Automatischer Abgleich ist aus.</p>`;
@@ -44,6 +44,7 @@
       ${asks.length > 0 && (admin ? asks.map((a) => h`<div class="ask"><p><b>${a.name}</b> möchte in die Gruppe.${a.known && ' Dieses Gerät wurde schon einmal ausgetragen.'}</p><p class="hint">Nimm nur auf, wen du kennst. Den Namen kann jede Person frei wählen, frag im Zweifel kurz nach.</p>
         <div class="btns"><button class="btn primary" data-act="accept" data-pk="${a.pk}">Aufnehmen</button><button class="btn" data-act="decline" data-pk="${a.pk}">Ablehnen</button></div></div>`)
     : h`<p class="hint">${plural(asks.length, 'Eine Person wartet', 'Personen warten')} auf die Aufnahme durch eine Admin-Person.</p>`)}
+      ${TK.twinCounts(g) && h`<p class="note">Gerade zählen hier die Tauben eines anderen Geräts mit deiner Kennung, vermutlich aus demselben Backup. Es gilt immer das Gerät, auf dem zuletzt etwas geändert wurde. Nutze Gruppen am besten nur auf einem. <button class="link" data-act="claim">Dieses Gerät zählen</button></p>`}
       ${TK.groupSummary(g.id)}
       <button class="btn primary" data-act="invite">${icon('plus')}Jemanden einladen</button>
       <h3>${plural(people.length, '1 Pflegestelle', 'Pflegestellen')}</h3><ul class="people">${people.map(([pk, first]) => {
@@ -68,8 +69,8 @@
       ${S.groups.map((g, i) => groupPanel(g, folders[i]))}
       <div class="btns"><button class="btn ${!S.groups.length && 'primary'}" data-act="new-group">${icon('plus')}Gruppe gründen</button><button class="btn" data-act="join-group">${icon('group')}Einladung annehmen</button></div>
       <section class="panel"><header><h2>Was du teilst</h2><a class="btn small" href="#privatsphaere">Ändern</a></header>
-        <ul class="share-sum">${TK.FEATURES.steckbriefe && h`<li>${icon('group')}<b>${full.length}</b> mit Steckbrief</li>`}<li>${icon('chart')}<b>${anon.length}</b> anonym in der Statistik</li><li>${icon('lock')}<b>${hidden}</b> privat</li></ul>
-        <p class="hint">Gilt für alle deine Gruppen. Namen, Fotos und Fundorte bleiben auf deinem Gerät. Beispieltauben zählen nicht mit.</p></section>`);
+        <ul class="share-sum">${TK.FEATURES.steckbriefe && h`<li>${icon('group')}<b>${full.length}</b> mit Steckbrief</li>`}<li>${icon('chart')}<b>${anon.length}</b> in der Gruppenstatistik</li><li>${icon('lock')}<b>${hidden}</b> privat</li></ul>
+        <p class="hint">Gilt für alle deine Gruppen. Namen, Fotos und Fundorte deiner Tauben bleiben auf deinem Gerät. Beispieltauben zählen nicht mit.</p></section>`);
     TK.$$('[data-group]', el).forEach((p) => { if (opened.includes(p.dataset.group)) p.querySelector('details')?.setAttribute('open', ''); });
     TK.$$('[data-auto]', el).forEach((x) => x.addEventListener('change', () => run(async () => { await TK.updateGroup(group(x).id, { auto: x.checked }); x.blur(); TK.render(); })));
   };
@@ -78,7 +79,7 @@
   // In der ersten Gruppe ist Mitzählen vorausgewählt, danach gilt die bisherige Wahl.
   const suggested = () => (!S.groups.length && S.settings.privacy.level === 'privat' ? 'statistik' : S.settings.privacy.level);
   const setupFields = () => h`<label class="field">Name deiner Pflegestelle (sieht die Gruppe)<input id="g-me" name="me" maxlength="60" value="${S.settings.memberName}" placeholder="Ein Spitzname genügt"></label>
-    <fieldset><legend>Was darf die Gruppe von deinen Tauben wissen?</legend><div class="levels">${[...(TK.FEATURES.steckbriefe ? [['gruppe', 'Steckbriefe', 'Mit Stadtteil, aber ohne genaue Fundstelle']] : []), ['statistik', 'Anonyme Zahlen', 'Aufnahmen, Befunde und Ausgänge für die gemeinsame Statistik, ohne Namen, Fotos und Orte'], ['privat', 'Vorerst nichts', 'Du siehst nur die Zahlen der anderen']].map(([k, l, t]) => h`<label class="level"><input type="radio" name="level" value="${k}" ${k === suggested() && TK.raw('checked')}><span><b>${l}</b><small>${t}</small></span></label>`)}</div></fieldset>
+    <fieldset><legend>Was darf die Gruppe von deinen Tauben wissen?</legend><div class="levels">${[...(TK.FEATURES.steckbriefe ? [['gruppe', 'Steckbriefe', 'Mit Stadtteil, aber ohne genaue Fundstelle']] : []), ['statistik', 'Zahlen ohne Namen', 'Aufnahmen, Befunde und Ausgänge für die gemeinsame Statistik, ohne Namen, Fotos und Orte der Tauben. Angezeigt werden nur Summen, technisch bleibt erkennbar, was von dir kommt'], ['privat', 'Vorerst nichts', 'Du siehst nur die Zahlen der anderen']].map(([k, l, t]) => h`<label class="level"><input type="radio" name="level" value="${k}" ${k === suggested() && TK.raw('checked')}><span><b>${l}</b><small>${t}</small></span></label>`)}</div></fieldset>
     <p class="hint">Lässt sich jederzeit ändern, auch für einzelne Tauben. Der Abgleich läuft Ende-zu-Ende-verschlüsselt über öffentliche Server, die nichts davon lesen können.</p>`;
   const saveSetup = async (fd) => {
     const memberName = TK.str(fd.get('me'), 60);
@@ -162,20 +163,25 @@
       title: 'Backup einspielen', submit: 'Einspielen',
       body: h`<p>${n === 1 ? '1 Taube' : `${n} Tauben`}, gesichert am ${TK.fmtTime(Number(data.createdAt) || 0)}.</p>
         <div class="levels"><label class="level"><input type="radio" name="mode" value="merge" checked><span><b>Zusammenführen</b><small>Vorhandenes bleibt. Bei derselben Taube gilt der neuere Stand. Gruppen kommen nicht mit.</small></span></label>
-        <label class="level"><input type="radio" name="mode" value="replace"><span><b>Alles ersetzen</b><small>Löscht zuerst die ${S.birds.length} Tauben auf diesem Gerät. Bringt auch deine Gruppen mit, zum Beispiel aufs neue Handy.</small></span></label></div>`,
+        <label class="level"><input type="radio" name="mode" value="replace"><span><b>Alles ersetzen</b><small>Löscht zuerst die ${S.birds.length} Tauben auf diesem Gerät. Bringt auch deine Gruppen mit, zum Beispiel aufs neue Handy. Das alte Gerät sollte danach nicht mehr in den Gruppen mitmachen.</small></span></label></div>`,
       onSubmit: (fd) => { mode = fd.get('mode'); },
     });
     if (!ok) return;
     TK.toast('Backup wird eingespielt, bitte die App offen lassen');
     const done = await TK.restoreBackup(data, mode);
     if (data.missing) TK.toast(`Übernommen, aber ${data.missing === 1 ? 'ein Foto fehlt' : `${data.missing} Fotos fehlen`}. ${TK.FEATURES.autoBackup ? 'Bei automatischen Backups liegen Fotos einzeln daneben.' : 'Vielleicht wurde die Datei nur teilweise übertragen.'}`, true);
-    else TK.toast(done ? `${done === 1 ? '1 Taube' : `${done} Tauben`} übernommen` : 'Alles war schon auf dem neuesten Stand');
+    else TK.toast(done ? `${done === 1 ? '1 Taube' : `${done} Tauben`} übernommen${data.renumbered ? `, ${data.renumbered} mit neuer Nummer, weil die alte schon vergeben war` : ''}` : 'Alles war schon auf dem neuesten Stand');
     TK.render();
   };
 
   const onlyAdmin = (g) => { const st = TK.groupState(g); return st?.admins.length === 1 && st.admins[0] === S.me && st.members.size > 1; };
   // Zieht die eigenen Zahlen zurück und meldet ab. false, wenn gerade kein Server erreichbar ist
-  const withdraw = async (g) => { const bye = await TK.sayGoodbye(g.id); return !bye.length || TK.sync.farewell(g, bye); };
+  const withdraw = async (g) => {
+    const bye = await TK.sayGoodbye(g.id);
+    const ok = !bye.length || await TK.sync.farewell(g, bye);
+    if (!ok) TK.stay(g.id);
+    return ok;
+  };
 
   Object.assign(TK.actions, {
     'new-group': async () => {
@@ -214,6 +220,7 @@
       TK.render();
     }),
     decline: (el) => run(async () => { await TK.declineAsk(group(el).id, el.dataset.pk); TK.render(); }),
+    claim: (el) => run(async () => { await TK.claimGroup(group(el).id); TK.toast('Jetzt zählen die Tauben auf diesem Gerät'); TK.render(); }),
     'demo-member': (el) => run(async () => { await TK.demoMember(group(el).id); TK.render(); }),
     'rename-group': async (el) => {
       const g = group(el);

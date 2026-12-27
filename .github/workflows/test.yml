@@ -1,0 +1,29 @@
+name: Test
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: Geänderte App braucht eine neue Versionsnummer
+        env:
+          # Vergleich mit main, auf main selbst mit dem Stand vor dem Push
+          BASE: ${{ github.ref == 'refs/heads/main' && github.event.before || 'origin/main' }}
+        run: node tests/version-check.js "$BASE"
+      - run: npm ci --prefix tests
+      - run: npm exec --prefix tests -- playwright install --with-deps --only-shell chromium
+      - run: node tests/e2e.js

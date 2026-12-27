@@ -32,8 +32,10 @@
     }
     return new Promise((resolve, reject) => {
       const t = db.transaction([...new Set(ops.map((o) => o[0]))], 'readwrite');
+      const photos = ops.some((o) => o[0] === 'photos' && o[1] === 'put');
       const fail = () => reject(t.error?.name === 'QuotaExceededError'
         ? new Error('Der Speicher dieses Browsers ist voll. Bitte ein Backup sichern und Platz schaffen.')
+        : photos ? new Error('Das Foto lässt sich nicht speichern. Im privaten Modus erlauben manche Browser das nicht. Ohne Foto klappt es.')
         : new Error(`Speichern fehlgeschlagen${t.error ? `: ${t.error.message}` : ''}`));
       t.oncomplete = () => resolve();
       t.onabort = fail;
@@ -45,7 +47,7 @@
     });
   };
 
-  const DEFAULTS = () => ({ k: 'settings', sk: TK.newSecret(), memberName: '', privacy: TK.cleanPrivacy(null), remindDays: 14, lastBackup: 0, driveClientId: '', seeded: false });
+  const DEFAULTS = () => ({ k: 'settings', sk: TK.newSecret(), memberName: '', privacy: TK.cleanPrivacy(null), remindDays: 14, lastBackup: 0, driveClientId: '', seeded: false, since: 0 });
   const cleanSettings = (s) => {
     const d = DEFAULTS();
     return {
@@ -57,6 +59,7 @@
       lastBackup: Number(s?.lastBackup) || 0,
       driveClientId: TK.str(s?.driveClientId, 200),
       seeded: s?.seeded === true,
+      since: Number(s?.since) || 0, // seit wann dieses Gerät den Schlüssel aus einem Backup benutzt
     };
   };
   const cleanPackage = (p) => {

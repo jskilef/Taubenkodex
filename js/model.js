@@ -1,7 +1,7 @@
 // Datenmodell: Stammlisten, Normalisierung, Privatsphäre-Filter und Auswertung (ohne DOM).
 {
   // Zurückgestellt:
-  // steckbriefe: einzelne Steckbriefe in der Gruppe teilen. Solange aus, gehen nur anonyme Zahlen in die Gruppe.
+  // steckbriefe: einzelne Steckbriefe in der Gruppe teilen. Solange aus, gehen nur Zahlen in die Gruppe.
   // autoBackup: automatisches Backup in Cloud oder Ordner (cloud.js, autobackup.js).
   TK.FEATURES = { steckbriefe: false, autoBackup: false };
   TK.STATUS = {
@@ -23,10 +23,10 @@
   TK.TAGS = ['Anflugtrauma', 'Trichomonaden', 'PMV', 'Verschnürung', 'Abgemagert', 'Flügelverletzung', 'Beinverletzung',
     'Beutegreifer', 'Kokzidien', 'Würmer', 'Salmonellen', 'Pilzinfektion', 'Vergiftung', 'Verwaist'];
 
-  // Stufen: nur für mich · nur anonyme Statistik · Steckbrief für die Gruppe
+  // Stufen: nur für mich · nur Zahlen für die Statistik · Steckbrief für die Gruppe
   TK.LEVELS = {
     privat: { label: 'Nur für mich', hint: 'Bleibt vollständig auf diesem Gerät.', icon: 'lock' },
-    statistik: { label: 'Anonym zur Gruppenstatistik', hint: 'Ohne Name, Foto und Ort. Nur Aufnahmemonat, Alter, Status, Situation, Pflegedauer und Befund-Tags.', icon: 'chart' },
+    statistik: { label: 'Zahlen für die Gruppenstatistik', hint: 'Aufnahmemonat, Alter, Status, Situation, Pflegedauer und Befund-Tags, ohne Name, Foto und Ort. Die App zeigt nur Summen. Technisch bleibt in der Gruppe erkennbar, dass die Einträge von deiner Pflegestelle kommen.', icon: 'chart' },
     gruppe: { label: 'In meiner Gruppe sichtbar', hint: 'Steckbrief mit den Feldern, die du unten freigibst.', icon: 'group' },
   };
   if (!TK.FEATURES.steckbriefe) delete TK.LEVELS.gruppe;
@@ -48,7 +48,7 @@
   TK.str = str;
 
   TK.cleanPrivacy = (p) => ({
-    // Früher freigegebene Steckbriefe zählen bei abgeschalteter Funktion nur noch anonym
+    // Früher freigegebene Steckbriefe zählen bei abgeschalteter Funktion nur noch in der Statistik
     level: p?.level === 'gruppe' && !TK.FEATURES.steckbriefe ? 'statistik' : oneOf(p?.level, TK.LEVELS, TK.DEFAULT_PRIVACY.level),
     ort: oneOf(p?.ort, TK.PLACES, TK.DEFAULT_PRIVACY.ort),
     felder: Object.fromEntries(Object.keys(TK.SHARE_FIELDS).map((k) =>
@@ -121,6 +121,7 @@
     if (f.todesgrund) o.deathReason = b.deathReason;
     return o;
   };
+  // Ohne Name, Foto und Ort, aber nicht anonym: Der Umschlag trägt die Unterschrift der Pflegestelle.
   // Nur vorgegebene Tags: selbst angelegte könnten Namen oder Orte enthalten.
   TK.anonView = (b) => ({
     month: b.intakeDate.slice(0, 7), status: b.status, situation: b.situation, ageClass: b.ageClass,
