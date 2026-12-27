@@ -99,7 +99,7 @@ if (PART) (async () => {
     assert.equal(await a.locator('.card').count(), 1); assert.match(await a.textContent('.hero'), /1 Taube in Pflege, 1 mit laufender Behandlung/);
     assert.equal(await a.locator('.status-row').count(), 0);
     await go(a, 'kodex'); assert.equal(await a.locator('.card').count(), 3);
-    assert.doesNotMatch(await a.textContent('.status-row'), /Verstorben/);
+    assert.match(await a.textContent('.status-row'), /Entlassen[\s\S]*Haustaube[\s\S]*Verstorben/);
     await a.click('.card:has-text("Frieda")'); await a.waitForSelector('.portrait');
     assert.equal(await a.locator('#nav [aria-current]').getAttribute('data-nav'), 'kodex');
     await a.click('.topbar a'); await a.waitForSelector('.status-row');
@@ -192,7 +192,7 @@ if (PART) (async () => {
     await a.fill('#q', 'hafen'); assert.equal(await a.locator('.card').count(), 1);
     await a.fill('#q', '#001'); assert.equal(await a.locator('.card').count(), 1);
     await a.fill('#q', '');
-    await a.click('#filter-btn'); await a.selectOption('#f-status', 'verstorben'); await sheet(a, 'Anwenden'); await gone(a); assert.equal(await a.locator('#results > .chips').innerText(), 'Verstorben'); assert.equal(await a.locator('.card').count(), 1);
+    await a.click('[data-act=status][data-key=verstorben]'); assert.equal(await a.locator('.card').count(), 1);
     await a.click('[data-act=status][data-key=""]');
     await a.click('#filter-btn'); await a.locator('dialog .chip', { hasText: 'Trichomonaden' }).click(); await sheet(a, 'Anwenden'); await gone(a);
     assert.equal(await a.locator('.card').count(), 1);

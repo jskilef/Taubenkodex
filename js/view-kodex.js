@@ -27,7 +27,6 @@
     </div></a>`;
 
   const active = () => [
-    f.status === 'verstorben' && ['status', TK.STATUS.verstorben.label],
     f.age && ['age', TK.AGES[f.age]], ...f.tags.map((t) => [`tag:${t}`, t]),
     f.from && ['from', `ab ${TK.fmt(f.from)}`], f.to && ['to', `bis ${TK.fmt(f.to)}`],
   ].filter(Boolean);
@@ -60,7 +59,7 @@
           ${home === 'pflege' && h`<p>${n('pflege') === 1 ? '1 Taube' : `${n('pflege')} Tauben`} in Pflege${treated > 0 && `, ${treated} mit laufender Behandlung`}</p>`}</div></div>
         ${home === 'kodex' && h`<div class="status-row" role="group" aria-label="Nach Status filtern">
           <button data-act="status" data-key=""><b>${S.birds.length}</b>Alle</button>
-          ${['pflege', 'entlassen', 'haustaube'].map((k) => h`<button data-act="status" data-key="${k}"><b><i class="led s-${k}"></i>${n(k)}</b>${TK.STATUS[k].label}</button>`)}
+          ${Object.keys(TK.STATUS).map((k) => h`<button data-act="status" data-key="${k}"><b><i class="led s-${k}"></i>${n(k)}</b>${TK.STATUS[k].label}</button>`)}
         </div>`}</div></header>
       <div class="wrap">
         <div class="searchbar"><label class="search">${icon('search')}<span class="sr">Suche</span><input id="q" type="search" placeholder="Name, Nummer, Ort, Befund" value="${f.q}" autocomplete="off"></label>
@@ -92,13 +91,11 @@
     },
     filter: () => {
       const used = new Map();
-      const inKodex = TK.home === 'kodex';
       pool().forEach((b) => b.tags.forEach((t) => used.set(t, (used.get(t) || 0) + 1)));
       const y = TK.today().slice(0, 4);
       TK.sheet({
         title: 'Filter und Sortierung', submit: 'Anwenden',
         body: h`<label class="field">Sortieren nach<select id="f-sort" name="sort">${[['neu', 'Neueste Aufnahme'], ['nr', 'Nummer'], ['name', 'Name'], ['dauer', 'Längste Pflegedauer']].map(([k, l]) => h`<option value="${k}" ${f.sort === k && TK.raw('selected')}>${l}</option>`)}</select></label>
-          ${inKodex && h`<label class="field">Status<select id="f-status" name="status"><option value="">Alle</option>${Object.entries(TK.STATUS).map(([k, s]) => h`<option value="${k}" ${f.status === k && TK.raw('selected')}>${s.label}</option>`)}</select></label>`}
           <label class="field">Alter<select id="f-age" name="age"><option value="">Alle Altersstufen</option>${Object.entries(TK.AGES).map(([k, l]) => h`<option value="${k}" ${f.age === k && TK.raw('selected')}>${l}</option>`)}</select></label>
           ${used.size > 0 && h`<fieldset><legend>Erkrankungen und Befunde</legend><div class="chips">${[...used].sort((a, b) => b[1] - a[1]).map(([t, c]) => h`<label class="chip"><input type="checkbox" name="tags" value="${t}" ${f.tags.includes(t) && TK.raw('checked')}>${t} (${c})</label>`)}</div></fieldset>`}
           <fieldset><legend>Aufgenommen im Zeitraum</legend><div class="chips">${[['30 Tage', TK.daysAgo(30), ''], ['Dieses Jahr', `${y}-01-01`, ''], ['Letztes Jahr', `${y - 1}-01-01`, `${y - 1}-12-31`], ['Beliebig', '', '']].map(([l, a, b]) => h`<button type="button" class="chip" data-from="${a}" data-to="${b}">${l}</button>`)}</div>
@@ -110,7 +107,7 @@
         onSubmit: (fd) => {
           const from = fd.get('from'); const to = fd.get('to');
           if (from && to && from > to) return 'Das Enddatum liegt vor dem Startdatum.';
-          Object.assign(f, { sort: fd.get('sort'), status: fd.get('status') || '', age: fd.get('age'), tags: fd.getAll('tags'), from, to });
+          Object.assign(f, { sort: fd.get('sort'), age: fd.get('age'), tags: fd.getAll('tags'), from, to });
           results();
         },
       });

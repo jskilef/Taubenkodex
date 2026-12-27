@@ -54,7 +54,7 @@
       <div class="portrait"><div class="art">${TK.portrait(b, 'full')}<span class="nr">${TK.nr(b.nr)}</span></div>
         <div class="title"><h1>${TK.birdName(b)}</h1>${TK.badge(b.status)}</div>
         <div class="quick">${b.status === 'pflege'
-    ? h`<button class="btn" data-act="finish" data-to="entlassen">${icon('wing')}Entlassen</button><button class="btn" data-act="finish" data-to="haustaube">${icon('heart')}Haustaube</button><button class="btn" data-act="finish" data-to="verstorben">${icon('flower')}Verstorben</button>`
+    ? h`<button class="btn" data-act="finish" data-to="entlassen">${icon('wing')}Entlassen</button><button class="btn" data-act="finish" data-to="verstorben">${icon('flower')}Verstorben</button><button class="btn" data-act="finish" data-to="haustaube">${icon('heart')}Haustaube</button>`
     : h`<button class="btn" data-act="reopen">${icon('house')}Wieder in Pflege</button>${b.status === 'haustaube' && h`<button class="btn" data-act="finish" data-to="verstorben">${icon('flower')}Verstorben</button>`}`}
           <a class="btn primary" href="#bearbeiten-${b.id}">${icon('edit')}Bearbeiten</a></div></div>
       <div class="facts">${TK.sheetBody(b, true)}
