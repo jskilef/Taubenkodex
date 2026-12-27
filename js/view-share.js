@@ -2,8 +2,10 @@
 {
   const { h, $, icon } = TK;
   const S = TK.state;
+  const REPO = 'https://github.com/jskilef/Taubenkodex';
   const TABS = { gruppen: 'Gruppen', privatsphaere: 'Privatsphäre', backup: 'Backup' };
-  const frame = (tab, body) => h`<div class="wrap narrow"><nav class="tabs" aria-label="Gruppen, Privatsphäre und Backup">${Object.entries(TABS).map(([k, l]) => h`<a href="#${k}" ${k === tab && TK.raw('aria-current="page"')}>${l}</a>`)}</nav>${body}</div>`;
+  const frame = (tab, body) => h`<div class="wrap narrow"><nav class="tabs" aria-label="Gruppen, Privatsphäre und Backup">${Object.entries(TABS).map(([k, l]) => h`<a href="#${k}" ${k === tab && TK.raw('aria-current="page"')}>${l}</a>`)}</nav>${body}
+    <footer class="about">Taubenkodex ${TK_VERSION} · <a href="${REPO}/blob/HEAD/CHANGELOG.md" target="_blank" rel="noopener">Neuerungen</a> · <a href="${REPO}" target="_blank" rel="noopener">Quellcode</a> · <a href="${REPO}/blob/HEAD/LICENSE" target="_blank" rel="noopener">Freie Software (AGPL)</a></footer></div>`;
   const run = async (fn) => { try { await fn(); } catch (e) { if (e.name !== 'AbortError') TK.toast(e.message || 'Das hat nicht geklappt.', true); } };
   const group = (el) => S.groups.find((g) => g.id === el.closest('[data-group]').dataset.group);
 

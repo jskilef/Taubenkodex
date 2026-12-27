@@ -274,6 +274,13 @@ if (PART) (async () => {
     assert.equal(r.ok[0], r.same); assert.equal(r.kaputt, null);
   });
 
+  await step('Versionsnummer stimmt überall', async () => {
+    const v = await a.evaluate(() => TK_VERSION);
+    assert.equal(/^## (\S+)/m.exec(fs.readFileSync(path.join(ROOT, 'CHANGELOG.md'), 'utf8'))[1], v);
+    await go(a, 'backup'); assert((await a.textContent('.about')).includes(`Taubenkodex ${v}`));
+    await a.evaluate(() => navigator.serviceWorker.ready); assert.deepEqual(await a.evaluate(() => caches.keys()), [`taubenkodex-${v}`]);
+  });
+
   await step('Offline nutzbar über Service Worker', async () => {
     await a.evaluate(() => navigator.serviceWorker.ready); await a.waitForTimeout(500);
     await a.context().setOffline(true); await go(a, 'kodex'); await a.reload(); await a.waitForSelector('.card'); assert.equal(await a.locator('.card').count(), 4);

@@ -23,6 +23,7 @@ Die Startseite „In Pflege“ zeigt nur die Tauben, die gerade da sind. Der „
 | `js/store.js` | IndexedDB, Einstellungen, Beispieltauben |
 | `js/groups.js` | Gruppen: signierte Mitgliederliste, Admin-Rechte, Schlüsselwechsel |
 | `js/relay.js` | Automatischer Abgleich über Nostr-Relays |
+| `js/version.js` | Versionsnummer |
 | `js/vault.js` | Backup-Dateien, Verschlüsselung, Gruppendateien, Ordner |
 | `js/config.js` | Kennungen für die Cloud-Anbieter |
 | `js/cloud.js` | Anmeldung und Dateizugriff bei Dropbox, Google Drive, OneDrive, Ordner |
@@ -108,4 +109,16 @@ node tests/e2e.js
 
 Vier Teile laufen gleichzeitig (`allein`, `cloud`, `zahlen`, `gruppen`), einzeln per Argument. Braucht [Playwright](https://playwright.dev/) mit Chromium.
 
-Die App ersetzt keine tierärztliche Beratung. Schrift: Rubik, SIL Open Font License (`fonts/OFL.txt`).
+## Version
+
+Die Nummer steht nur in `js/version.js`, was sich geändert hat in `CHANGELOG.md`. Beides bei jeder Änderung an der App anpassen, sonst behalten installierte Apps offline den alten Stand.
+
+## Lizenz
+
+Copyright (C) 2026 jskilef
+
+Freie Software unter der GNU Affero General Public License, Version 3 oder später (`AGPL-3.0-or-later`, siehe `LICENSE`): Alle dürfen den Taubenkodex kostenlos nutzen, weitergeben und verändern. Wer eine veränderte Fassung weitergibt oder online anbietet, muss deren Quellcode unter derselben Lizenz offenlegen. Es gibt keine Gewährleistung.
+
+Mitgeliefert unter eigenen Lizenzen: `@noble/curves` und `qrcode-generator` (MIT, siehe `vendor/`), Schrift Rubik (SIL Open Font License, `fonts/OFL.txt`).
+
+Die App ersetzt keine tierärztliche Beratung.

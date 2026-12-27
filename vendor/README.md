@@ -11,4 +11,4 @@
   ```
 
   `npx esbuild e.js --bundle --format=iife --global-name=noble --target=es2020`
-- `qrcode.js`: `qrcode-generator` 1.4.4 von Kazuhiko Arase, MIT-Lizenz, unverändert.
+- `qrcode.js`: `qrcode-generator` 1.4.4 von Kazuhiko Arase, MIT-Lizenz (`LICENSE-qrcode`), unverändert.
