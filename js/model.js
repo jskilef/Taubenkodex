@@ -107,6 +107,41 @@
   };
   const cleanVaccines = (v) => (Array.isArray(v) ? v : []).map(TK.cleanVaccine).filter(Boolean).sort((a, b) => a.date.localeCompare(b.date)).slice(-500);
 
+  // --- Dateien / Dokumente (z. B. Laborbefunde, Rechnungen): bleiben auf dem Gerät und im eigenen Backup ---
+  TK.DOC_KINDS = { befund: 'Laborbefund', rechnung: 'Rechnung', roentgen: 'Röntgen / Bild', arztbrief: 'Arztbrief', sonstiges: 'Sonstiges' };
+  TK.FILE_MAX_BYTES = 15 * 1024 * 1024;
+  TK.FILE_TYPES = {
+    'application/pdf': { ext: 'pdf', label: 'PDF' },
+    'image/jpeg': { ext: 'jpg', label: 'Bild' },
+    'image/png': { ext: 'png', label: 'Bild' },
+    'image/webp': { ext: 'webp', label: 'Bild' },
+    'text/plain': { ext: 'txt', label: 'Text' },
+  };
+  TK.fileType = (file) => {
+    if (file?.type && Object.hasOwn(TK.FILE_TYPES, file.type)) return file.type;
+    const ext = /\.([a-z0-9]+)$/i.exec(file?.name || '')?.[1]?.toLowerCase() || '';
+    return { pdf: 'application/pdf', jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', txt: 'text/plain' }[ext] || '';
+  };
+  TK.cleanFileName = (name) => str(String(name || '').replace(/[\x00-\x1f\x7f/\\]+/g, ' ').replace(/\s+/g, ' '), 160);
+  TK.cleanFile = (f) => {
+    const name = TK.cleanFileName(f?.name);
+    const type = oneOf(f?.type, TK.FILE_TYPES, '');
+    const size = Math.trunc(Number(f?.size));
+    if (!name || !type || !(size > 0 && size <= TK.FILE_MAX_BYTES)) return null;
+    return {
+      id: id(f?.id), name, type, size,
+      kind: oneOf(f?.kind, TK.DOC_KINDS, 'sonstiges'),
+      date: date(f?.date) || TK.today(),
+      notes: str(f?.notes, 1000),
+      addedAt: ts(f?.addedAt) || Date.now(),
+    };
+  };
+  const cleanFiles = (v) => {
+    const seen = new Set();
+    return (Array.isArray(v) ? v : []).map(TK.cleanFile).filter((f) => f && !seen.has(f.id) && seen.add(f.id))
+      .sort((a, b) => a.date.localeCompare(b.date) || a.addedAt - b.addedAt).slice(-200);
+  };
+
   // --- Tagebuch: Gewicht, Fütterung, Kot und Zustand ---
   TK.FEEDING = { selbst: 'Frisst selbst', hand: 'Handfütterung', sonde: 'Kropfsonde', nichts: 'Frisst nicht' };
   TK.DROPPINGS = { normal: 'Normal geformt', breiig: 'Breiig', waessrig: 'Wässrig', gruen: 'Grünlich', gelb: 'Gelblich', schleimig: 'Schleimig', blutig: 'Blutig', unverdaut: 'Unverdaute Körner', keiner: 'Kein Kot' };
@@ -145,6 +180,7 @@
       findings: str(b.findings, 5000),
       meds: list(b.meds, 200).map(TK.cleanMed).filter((m) => m.name),
       vaccines: cleanVaccines(b.vaccines),
+      files: cleanFiles(b.files),
       diary: cleanDiary(b.diary),
       traits: str(b.traits, 2000), character: str(b.character, 2000), ring: str(b.ring, 60), notes: str(b.notes, 5000),
       releaseDate: status === 'entlassen' ? date(b.releaseDate) : '',
@@ -271,7 +307,8 @@
       if (!q) return true;
       return [TK.nr(b.nr), String(b.nr), b.name, b.area, b.exact, b.findings, b.ring, b.traits, b.character, b.notes,
         b.releasePlace, b.homePlace, b.ageEst, TK.AGES[b.ageClass], TK.STATUS[b.status].label, TK.situation(b), ...b.tags,
-        ...b.meds.map((m) => m.name), ...(b.vaccines || []).flatMap((v) => [v.against, v.product])]
+        ...b.meds.map((m) => m.name), ...(b.vaccines || []).flatMap((v) => [v.against, v.product]),
+        ...(b.files || []).flatMap((x) => [x.name, TK.DOC_KINDS[x.kind] || '', x.notes])]
         .some((s) => s.toLowerCase().includes(q));
     });
     const by = {

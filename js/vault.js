@@ -26,14 +26,16 @@
   const slug = (s) => s.toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'pflegestelle';
 
   // --- Vollständiges Backup ---
-  // Erste Zeile: Daten. Danach je Zeile ein Foto, photoFiles nennt die Zeile. So hängt die Größe nicht an der
-  // Höchstlänge eines Textes im Browser (rund 512 MB), und es liegt nie alles zugleich im Arbeitsspeicher.
+  // Erste Zeile: Daten. Danach je Zeile ein Foto oder eine angehängte Datei, photoFiles/docFiles nennen die Zeile.
+  // So hängt die Größe nicht an der Höchstlänge eines Textes im Browser, und es liegt nie alles zugleich im Arbeitsspeicher.
   TK.makeBackup = async (pass) => {
     const lock = pass ? await TK.makeLock(pass) : null;
     const { birds } = S;
     const photoFiles = {};
+    const docFiles = {};
     const lines = [];
     let last = null;
+    let lastDoc = null;
     for (const id of new Set(birds.map((b) => b.photoId).filter(Boolean))) {
       const p = await TK.store.get('photos', id);
       if (!p) continue;
@@ -41,12 +43,22 @@
       photoFiles[id] = lines.length;
       last = { id, size: p.full.size };
     }
-    const data = new Blob([await TK.dataText({ birds, photoFiles }, lock), ...lines], { type: 'application/json' });
+    for (const id of new Set(birds.flatMap((b) => (b.files || []).map((f) => f.id)))) {
+      const d = await TK.store.get('files', id);
+      if (!d?.blob) continue;
+      lines.push(new Blob(['\n', await TK.docText(d, lock)]));
+      docFiles[id] = lines.length;
+      lastDoc = { id, size: d.blob.size };
+    }
+    const parts = { birds, photoFiles, ...(Object.keys(docFiles).length && { docFiles }) };
+    const data = new Blob([await TK.dataText(parts, lock), ...lines], { type: 'application/json' });
     // Gegenprobe: Als gesichert gilt nur, was sich auch wieder öffnen lässt.
     let ok = false;
     try {
       const o = await TK.openBackup(await TK.readFile(data), lock);
-      ok = o.birds.length === birds.length && (!last || (TK.dataURLToBlob((await photoOf(o, last.id))?.full)?.size || 0) === last.size);
+      ok = o.birds.length === birds.length
+        && (!last || (TK.dataURLToBlob((await photoOf(o, last.id))?.full)?.size || 0) === last.size)
+        && (!lastDoc || (await docBlobOf(o, lastDoc.id))?.size === lastDoc.size);
     } catch (e) { console.warn('Gegenprobe:', e.message); }
     if (!ok) throw new Error('Das Backup ist unvollständig und wurde nicht gespeichert. Bitte noch einmal versuchen.');
     return { name: `taubenkodex-backup-${stamp()}.json`, data };
@@ -67,6 +79,7 @@
     return wrap('backup', { createdAt: Date.now(), ...parts, settings, groups: S.groups, events: await TK.store.all('events') }, lock, 'backup');
   };
   TK.photoText = async (p, lock) => wrap('foto', { id: p.id, full: await TK.blobToDataURL(p.full), thumb: await TK.blobToDataURL(p.thumb) }, lock, `foto:${p.id}`);
+  TK.docText = async (d, lock) => wrap('datei', { id: d.id, type: d.blob.type, data: TK.toB64(new Uint8Array(await d.blob.arrayBuffer())) }, lock, `datei:${d.id}`);
 
   const parse = (text) => { try { return JSON.parse(text); } catch { return null; } };
   const check = (o) => {
@@ -75,7 +88,7 @@
     return o;
   };
   TK.parseFile = (text) => check(parse(text));
-  // Liest nur die erste Zeile ganz ein, Fotos erst bei Bedarf. Dateien bis 0.9.0 bestehen aus einer einzigen Zeile.
+  // Liest nur die erste Zeile ganz ein, Fotos und Dateien erst bei Bedarf. Dateien bis 0.9.0 bestehen aus einer einzigen Zeile.
   TK.readFile = async (file) => {
     const STEP = 4 << 20;
     const lines = [];
@@ -110,6 +123,25 @@
       return p?.enc ? null : p;
     } catch { return null; }
   };
+  const docOf = async (o, id) => {
+    if (Object.hasOwn(o.files || {}, id)) return o.files[id];
+    const name = Object.hasOwn(o.docFiles || {}, id) ? o.docFiles[id] : null;
+    const text = name && o.fetchPhoto ? await o.fetchPhoto(name) : null;
+    if (!text) return null;
+    try {
+      const d = JSON.parse(text);
+      if (o.key) return d?.enc ? await unseal(o.key, d, `datei:${id}`) : null;
+      return d?.enc ? null : d;
+    } catch { return null; }
+  };
+  const docBlobOf = async (o, id) => {
+    const d = await docOf(o, id);
+    if (!d || typeof d.data !== 'string' || !Object.hasOwn(TK.FILE_TYPES, d.type)) return null;
+    try {
+      const bytes = TK.fromB64(d.data);
+      return bytes.length ? new Blob([bytes], { type: d.type }) : null;
+    } catch { return null; }
+  };
   // Vergibt beim Zusammenführen doppelte Nummern neu: Vorhandenes behält seine, nur Beispieltauben machen Platz.
   // Gibt die Beispieltauben zurück, die dadurch eine andere Nummer haben.
   const settleNumbers = (o, incoming) => {
@@ -136,9 +168,10 @@
   TK.restoreBackup = async (o, mode) => {
     if (!Array.isArray(o.birds)) throw new Error('Das Backup enthält keine Tauben.');
     const ops = [];
-    if (mode === 'replace') for (const s of ['birds', 'photos', 'groups', 'events']) ops.push([s, 'clear']);
+    if (mode === 'replace') for (const s of ['birds', 'photos', 'files', 'groups', 'events']) ops.push([s, 'clear']);
     let n = 0;
     o.missing = 0;
+    o.missingFiles = 0;
     o.renumbered = 0;
     const seen = new Set();
     const todo = [];
@@ -164,6 +197,23 @@
         b.photoId = full ? TK.uuid() : null;
         if (full) ops.push(['photos', 'put', { id: b.photoId, full, thumb: await TK.cleanPhoto(TK.dataURLToBlob(p.thumb), 480) || full }]);
       }
+      const mineById = new Map((mine?.files || []).map((f) => [f.id, f]));
+      const keepMine = new Set();
+      const keptFiles = [];
+      for (const f of b.files || []) {
+        const rawBlob = await docBlobOf(o, f.id);
+        const clean = rawBlob && await TK.cleanDocBlob(rawBlob, f.type);
+        if (!clean) {
+          o.missingFiles++;
+          if (mineById.has(f.id)) { keepMine.add(f.id); keptFiles.push(mineById.get(f.id)); }
+        } else {
+          const newId = TK.uuid();
+          ops.push(['files', 'put', { id: newId, blob: clean.blob }]);
+          keptFiles.push({ ...f, id: newId, type: clean.type, size: clean.size });
+        }
+      }
+      for (const oldF of mine?.files || []) if (!keepMine.has(oldF.id)) ops.push(['files', 'delete', oldF.id]);
+      b.files = keptFiles;
       ops.push(['birds', 'put', b]);
       n++;
     }

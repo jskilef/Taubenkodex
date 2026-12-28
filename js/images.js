@@ -134,6 +134,34 @@
       return await shrink(img, max, 0.82);
     } catch { return null; } finally { URL.revokeObjectURL(url); }
   };
+  // Prüft und bereinigt angehängte Dateien: Bilder verlieren Metadaten (EXIF), PDFs brauchen den %PDF--Kopf.
+  const hasPdfHeader = (bytes) => {
+    const end = Math.min(bytes.length, 1024) - 5;
+    for (let i = 0; i <= end; i++) {
+      if (bytes[i] === 0x25 && bytes[i + 1] === 0x50 && bytes[i + 2] === 0x44 && bytes[i + 3] === 0x46 && bytes[i + 4] === 0x2d) return true;
+    }
+    return false;
+  };
+  TK.cleanDocBlob = async (blob, type) => {
+    if (!(blob instanceof Blob) || !Object.hasOwn(TK.FILE_TYPES, type)) return null;
+    if (type.startsWith('image/')) {
+      if (!(blob.size > 0 && blob.size <= 40 * 1024 * 1024)) return null;
+      const clean = await TK.cleanPhoto(blob, 2048);
+      return clean && clean.size <= TK.FILE_MAX_BYTES ? { blob: clean, type: clean.type || 'image/jpeg', size: clean.size } : null;
+    }
+    if (!(blob.size > 0 && blob.size <= TK.FILE_MAX_BYTES)) return null;
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    if (type === 'application/pdf') {
+      if (!hasPdfHeader(bytes)) return null;
+      const clean = new Blob([bytes], { type: 'application/pdf' });
+      return { blob: clean, type: 'application/pdf', size: clean.size };
+    }
+    if (type === 'text/plain') {
+      const clean = new Blob([bytes], { type: 'text/plain' });
+      return { blob: clean, type: 'text/plain', size: clean.size };
+    }
+    return null;
+  };
 
   // Kleines Bild für Gruppen: muss samt Steckbrief in eine Relay-Nachricht passen
   TK.miniPhoto = async (blob) => {

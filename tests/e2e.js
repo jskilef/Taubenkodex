@@ -861,6 +861,147 @@ if (PART) (async () => {
     await p.context().close();
   });
 
+  await step('Dateien pro Taube: PDF, Bild ohne EXIF, Text, Vorschau, Download, Suche, Privatsphäre und Backup', async () => {
+    const p = await device({ viewport: { width: 360, height: 740 } });
+    // Altdatensatz ohne files-Feld
+    await p.evaluate(async () => {
+      const b = await TK.store.saveBird(TK.cleanBird({ id: 'doc-1', nr: 401, name: 'Befundtaube', status: 'pflege', intakeDate: TK.daysAgo(5) }));
+      const alt = { ...b }; delete alt.files;
+      await new Promise((ok, no) => { const q = indexedDB.open('taubenkodex'); q.onerror = no; q.onsuccess = () => { const x = q.result.transaction('birds', 'readwrite'); x.objectStore('birds').put(alt); x.oncomplete = () => { q.result.close(); ok(); }; x.onerror = no; }; });
+    });
+    await p.reload();
+    await go(p, 'taube-doc-1');
+    assert.match(await p.textContent('.docs'), /Noch keine Dateien hinterlegt/);
+
+    // Testdateien erzeugen: echtes PDF, gefälschtes PDF, unsicheres HTML, Text mit XSS-Versuch
+    const pdfBytes = Buffer.from('%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n', 'utf8');
+    const pdfFile = path.join(tmp, 'Laborbefund_Kotprobe.pdf');
+    const fakePdf = path.join(tmp, 'kaputt.pdf');
+    const evilHtml = path.join(tmp, 'seite.html');
+    const txtFile = path.join(tmp, 'Rechnung_Notiz.txt');
+    fs.writeFileSync(pdfFile, pdfBytes);
+    fs.writeFileSync(fakePdf, '<html>kein pdf</html>');
+    fs.writeFileSync(evilHtml, '<script>window.docXss=1</script>');
+    fs.writeFileSync(txtFile, 'Tierarzt-Rechnung <img src=x onerror="window.docXss=1"> 42,50 EUR');
+
+    // Ungültige Dateien werden abgewiesen (HTML und gefälschtes PDF)
+    await p.click('[data-act=file-add]'); await p.waitForSelector('#doc-input');
+    await sheet(p, 'Speichern'); assert.match(await p.textContent('dialog .form-error'), /unterstützte Datei/);
+    await p.setInputFiles('#doc-input', evilHtml);
+    assert.match(await p.textContent('#doc-picked'), /nicht unterstützt/);
+    await sheet(p, 'Speichern'); assert.match(await p.textContent('dialog .form-error'), /unterstützte Datei/);
+    await p.setInputFiles('#doc-input', fakePdf);
+    await sheet(p, 'Speichern'); await p.waitForSelector('dialog .form-error:has-text("kein gültiges PDF")');
+
+    // Gültiges PDF hochladen -> Art wird automatisch als Laborbefund erkannt
+    await p.setInputFiles('#doc-input', pdfFile);
+    assert.equal(await p.inputValue('#doc-name'), 'Laborbefund_Kotprobe');
+    assert(await p.locator('dialog [name=kind][value=befund]').isChecked());
+    await p.fill('#doc-notes', 'Hexamiten negativ');
+    await sheet(p, 'Speichern'); await gone(p);
+    assert.match(await p.textContent('.docs'), /Laborbefund_Kotprobe[\s\S]*PDF[\s\S]*Laborbefund[\s\S]*Hexamiten negativ/);
+    assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), 360);
+
+    // JPEG mit EXIF-Standort anhängen -> EXIF wird beim Speichern entfernt; Vorschau im Dialog
+    await p.click('[data-act=file-add]'); await p.waitForSelector('#doc-input');
+    await p.setInputFiles('#doc-input', photo);
+    await p.fill('#doc-name', 'Rechnung Tierklinik');
+    await p.locator('dialog .chip', { hasText: 'Rechnung' }).click();
+    await sheet(p, 'Speichern'); await gone(p);
+    const imgUrl = await p.evaluate(async () => {
+      const f = TK.store.bird('doc-1').files.find((x) => x.name === 'Rechnung Tierklinik');
+      const rec = await TK.store.get('files', f.id);
+      return TK.blobToDataURL(rec.blob);
+    });
+    assertClean(imgUrl, 'Angehängtes Bild');
+    await p.locator('[data-act=file-open]', { hasText: 'Rechnung Tierklinik' }).click();
+    await p.waitForSelector('dialog .doc-img');
+    await sheet(p, 'Schließen'); await gone(p);
+
+    // Textdatei anhängen -> Vorschau maskiert HTML, kein Skript läuft
+    await p.click('[data-act=file-add]'); await p.waitForSelector('#doc-input');
+    await p.setInputFiles('#doc-input', txtFile);
+    assert(await p.locator('dialog [name=kind][value=rechnung]').isChecked());
+    await sheet(p, 'Speichern'); await gone(p);
+    await p.locator('[data-act=file-open]', { hasText: 'Rechnung_Notiz' }).click();
+    await p.waitForSelector('dialog .doc-text');
+    assert((await p.textContent('dialog .doc-text')).includes('<img src=x'));
+    assert.equal(await p.evaluate(() => window.docXss), undefined);
+    await sheet(p, 'Schließen'); await gone(p);
+
+    // PDF herunterladen -> Inhalt bytegenau gleich, Endung .pdf ergänzt
+    const dlPath = await download(p, () => p.locator('.doc-item', { hasText: 'Laborbefund_Kotprobe' }).locator('[data-act=file-save]').click());
+    assert(dlPath.endsWith('Laborbefund_Kotprobe.pdf'), dlPath);
+    assert.deepEqual(fs.readFileSync(dlPath), pdfBytes);
+
+    // Bearbeiten und Volltextsuche im Kodex; Bearbeiten-Formular lässt Dateien in Ruhe
+    await p.locator('.doc-item', { hasText: 'Laborbefund_Kotprobe' }).locator('[data-act=file-edit]').click();
+    await p.fill('#doc-name', 'Laborbefund Sammelkot');
+    await sheet(p, 'Speichern'); await gone(p);
+    await go(p, 'bearbeiten-doc-1'); await p.fill('#f-area', 'West'); await p.click('.savebar .btn'); await p.waitForSelector('.docs');
+    assert.equal(await p.evaluate(() => TK.store.bird('doc-1').files.length), 3);
+    await go(p, 'kodex');
+    await p.fill('#q', 'Sammelkot');
+    assert.equal(await p.locator('.card').count(), 1);
+    await p.fill('#q', '');
+
+    // Privatsphäre: Dateien verlassen das Gerät nie über Gruppe/Statistik
+    const leaked = await p.evaluate(() => { const b = TK.store.bird('doc-1'); const felder = new Proxy({}, { get: () => true }); return JSON.stringify([TK.shareView(b, { level: 'gruppe', ort: 'genau', felder }), TK.anonView(b)]); });
+    assert.doesNotMatch(leaked, /files|Sammelkot|Tierklinik|Hexamiten negativ/);
+
+    // Verschlüsseltes Backup -> Dateien im Klartext nicht sichtbar, Wiederherstellung auf zweitem Gerät vollständig
+    await go(p, 'backup');
+    await p.fill('#b-pass', 'geheim-dateien');
+    const encFile = await download(p, () => p.click('[data-act=b-save]'));
+    const encRaw = fs.readFileSync(encFile, 'utf8');
+    assert.doesNotMatch(encRaw, /Sammelkot|Tierarzt-Rechnung|%PDF-1\.4/);
+    const q = await device();
+    await go(q, 'backup'); await upload(q, () => q.click('[data-act=import]'), encFile);
+    await q.fill('#b-unlock', 'geheim-dateien'); await sheet(q, 'Entsperren');
+    await q.waitForSelector('[name=mode]'); await q.locator('.level', { hasText: 'Alles ersetzen' }).click();
+    await sheet(q, 'Einspielen'); await gone(q);
+    await q.waitForFunction(() => TK.store.bird('doc-1')?.files?.length === 3);
+    const restoredPdf = await q.evaluate(async () => {
+      const f = TK.store.bird('doc-1').files.find((x) => x.name === 'Laborbefund Sammelkot');
+      const rec = await TK.store.get('files', f.id);
+      return rec ? await rec.blob.text() : '';
+    });
+    assert.equal(restoredPdf, pdfBytes.toString('utf8'));
+
+    // Sicherheitsprüfung: unverschlüsselte Dateizeile im verschlüsselten Backup wird abgelehnt; unvollständiger Merge löscht lokale Datei nicht
+    const sec = await q.evaluate(async () => {
+      const b = TK.store.bird('doc-1');
+      const f = b.files[0];
+      const before = (await TK.store.get('files', f.id))?.blob.size;
+      const partial = { birds: [{ ...b, updatedAt: Date.now() + 5000 }] };
+      await TK.restoreBackup(partial, 'merge');
+      const after = (await TK.store.get('files', f.id))?.blob.size;
+      const enc = await TK.makeBackup('pass1234');
+      const rawText = await enc.data.text();
+      const peek = await TK.openBackup(await TK.readFile(new Blob([rawText])), 'pass1234');
+      const lines = rawText.split('\n');
+      lines[peek.docFiles[f.id]] = JSON.stringify({ app: 'taubenkodex', kind: 'datei', version: 1, id: f.id, type: 'text/plain', data: TK.toB64(new TextEncoder().encode('klartext')) });
+      const o = await TK.openBackup(await TK.readFile(new Blob([lines.join('\n')])), 'pass1234');
+      await TK.restoreBackup(o, 'replace');
+      return { keptOnMerge: before > 0 && after === before, rejectedPlainInEnc: o.missingFiles === 1 };
+    });
+    assert.deepEqual(sec, { keptOnMerge: true, rejectedPlainInEnc: true });
+
+    // „Alle Daten löschen“ leert auch den files-Store
+    await go(q, 'backup'); await q.click('[data-act=wipe]'); await sheet(q, 'Alles löschen'); await gone(q);
+    assert.equal(await q.evaluate(async () => (await TK.store.all('files')).length), 0);
+    await q.context().close();
+
+    // Einzelne Datei löschen und Taube löschen entfernen zugehörige Blobs aus IndexedDB
+    await go(p, 'taube-doc-1');
+    await p.locator('.doc-item', { hasText: 'Rechnung_Notiz' }).locator('[data-act=file-edit]').click();
+    await p.click('#doc-del'); await gone(p);
+    assert.equal(await p.evaluate(async () => [TK.store.bird('doc-1').files.length, (await TK.store.all('files')).length].join(',')), '2,2');
+    await p.click('[data-act=delete-bird]'); await sheet(p, 'Löschen'); await gone(p);
+    assert.equal(await p.evaluate(async () => (await TK.store.all('files')).length), 0);
+    await p.context().close();
+  });
+
   } else if (PART === 'cloud') {
   // Nachgebaute Anbieter: prüfen Anmeldung (PKCE, state) und Schlüssel, Dateien liegen je Anbieter in einer Map
   const crypto = require('crypto');

@@ -55,6 +55,7 @@ window.TK = {};
     check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
     shield: '<path d="M12 3 5 6v6c0 4.5 3 7.8 7 9 4-1.2 7-4.5 7-9V6z"/><path d="m9 12 2 2 4-4"/>',
     calendar: '<rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M8 3v4M16 3v4M3.5 9.5h17"/>',
+    file: '<path d="M6 3h8l5 5v12a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M14 3v5h5"/>',
     crop: '<path d="M7 2.5V17h14.5M2.5 7H17v14.5"/>',
     stats: '<path d="M5 20v-7M12 20V4M19 20v-11"/>',
     group: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.4-3.8 3-6 6.500-6s6.100 2.200 6.500 6M16 4.800a3.500 3.500 0 0 1 0 6.400M18 14.500c2 .8 3.200 2.700 3.500 5.500"/>',
@@ -156,7 +157,7 @@ window.TK = {};
   // --- Dateien ausgeben ---
   TK.saveFile = async (name, text, type = 'application/json') => {
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([text], { type }));
+    a.href = URL.createObjectURL(text instanceof Blob ? text : new Blob([text], { type }));
     a.download = name;
     document.body.append(a);
     a.click();

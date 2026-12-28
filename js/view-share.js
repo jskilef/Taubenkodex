@@ -176,10 +176,15 @@
     try {
       TK.toast('Backup wird eingespielt, bitte die App offen lassen');
       const done = await TK.restoreBackup(data, mode);
-      if (data.missing) TK.toast(`Übernommen, aber ${data.missing === 1 ? 'ein Foto fehlt' : `${data.missing} Fotos fehlen`}. ${TK.FEATURES.autoBackup ? 'Bei automatischen Backups liegen Fotos einzeln daneben.' : 'Vielleicht wurde die Datei nur teilweise übertragen.'}`, true);
-      else TK.toast(done ? `${done === 1 ? '1 Taube' : `${done} Tauben`} übernommen${data.renumbered ? `, ${data.renumbered} mit neuer Nummer, weil die alte schon vergeben war` : ''}` : 'Alles war schon auf dem neuesten Stand');
+      if (data.missing || data.missingFiles) {
+        const parts = [
+          data.missing && (data.missing === 1 ? 'ein Foto fehlt' : `${data.missing} Fotos fehlen`),
+          data.missingFiles && (data.missingFiles === 1 ? 'eine Datei fehlt' : `${data.missingFiles} Dateien fehlen`),
+        ].filter(Boolean).join(' und ');
+        TK.toast(`Übernommen, aber ${parts}. ${TK.FEATURES.autoBackup ? 'Bei automatischen Backups liegen Fotos und Dateien einzeln daneben.' : 'Vielleicht wurde die Datei nur teilweise übertragen.'}`, true);
+      } else TK.toast(done ? `${done === 1 ? '1 Taube' : `${done} Tauben`} übernommen${data.renumbered ? `, ${data.renumbered} mit neuer Nummer, weil die alte schon vergeben war` : ''}` : 'Alles war schon auf dem neuesten Stand');
       TK.render();
-      const lid = Object.values(data.photoFiles || {}).map((f) => /-foto-.+-([0-9a-f]{8})\.json$/.exec(String(f))?.[1]).find(Boolean);
+      const lid = [...Object.values(data.photoFiles || {}), ...Object.values(data.docFiles || {})].map((f) => /-(?:foto|datei)-.+-([0-9a-f]{8})\.json$/.exec(String(f))?.[1]).find(Boolean);
       return { mode, lock: o.enc && data.key ? { id: lid || TK.uuid().slice(0, 8), key: data.key, salt: o.enc.salt, iterations: Number(o.enc.iterations) } : null };
     } finally { restoring = false; }
   };
@@ -393,7 +398,7 @@
       <section class="panel"><h2>Wiederherstellen</h2><p>Liest Backups und Gruppendateien. Vor dem Einspielen siehst du, was drin ist.</p><div class="btns">${S.auto && h`<button class="btn" data-act="cloud-restore">${icon('cloud')}Aus ${S.auto.provider === 'ordner' ? 'dem Ordner' : label()} holen</button>`}<button class="btn" data-act="import">${icon('up')}Datei auswählen</button></div></section>
       <section class="panel"><h2>${S.auto?.ready ? 'Speicher' : 'Erinnerung und Speicher'}</h2>${!S.auto?.ready && h`<label class="field">An Backups erinnern<select id="b-remind">${[[7, 'Jede Woche'], [14, 'Alle zwei Wochen'], [30, 'Jeden Monat'], [0, 'Nicht erinnern']].map(([v, l]) => h`<option value="${v}" ${v === remindDays && TK.raw('selected')}>${l}</option>`)}</select></label>`}
         <p class="hint">${est?.usage != null && `Belegt: ${TK.bytes(est.usage)}. `}${kept ? 'Der Browser behält die Daten dauerhaft.' : 'Bei knappem Speicher könnte der Browser Daten aufräumen. Als installierte App ist das unwahrscheinlicher.'}</p></section>
-      <section class="panel"><h2>Alles löschen</h2><p>Entfernt sämtliche Tauben, Fotos, Gruppen und Einstellungen von diesem Gerät.</p><button class="btn quiet danger-text" data-act="wipe">${icon('trash')}Alle Daten löschen</button></section>`);
+      <section class="panel"><h2>Alles löschen</h2><p>Entfernt sämtliche Tauben, Fotos, Dateien, Gruppen und Einstellungen von diesem Gerät.</p><button class="btn quiet danger-text" data-act="wipe">${icon('trash')}Alle Daten löschen</button></section>`);
     $('#b-remind')?.addEventListener('change', (e) => run(async () => { await TK.store.saveSettings({ remindDays: Number(e.target.value) }); TK.toast('Gespeichert'); }));
   };
   const busy = (fn) => (el) => run(async () => { el.disabled = true; try { await fn(el); } finally { el.disabled = false; } });
@@ -429,7 +434,7 @@
         if (missed.length && !await TK.confirm('Keine Verbindung', `${missed.join(', ')} lässt sich gerade nicht erreichen. Deine Zahlen bleiben dann bei den anderen in der Statistik.`, 'Trotzdem löschen')) { TK.render(); return; }
       }
       for (const g of [...S.groups]) await TK.dropGroup(g.id);
-      await TK.store.write(['birds', 'photos', 'groups', 'events', 'kv'].map((s) => [s, 'clear']));
+      await TK.store.write(['birds', 'photos', 'files', 'groups', 'events', 'kv'].map((s) => [s, 'clear']));
       TK.clearGroupCaches();
       await TK.auto.disconnect();
       S.settings = null;

@@ -1,11 +1,11 @@
 // Persistenz in IndexedDB plus Zustand im Speicher.
 {
-  const STORES = { birds: 'id', photos: 'id', kv: 'k', groups: 'id', events: 'key' };
+  const STORES = { birds: 'id', photos: 'id', files: 'id', kv: 'k', groups: 'id', events: 'key' };
   let db = null;
   const mem = Object.fromEntries(Object.keys(STORES).map((s) => [s, new Map()])); // Fallback, z. B. strenger Privatmodus
 
   const open = () => new Promise((resolve, reject) => {
-    const r = indexedDB.open('taubenkodex', 2);
+    const r = indexedDB.open('taubenkodex', 3);
     r.onupgradeneeded = () => {
       for (const [name, keyPath] of Object.entries(STORES)) {
         if (!r.result.objectStoreNames.contains(name)) r.result.createObjectStore(name, { keyPath });
@@ -36,9 +36,11 @@
     return new Promise((resolve, reject) => {
       const t = db.transaction([...new Set(ops.map((o) => o[0]))], 'readwrite');
       const photos = ops.some((o) => o[0] === 'photos' && o[1] === 'put');
+      const files = ops.some((o) => o[0] === 'files' && o[1] === 'put');
       const fail = () => reject(t.error?.name === 'QuotaExceededError'
         ? new Error('Der Speicher dieses Browsers ist voll. Bitte ein Backup sichern und Platz schaffen.')
         : photos ? new Error('Das Foto lässt sich nicht speichern. Im privaten Modus erlauben manche Browser das nicht. Ohne Foto klappt es.')
+        : files ? new Error('Die Datei lässt sich nicht speichern. Im privaten Modus erlauben manche Browser das nicht.')
         : new Error(`Speichern fehlgeschlagen${t.error ? `: ${t.error.message}` : ''}`));
       t.oncomplete = () => resolve();
       t.onabort = fail;
@@ -107,7 +109,7 @@
     async reload() {
       const [birds, settings] = await Promise.all([all('birds'), get('kv', 'settings')]);
       S.birds = birds.map((b) => ({
-        ...b, diary: b.diary || [], vaccines: b.vaccines || [],
+        ...b, diary: b.diary || [], vaccines: b.vaccines || [], files: b.files || [],
         meds: (b.meds || []).map((m) => ({ times: 1, given: [], ...m })),
         ageClass: TK.cleanAge(b.ageClass), ...(b.privacy && { privacy: TK.cleanPrivacy(b.privacy) }),
       }));
@@ -156,13 +158,42 @@
       navigator.storage?.persist?.().catch(() => {}); // schützt vor automatischem Aufräumen
       return bird;
     },
+    async addFile(birdId, meta, blob) {
+      const old = store.bird(birdId);
+      if (!old) throw new Error('Diese Taube gibt es nicht mehr.');
+      const f = TK.cleanFile(meta);
+      if (!f) throw new Error('Ungültige Dateiangaben.');
+      const bird = TK.cleanBird({ ...old, files: [...(old.files || []), f], updatedAt: Date.now() });
+      await write([['files', 'put', { id: f.id, blob }], ['birds', 'put', bird]]);
+      await store.reload();
+      changed();
+      navigator.storage?.persist?.().catch(() => {});
+      return bird;
+    },
+    async deleteFile(birdId, fileId) {
+      const old = store.bird(birdId);
+      if (!old) throw new Error('Diese Taube gibt es nicht mehr.');
+      const bird = TK.cleanBird({ ...old, files: (old.files || []).filter((f) => f.id !== fileId), updatedAt: Date.now() });
+      await write([['files', 'delete', fileId], ['birds', 'put', bird]]);
+      await store.reload();
+      changed();
+      return bird;
+    },
     async deleteBird(b) {
-      await write([['birds', 'delete', b.id], ...(b.photoId ? [['photos', 'delete', b.photoId]] : [])]);
+      await write([
+        ['birds', 'delete', b.id],
+        ...(b.photoId ? [['photos', 'delete', b.photoId]] : []),
+        ...(b.files || []).map((f) => ['files', 'delete', f.id]),
+      ]);
       await store.reload();
       changed();
     },
     async removeDemo() {
-      await write(S.birds.filter((b) => b.demo).flatMap((b) => [['birds', 'delete', b.id], ...(b.photoId ? [['photos', 'delete', b.photoId]] : [])]));
+      await write(S.birds.filter((b) => b.demo).flatMap((b) => [
+        ['birds', 'delete', b.id],
+        ...(b.photoId ? [['photos', 'delete', b.photoId]] : []),
+        ...(b.files || []).map((f) => ['files', 'delete', f.id]),
+      ]));
       await store.reload();
     },
     saveSettings(patch) {
