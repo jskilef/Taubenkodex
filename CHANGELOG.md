@@ -6,6 +6,12 @@ Versionen folgen dem Schema `HAUPT.NEBEN.FEHLER`:
 - **NEBEN** (0.9.0 → 0.10.0): neue oder geänderte Funktionen
 - **HAUPT** (→ 1.0.0): erste Fassung, die im Pflegealltag auf echten Handys erprobt ist; danach nur bei großen Umbrüchen
 
+## 0.12.0 (28.12.2026)
+
+- Impfpass für jede Taube: Impfungen mit Impfstoff, Charge, Tierarztpraxis und optionaler Erinnerung für Zweitimpfung oder Auffrischung eintragen. Fällige oder überfällige Termine erscheinen auf der Startseite und im Kodex (für Tauben in Pflege und Haustauben), lassen sich filtern und als Kalendertermin (`.ics`) speichern. Der Impfpass bleibt auf dem Gerät und im eigenen Backup.
+- Medikamenten-Checkliste: Übersicht aller Tauben, die an einem Tag Medikamente brauchen, mit Abhaken je Gabe (`1×`, `2×` oder `3×` täglich) und Tageswechsel. Gaben lassen sich direkt in der Checkliste oder im Steckbrief abhaken; der Abhak-Verlauf bleibt auf dem Gerät und im eigenen Backup.
+- Neue vorgegebene Erkrankung „Hexamiten“ für Befunde und Gruppenstatistik.
+
 ## 0.11.2 (28.12.2026)
 
 - Gruppen & Abgleich: Beitrittsanfragen, Aufnahmen, Ausschlüsse, Wiederaufnahmen und Zahlen kommen jetzt auch bei bis zu einer Stunde Uhrzeit-Abweichung zuverlässig und sofort an. Bekannte Ereignisse werden beim Verbinden nicht mehr doppelt geladen oder erneut geprüft; ungültige Schlüssel, fehlerhafte Tag-Felder und mehrfache Beitrittsanfragen mit fremden Kennungen werden abgewiesen; neue Gruppenschlüssel, Zeitpunkte und bereinigte Ereignisse bleiben nach dem Neuladen erhalten, und nach einem Schlüsselwechsel gelten alte Ablehnungen nicht mehr dauerhaft.

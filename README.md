@@ -29,6 +29,8 @@ Die Startseite „In Pflege“ zeigt nur die Tauben, die gerade da sind. Der „
 | `js/cloud.js` | Anmeldung und Dateizugriff bei Dropbox, Google Drive, OneDrive, Ordner |
 | `js/autobackup.js` | Automatisches Backup: wann, was, wie lange |
 | `js/view-diary.js` | Tagebuch einer Taube mit Gewichtskurve |
+| `js/view-vaccines.js` | Impfpass mit Erinnerungen für Zweitimpfung/Auffrischung und Kalender-Export |
+| `js/view-meds.js` | Tägliche Medikamenten-Checkliste und Gaben-Schalter |
 | `js/images.js` | Fotos zuschneiden und verkleinern, gezeichnete Platzhalter |
 | `js/view-*.js`, `js/app.js` | Ansichten und Navigation |
 | `sw.js`, `manifest.webmanifest` | Installation und Offline-Modus |
@@ -63,7 +65,7 @@ Eine Gruppe sieht zusammengezählte Zahlen: Aufnahmen, Belegung, Befunde, Ausgä
 ## Privatsphäre
 
 - Jede Taube folgt dem Profil-Standard oder einer eigenen Einstellung: *nur für mich* oder *Zahlen für die Gruppenstatistik*. Voreingestellt ist *nur für mich*. Beim Gründen und Beitreten fragt die App einmal nach.
-- Das Tagebuch (Gewicht, Fütterung, Kot, Zustand) bleibt immer auf dem Gerät und in eigenen Backups.
+- Tagebuch (Gewicht, Fütterung, Kot, Zustand), Impfpass und abgehakte Medikamentengaben bleiben immer auf dem Gerät und in eigenen Backups.
 - Freitexte und selbst angelegte Tags werden nie übertragen, eigene Tags zählen als „Sonstiges“. Die Vorschau im Steckbrief zeigt genau, was von einer Taube in die Statistik eingeht.
 - Fotos verlieren beim Hinzufügen alle Metadaten (EXIF mit Standort, Zeitpunkt und Gerät), noch bevor sie gespeichert werden. Dasselbe gilt für Fotos aus eingespielten Backups. Das Original in der Galerie bleibt unverändert.
 - „Alle Daten löschen“ fragt bei Gruppen nach: *Austreten* zieht die eigenen Zahlen auch bei den anderen zurück. *Mitglied bleiben* ist für den Umzug per Backup gedacht, weil altes und neues Gerät denselben Schlüssel haben.

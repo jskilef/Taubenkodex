@@ -2,11 +2,11 @@
 {
   const { $ } = TK;
   const S = TK.state;
-  const NAV = { pflege: 'pflege', kodex: 'kodex', taube: '', bearbeiten: '', neu: 'neu', statistik: 'statistik', gruppen: 'gruppen', beitritt: 'gruppen', gast: 'gruppen', privatsphaere: 'gruppen', backup: 'gruppen' };
-  const TITLE = { kodex: 'Kodex', beitritt: 'Einladung', neu: 'Neue Taube', statistik: 'Statistik', gruppen: 'Gruppen', privatsphaere: 'Privatsphäre', backup: 'Backup' };
+  const NAV = { pflege: 'pflege', medikamente: 'pflege', kodex: 'kodex', taube: '', bearbeiten: '', neu: 'neu', statistik: 'statistik', gruppen: 'gruppen', beitritt: 'gruppen', gast: 'gruppen', privatsphaere: 'gruppen', backup: 'gruppen' };
+  const TITLE = { kodex: 'Kodex', medikamente: 'Medikamente', beitritt: 'Einladung', neu: 'Neue Taube', statistik: 'Statistik', gruppen: 'Gruppen', privatsphaere: 'Privatsphäre', backup: 'Backup' };
   let route = '';
   let drawn = 0;
-  const listScroll = { pflege: 0, kodex: 0 };
+  const listScroll = { pflege: 0, kodex: 0, medikamente: 0 };
 
   const parse = () => {
     const r = location.hash.slice(1);

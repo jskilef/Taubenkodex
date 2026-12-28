@@ -35,7 +35,7 @@
     return TK.AGE_STEPS.reduce((best, s, i) => (i && Math.abs(s.days - days) < Math.abs(TK.AGE_STEPS[best].days - days) ? i : best), 1);
   };
   TK.PLUMAGE = { blau: 'Blau', gehaemmert: 'Gehämmert', rot: 'Rot', weiss: 'Weiß', schwarz: 'Schwarz', gescheckt: 'Gescheckt' };
-  TK.TAGS = ['Anflugtrauma', 'Trichomonaden', 'PMV', 'Verschnürung', 'Abgemagert', 'Flügelverletzung', 'Beinverletzung',
+  TK.TAGS = ['Anflugtrauma', 'Trichomonaden', 'Hexamiten', 'PMV', 'Verschnürung', 'Abgemagert', 'Flügelverletzung', 'Beinverletzung',
     'Beutegreifer', 'Kokzidien', 'Würmer', 'Salmonellen', 'Pilzinfektion', 'Vergiftung', 'Verwaist'];
 
   // Stufen: nur für mich · nur Zahlen für die Statistik · Steckbrief für die Gruppe
@@ -70,10 +70,42 @@
       [k, typeof p?.felder?.[k] === 'boolean' ? p.felder[k] : TK.DEFAULT_PRIVACY.felder[k]])),
   });
 
-  TK.cleanMed = (m) => ({
-    id: id(m?.id), name: str(m?.name, 120), dose: str(m?.dose, 200),
-    from: date(m?.from), to: date(m?.to), notes: str(m?.notes, 1000),
-  });
+  // --- Medikation & tägliche Gaben-Checkliste ---
+  TK.MED_SLOTS = { 1: ['Gegeben'], 2: ['Morgens', 'Abends'], 3: ['Morgens', 'Mittags', 'Abends'] };
+  const cleanGiven = (v, times) => {
+    const out = new Set();
+    for (const x of Array.isArray(v) ? v : []) {
+      const m = /^(\d{4}-\d{2}-\d{2}):([0-2])$/.exec(typeof x === 'string' ? x : '');
+      if (m && date(m[1]) && Number(m[2]) < times) out.add(x);
+    }
+    return [...out].sort().slice(-500);
+  };
+  TK.cleanMed = (m) => {
+    const times = [1, 2, 3].includes(Number(m?.times)) ? Number(m.times) : 1;
+    return {
+      id: id(m?.id), name: str(m?.name, 120), dose: str(m?.dose, 200),
+      from: date(m?.from), to: date(m?.to), notes: str(m?.notes, 1000),
+      times, given: cleanGiven(m?.given, times),
+    };
+  };
+
+  // --- Impfpass: bleibt auf dem Gerät und im eigenen Backup ---
+  TK.VACCINES = ['PMV', 'PMV + Rota', 'PMV + Herpes + Adeno', 'Pocken', 'Salmonellen'];
+  TK.VACCINE_NEXT = { zweit: 'Zweitimpfung', auffrischung: 'Auffrischung' };
+  TK.VACCINE_REMIND_DAYS = 14;
+  TK.cleanVaccine = (v) => {
+    const d = date(v?.date);
+    const against = str(v?.against, 120);
+    if (!d || !against) return null;
+    const next = date(v?.nextDate);
+    const nextDate = next && next >= d ? next : '';
+    return {
+      id: id(v?.id), against, product: str(v?.product, 120), date: d,
+      nextDate, nextKind: nextDate ? oneOf(v?.nextKind, TK.VACCINE_NEXT, 'auffrischung') : '',
+      batch: str(v?.batch, 60), vet: str(v?.vet, 120), notes: str(v?.notes, 1000),
+    };
+  };
+  const cleanVaccines = (v) => (Array.isArray(v) ? v : []).map(TK.cleanVaccine).filter(Boolean).sort((a, b) => a.date.localeCompare(b.date)).slice(-500);
 
   // --- Tagebuch: Gewicht, Fütterung, Kot und Zustand ---
   TK.FEEDING = { selbst: 'Frisst selbst', hand: 'Handfütterung', sonde: 'Kropfsonde', nichts: 'Frisst nicht' };
@@ -112,6 +144,7 @@
       tags: [...new Set(list(b.tags, 40).map((t) => str(t, 40)).filter(Boolean))],
       findings: str(b.findings, 5000),
       meds: list(b.meds, 200).map(TK.cleanMed).filter((m) => m.name),
+      vaccines: cleanVaccines(b.vaccines),
       diary: cleanDiary(b.diary),
       traits: str(b.traits, 2000), character: str(b.character, 2000), ring: str(b.ring, 60), notes: str(b.notes, 5000),
       releaseDate: status === 'entlassen' ? date(b.releaseDate) : '',
@@ -137,7 +170,48 @@
     const end = b.status === 'pflege' ? TK.today() : b.homeDate || TK.endDate(b);
     return end ? Math.max(0, TK.days(b.intakeDate, end)) : null;
   };
-  TK.medActive = (m) => (!m.from || m.from <= TK.today()) && (!m.to || m.to >= TK.today());
+  TK.medActive = (m, day) => { const d = typeof day === 'string' && day ? day : TK.today(); return (!m.from || m.from <= d) && (!m.to || m.to >= d); };
+  TK.medGiven = (m, day = TK.today(), slot = 0) => Array.isArray(m.given) && m.given.includes(`${day}:${slot}`);
+  TK.medChecklist = (birds, day = TK.today()) => {
+    const items = [];
+    let done = 0; let total = 0;
+    for (const b of birds) {
+      if (!['pflege', 'haustaube'].includes(b.status)) continue;
+      const meds = (b.meds || []).filter((m) => TK.medActive(m, day));
+      if (!meds.length) continue;
+      let bd = 0; let bt = 0;
+      for (const m of meds) {
+        const times = m.times || 1;
+        bt += times;
+        for (let i = 0; i < times; i++) if (TK.medGiven(m, day, i)) bd++;
+      }
+      done += bd; total += bt;
+      items.push({ bird: b, meds, done: bd, total: bt, complete: bd === bt });
+    }
+    items.sort((a, b) => Number(a.complete) - Number(b.complete) || (a.bird.status === 'pflege' ? 0 : 1) - (b.bird.status === 'pflege' ? 0 : 1) || a.bird.nr - b.bird.nr);
+    return { items, done, total };
+  };
+  // Offene Folgetermine einer Taube (erledigt, sobald dieselbe Impfung später erneut eingetragen wurde)
+  TK.openVaccines = (b) => {
+    const l = b.vaccines || [];
+    return l.filter((v, i) => {
+      if (!v.nextDate) return false;
+      const key = v.against.toLowerCase();
+      return !l.some((o, j) => j !== i && o.against.toLowerCase() === key && (o.date > v.date || (o.date === v.date && j > i)));
+    }).sort((a, b) => a.nextDate.localeCompare(b.nextDate));
+  };
+  TK.dueVaccines = (birds, horizon = TK.VACCINE_REMIND_DAYS) => {
+    const today = TK.today();
+    const out = [];
+    for (const b of birds) {
+      if (!['pflege', 'haustaube'].includes(b.status)) continue;
+      for (const v of TK.openVaccines(b)) {
+        const left = TK.days(today, v.nextDate);
+        if (left <= horizon) out.push({ bird: b, v, left, overdue: left < 0 });
+      }
+    }
+    return out.sort((a, b) => a.v.nextDate.localeCompare(b.v.nextDate) || a.bird.nr - b.bird.nr);
+  };
 
   // --- Privatsphäre: erzeugt genau das, was eine Gruppe zu sehen bekommt ---
   TK.privacyOf = (b, profile) => b.privacy || profile;
@@ -153,7 +227,7 @@
     if (p.ort === 'genau') o.exact = b.exact;
     if (f.foto) o.photoId = b.photoId;
     if (f.befunde) { o.tags = b.tags; o.findings = b.findings; }
-    if (f.medikation) o.meds = b.meds;
+    if (f.medikation) o.meds = b.meds.map(({ given: _, ...m }) => m);
     if (f.sonstiges) { o.traits = b.traits; o.character = b.character; o.notes = b.notes; }
     if (f.ring) o.ring = b.ring;
     if (f.auswilderung) { o.releasePlace = b.releasePlace; o.homePlace = b.homePlace; }
@@ -186,15 +260,18 @@
   // --- Filter ---
   TK.filterBirds = (birds, f) => {
     const q = (f.q || '').trim().toLowerCase();
+    const dueIds = f.vacDue ? new Set(TK.dueVaccines(birds).map((x) => x.bird.id)) : null;
     const out = birds.filter((b) => {
       if (f.status && b.status !== f.status) return false;
       if (f.age && b.ageClass !== f.age) return false;
+      if (dueIds && !dueIds.has(b.id)) return false;
       if (f.tags?.length && !f.tags.every((t) => b.tags.includes(t))) return false;
       if (f.from && b.intakeDate < f.from) return false;
       if (f.to && b.intakeDate > f.to) return false;
       if (!q) return true;
       return [TK.nr(b.nr), String(b.nr), b.name, b.area, b.exact, b.findings, b.ring, b.traits, b.character, b.notes,
-        b.releasePlace, b.homePlace, b.ageEst, TK.AGES[b.ageClass], TK.STATUS[b.status].label, TK.situation(b), ...b.tags, ...b.meds.map((m) => m.name)]
+        b.releasePlace, b.homePlace, b.ageEst, TK.AGES[b.ageClass], TK.STATUS[b.status].label, TK.situation(b), ...b.tags,
+        ...b.meds.map((m) => m.name), ...(b.vaccines || []).flatMap((v) => [v.against, v.product])]
         .some((s) => s.toLowerCase().includes(q));
     });
     const by = {

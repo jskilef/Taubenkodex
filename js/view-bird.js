@@ -19,8 +19,11 @@
   const section = (title, body, extra) => h`<section class="panel"><header><h2>${title}</h2>${extra}</header>${body}</section>`;
   const row = (k, v) => v && h`<div><dt>${k}</dt><dd>${v}</dd></div>`;
   const medSpan = (m) => (m.from || m.to ? `${m.from ? TK.fmt(m.from) : 'Beginn offen'} bis ${m.to ? TK.fmt(m.to) : 'auf Weiteres'}` : 'Zeitraum offen');
-  const medItem = (m, edit) => h`<li><div><b>${m.name}</b>${TK.medActive(m) && h`<span class="live">läuft</span>`}<p>${[m.dose, medSpan(m)].filter(Boolean).join(' · ')}</p>${m.notes && h`<p class="pre">${m.notes}</p>`}</div>
-    ${edit && h`<button type="button" class="round" data-act="${edit}" data-med="${m.id}" aria-label="${m.name} bearbeiten">${icon('edit')}</button>`}</li>`;
+  const medItem = (m, edit, bird) => {
+    const canCheck = bird && edit === 'med-edit' && ['pflege', 'haustaube'].includes(bird.status) && TK.medActive(m);
+    return h`<li class="${canCheck && 'med-check-item'}"><div><b>${m.name}</b>${m.times > 1 && h`<span class="med-freq">${m.times}× täglich</span>`}${TK.medActive(m) && h`<span class="live">läuft</span>`}<p>${[m.dose, medSpan(m)].filter(Boolean).join(' · ')}</p>${m.notes && h`<p class="pre">${m.notes}</p>`}${canCheck && TK.medDoseButtons(bird, m)}</div>
+      ${edit && h`<button type="button" class="round" data-act="${edit}" data-med="${m.id}" aria-label="${m.name} bearbeiten">${icon('edit')}</button>`}</li>`;
+  };
   const home = (b) => [row('Haustaube seit', b.homeDate ? TK.fmt(b.homeDate) : 'Datum unbekannt'), row('Neues Zuhause', b.homePlace)];
   const end = (b) => (b.status === 'haustaube' ? home(b) : b.status === 'entlassen'
     ? [row('Entlassen am', b.releaseDate ? TK.fmt(b.releaseDate) : 'Datum unbekannt'), row('Auswilderung oder Abgabe', b.releasePlace)]
@@ -33,7 +36,7 @@
         ${row('Fundort', [b.area, b.exact].filter(Boolean).join(', '))}</dl>`)}
       ${(b.tags.length > 0 || b.findings || own) && section('Erkrankungen und Befunde', h`${b.tags.length > 0 && h`<div class="chips">${b.tags.map((t) => h`<span class="chip tag">${t}</span>`)}</div>`}
         ${b.findings ? h`<p class="pre">${b.findings}</p>` : !b.tags.length && h`<p class="hint">Noch nichts eingetragen.</p>`}`)}
-      ${(b.meds.length > 0 || own) && section('Medikation und Behandlung', b.meds.length ? h`<ul class="meds">${b.meds.map((m) => medItem(m, own && 'med-edit'))}</ul>` : h`<p class="hint">Keine Behandlung eingetragen.</p>`,
+      ${(b.meds.length > 0 || own) && section('Medikation und Behandlung', b.meds.length ? h`<ul class="meds">${b.meds.map((m) => medItem(m, own && 'med-edit', own && b))}</ul>` : h`<p class="hint">Keine Behandlung eingetragen.</p>`,
         own && h`<button class="btn small" data-act="med-add">${icon('plus')}Mittel</button>`)}
       ${misc.length > 0 && section('Sonstiges', h`<dl class="stack">${misc}</dl>`)}`;
   };
@@ -57,7 +60,7 @@
     ? h`<button class="btn" data-act="finish" data-to="entlassen">${icon('wing')}Entlassen</button><button class="btn" data-act="finish" data-to="verstorben">${icon('flower')}Verstorben</button><button class="btn" data-act="finish" data-to="haustaube">${icon('heart')}Haustaube</button>`
     : h`<button class="btn" data-act="reopen">${icon('house')}Wieder in Pflege</button>${b.status === 'haustaube' && h`<button class="btn" data-act="finish" data-to="verstorben">${icon('flower')}Verstorben</button>`}`}
           <a class="btn primary" href="#bearbeiten-${b.id}">${icon('edit')}Bearbeiten</a></div></div>
-      <div class="facts">${TK.diarySection(b)}${TK.sheetBody(b, true)}
+      <div class="facts">${TK.diarySection(b)}${TK.sheetBody(b, true)}${TK.vaccineSection(b)}
         ${section('Freigabe für die Gruppe', h`${b.demo && h`<p class="hint">Beispieltauben werden nie geteilt.</p>`}<p class="with-icon">${icon(TK.LEVELS[p.level].icon)}<span><b>${TK.LEVELS[p.level].label}</b><br><small>${b.privacy ? 'Eigene Einstellung für diese Taube' : 'Folgt deinem Profil-Standard'}</small></span></p>`,
     h`<button class="btn small" data-act="preview-share">${icon('eye')}Vorschau</button>`)}
         <button class="btn quiet danger-text" data-act="delete-bird">${icon('trash')}Taube löschen</button></div></div>`;
@@ -82,13 +85,14 @@
       title: isNew ? 'Mittel eintragen' : 'Mittel bearbeiten', submit: 'Speichern',
       body: h`<label class="field">Mittel oder Behandlung<input id="m-name" name="name" value="${v.name}" list="m-known" maxlength="120" autocomplete="off"></label><datalist id="m-known">${known.map((k) => h`<option value="${k}">`)}</datalist>
         <label class="field">Dosierung<input id="m-dose" name="dose" value="${v.dose}" maxlength="200" placeholder="Menge und Häufigkeit laut Tierarztpraxis"></label>
+        <fieldset><legend>Gaben pro Tag (für die Checkliste)</legend><div class="segment">${[1, 2, 3].map((n) => h`<label><input type="radio" name="times" value="${n}" ${checked((v.times || 1) === n)}><span>${n}× täglich</span></label>`)}</div></fieldset>
         <div class="pair"><label class="field">Von<input type="date" id="m-from" name="from" value="${v.from}"></label><label class="field">Bis (optional)<input type="date" id="m-to" name="to" value="${v.to}"></label></div>
         <label class="field">Notizen<textarea id="m-notes" name="notes" rows="2" maxlength="1000">${v.notes}</textarea></label>
         ${!isNew && h`<button type="button" class="btn quiet danger-text" id="m-del">${icon('trash')}Eintrag löschen</button>`}`,
       onOpen: (d) => $('#m-del', d)?.addEventListener('click', () => { remove = true; $('form', d).requestSubmit(); }),
       onSubmit: async (fd) => {
         if (remove) { await onSave(null, v.id); return; }
-        const n = TK.cleanMed({ ...Object.fromEntries(fd), id: v.id });
+        const n = TK.cleanMed({ ...Object.fromEntries(fd), id: v.id, given: v.given });
         if (!n.name) return 'Bitte ein Mittel oder eine Behandlung angeben.';
         if (n.from && n.to && n.to < n.from) return 'Das Enddatum liegt vor dem Beginn.';
         await onSave(n, v.id);
@@ -161,7 +165,7 @@
     },
     'delete-bird': async () => {
       const b0 = current; if (!b0) return;
-      if (!await TK.confirm(`${TK.birdName(b0)} löschen?`, 'Steckbrief, Foto, Tagebuch und Medikation werden endgültig von diesem Gerät entfernt.')) return;
+      if (!await TK.confirm(`${TK.birdName(b0)} löschen?`, 'Steckbrief, Foto, Tagebuch, Impfpass und Medikation werden endgültig von diesem Gerät entfernt.')) return;
       await TK.store.deleteBird(fresh(b0.id));
       TK.toast('Taube gelöscht');
       TK.go(TK.home, true);

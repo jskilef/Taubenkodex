@@ -396,6 +396,54 @@ form#privacy-form { display: grid; gap: 16px; }
 .check { display: flex; align-items: center; gap: 12px; min-height: 44px; }
 .check input { width: 22px; height: 22px; flex: none; accent-color: var(--blue); }
 
+/* Medikamenten-Checkliste und Impfpass */
+.todo-bar { display: flex; align-items: center; gap: 14px; min-height: 60px; margin: 0 0 14px; padding: 12px 16px; border-radius: var(--r); background: var(--card); color: var(--ink); text-decoration: none; border-left: 5px solid var(--accent); }
+.todo-bar.done { border-left-color: var(--entlassen); }
+.todo-bar > .icon:first-child { color: var(--accent); }
+.todo-bar.done > .icon:first-child { color: var(--entlassen); }
+.todo-bar span { flex: 1; display: grid; gap: 1px; }
+.todo-bar b { font-size: 16px; font-weight: 600; }
+.todo-bar small { font-size: 14px; color: var(--soft); }
+.todo-bar > .icon:last-child { color: var(--soft); }
+.vac-note { display: flex; align-items: flex-start; gap: 12px; }
+.vac-note > .icon { margin-top: 2px; flex: none; }
+.vac-note span { flex: 1; overflow-wrap: anywhere; }
+.med-day { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.med-day-label { display: grid; text-align: center; }
+.med-day-label b { font-size: 18px; line-height: 1.2; }
+.med-summary { gap: 10px; }
+.med-sum-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
+.med-sum-head b { font-size: 18px; }
+.med-sum-head span { font-size: 15px; color: var(--soft); }
+.progress { height: 10px; border-radius: 5px; background: var(--sunk); overflow: hidden; }
+.progress i { display: block; height: 100%; border-radius: 5px; background: var(--entlassen); transition: width .2s; }
+.med-group.done { opacity: .78; }
+.med-bird { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.med-bird-link { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; color: var(--ink); text-decoration: none; }
+.med-thumb { width: 46px; height: 46px; flex: none; border-radius: 12px; overflow: hidden; background: var(--sunk); }
+.med-thumb img, .med-thumb svg { display: block; width: 100%; height: 100%; object-fit: cover; }
+.med-bird-link > span:last-child { min-width: 0; overflow-wrap: anywhere; }
+.med-home { margin-left: 8px; padding: 1px 8px; border-radius: 9px; background: color-mix(in srgb, var(--haustaube) 22%, var(--card)); font-size: 13px; white-space: nowrap; }
+.med-frac { display: inline-flex; align-items: center; gap: 4px; padding: 3px 10px; border-radius: 11px; background: var(--sunk); font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; flex: none; }
+.med-frac.ok { background: color-mix(in srgb, var(--entlassen) 28%, var(--card)); }
+.med-frac .icon { width: 16px; height: 16px; }
+.med-title { color: var(--ink) !important; }
+.med-freq { margin-left: 8px; padding: 1px 9px; border-radius: 9px; background: var(--btn); font-size: 13px; color: var(--ink); white-space: nowrap; }
+.meds li.med-check-item { align-items: flex-start; }
+.meds li.med-check-item > div { flex: 1; }
+.dose-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.chip.dose { min-height: 44px; padding: 6px 14px; background: var(--card); color: var(--ink); }
+.chip.dose .icon { opacity: .35; }
+.chip.dose.on { background: var(--L, #3f7320) var(--D, #457a24); border-color: var(--L, #3f7320) var(--D, #457a24); color: #fff; }
+.chip.dose.on .icon { opacity: 1; }
+.vac-dues { display: grid; gap: 10px; }
+.vac-due { display: grid; gap: 10px; padding: 14px; border-radius: 14px; background: var(--sunk); border-left: 4px solid var(--pflege); }
+.vac-due.soon { background: color-mix(in srgb, var(--pflege) 14%, var(--card)); border-left-color: var(--pflege); }
+.vac-due.over { background: var(--L, #fbe0d2) var(--D, #4a2a1c); border-left-color: var(--accent); }
+.vac-due p { font-size: 15px; color: var(--soft); margin-top: 2px; }
+.vac-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 10px; color: var(--ink) !important; }
+.vac-date { font-size: 14px; color: var(--soft); font-variant-numeric: tabular-nums; }
+
 .about { margin-top: 8px; font-size: 14px; line-height: 1.9; color: var(--soft); text-align: center; }
 
 /* Ältere Browser: ohne :has() die Auswahl sichtbar ankreuzen, ohne color-mix() einfache Flächen */
@@ -403,7 +451,7 @@ form#privacy-form { display: grid; gap: 16px; }
   .chip input, .segment input, .level input { position: static; flex: none; width: 20px; height: 20px; opacity: 1; accent-color: var(--blue); }
 }
 @supports not (color: color-mix(in srgb, red, red)) {
-  .badge, .live, .ask, .level { background: var(--sunk); }
+  .badge, .live, .ask, .level, .med-home, .med-frac.ok, .vac-due.soon { background: var(--sunk); }
   .badge .icon { stroke: var(--ink); }
   .t1, .t2, .t3, .t4 { --t: var(--c); }
   .t1, .t3 { filter: brightness(.75); }

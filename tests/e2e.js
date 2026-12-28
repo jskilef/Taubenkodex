@@ -486,7 +486,7 @@ if (PART) (async () => {
 
   await step('Kein seitliches Scrollen bei 360 px', async () => {
     const s = await device({ viewport: { width: 360, height: 740 } });
-    for (const r of ['pflege', 'kodex', 'neu', 'statistik', 'gruppen', 'privatsphaere', 'backup']) { await go(s, r); assert.equal(await s.evaluate(() => document.documentElement.scrollWidth), 360, r); }
+    for (const r of ['pflege', 'medikamente', 'kodex', 'neu', 'statistik', 'gruppen', 'privatsphaere', 'backup']) { await go(s, r); assert.equal(await s.evaluate(() => document.documentElement.scrollWidth), 360, r); }
     await s.context().close();
   });
 
@@ -651,6 +651,213 @@ if (PART) (async () => {
     });
     assert.equal(maxNrOk, true);
     await p2.context().close();
+    await p.context().close();
+  });
+
+  await step('Hexamiten als vorgegebene Erkrankung in Formular und Gruppenstatistik', async () => {
+    const p = await device();
+    await go(p, 'neu');
+    assert(await p.locator('#tag-chips .chip', { hasText: 'Hexamiten' }).isVisible());
+    await p.fill('#f-name', 'Hexa');
+    await p.locator('#tag-chips .chip', { hasText: 'Hexamiten' }).click();
+    await p.click('.savebar .btn');
+    await p.waitForSelector('.portrait');
+    assert.match(await p.textContent('.facts'), /Hexamiten/);
+    const anon = await p.evaluate(() => TK.anonView(TK.state.birds.find((b) => b.name === 'Hexa')));
+    assert.deepEqual(anon.tags, ['Hexamiten']);
+    await p.context().close();
+  });
+
+  await step('Impfpass: Impfungen, Zweitimpfungs-Erinnerung, Filter, Kalender-Export und Privatsphäre', async () => {
+    const p = await device({ viewport: { width: 360, height: 740 } });
+    // Altdatensatz ohne vaccines-Feld und zusätzliche Tauben in verschiedenen Status
+    await p.evaluate(async () => {
+      const pf = await TK.store.saveBird(TK.cleanBird({ id: 'vac-pf', nr: 201, name: 'Impfpflege', status: 'pflege', intakeDate: TK.daysAgo(30) }));
+      const alt = { ...pf }; delete alt.vaccines;
+      await new Promise((ok, no) => { const q = indexedDB.open('taubenkodex'); q.onerror = no; q.onsuccess = () => { const x = q.result.transaction('birds', 'readwrite'); x.objectStore('birds').put(alt); x.oncomplete = () => { q.result.close(); ok(); }; x.onerror = no; }; });
+      await TK.store.saveBird(TK.cleanBird({ id: 'vac-ht', nr: 202, name: 'Impfhaus', status: 'haustaube', intakeDate: TK.daysAgo(60), homeDate: TK.daysAgo(40), vaccines: [{ against: 'PMV', date: TK.daysAgo(16), nextDate: TK.addDays(TK.today(), 5), nextKind: 'zweit', product: 'Colombovac', vet: 'Praxis Nord' }] }));
+      await TK.store.saveBird(TK.cleanBird({ id: 'vac-ent', nr: 203, name: 'EntlassenV', status: 'entlassen', intakeDate: TK.daysAgo(40), releaseDate: TK.daysAgo(10), vaccines: [{ against: 'PMV', date: TK.daysAgo(35), nextDate: TK.daysAgo(5), nextKind: 'zweit' }] }));
+      await TK.store.saveBird(TK.cleanBird({ id: 'vac-tot', nr: 204, name: 'VerstorbenV', status: 'verstorben', intakeDate: TK.daysAgo(40), deathDate: TK.daysAgo(10), vaccines: [{ against: 'Pocken', date: TK.daysAgo(35), nextDate: TK.daysAgo(5), nextKind: 'auffrischung' }] }));
+    });
+    await p.reload();
+    await go(p, 'taube-vac-pf');
+    assert.match(await p.textContent('.vaccines'), /Noch keine Impfung eingetragen/);
+
+    // Validierungen im Impf-Sheet
+    const err = () => p.textContent('dialog .form-error');
+    await p.click('[data-act=vac-add]'); await p.waitForSelector('#v-against');
+    await sheet(p, 'Speichern'); assert.match(await err(), /wogegen geimpft/);
+    await p.locator('[data-vac-pick="PMV"]').click();
+    await p.fill('#v-date', await p.evaluate(() => TK.addDays(TK.today(), 2)));
+    await sheet(p, 'Speichern'); assert.match(await err(), /Zukunft/);
+    const d25 = await p.evaluate(() => TK.daysAgo(25));
+    await p.fill('#v-date', d25);
+    await p.fill('#v-next', await p.evaluate(() => TK.daysAgo(30)));
+    await sheet(p, 'Speichern'); assert.match(await err(), /vor dem Impfdatum/);
+
+    // Schnellwahl Zweitimpfung (+3 Wo.) relativ zu d25 -> vor 4 Tagen (überfällig)
+    await p.locator('[data-vac-next="zweit:21"]').click();
+    assert.equal(await p.inputValue('#v-next'), await p.evaluate((d) => TK.addDays(d, 21), d25));
+    assert.equal(await p.inputValue('#v-nextkind'), 'zweit');
+    await p.fill('#v-product', 'RP Vacc'); await p.fill('#v-batch', 'CH-42'); await p.fill('#v-vet', 'Praxis Süd');
+    await p.fill('#v-notes', '<img src=x onerror="window.vacXss=1"> gut vertragen');
+    await sheet(p, 'Speichern'); await gone(p);
+
+    const vacText = await p.textContent('.vaccines');
+    assert.match(vacText, /Zweitimpfung: PMV[\s\S]*überfällig seit 4 Tagen/);
+    assert.match(vacText, /RP Vacc · Charge CH-42 · Praxis Süd/);
+    assert(vacText.includes('<img src=x'));
+    assert.equal(await p.evaluate(() => window.vacXss), undefined);
+    assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), 360);
+
+    // Kalender-Export (.ics)
+    const icsPath = await download(p, () => p.click('[data-act=vac-ics]'));
+    const ics = fs.readFileSync(icsPath, 'utf8');
+    assert.match(ics, /^BEGIN:VCALENDAR\r\n[\s\S]*BEGIN:VEVENT\r\n[\s\S]*DTSTART;VALUE=DATE:\d{8}\r\n[\s\S]*SUMMARY:Zweitimpfung PMV[\s\S]*Impfpflege[\s\S]*BEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-P1D\r\n[\s\S]*END:VCALENDAR\r\n$/);
+
+    // Hinweis auf Startseite und im Kodex: zeigt Pflege- und Haustaube, ignoriert Entlassen/Verstorben
+    await go(p, 'pflege');
+    const note = await p.textContent('.vac-note');
+    assert.match(note, /2 Impfungen stehen an/);
+    assert.match(note, /Impfpflege \(PMV, überfällig\)/);
+    assert.match(note, /Impfhaus \(PMV, in 5 Tagen\)/);
+    assert.doesNotMatch(note, /EntlassenV|VerstorbenV/);
+    assert(await p.locator('.vac-note.warn').isVisible());
+    assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), 360);
+
+    // Filter „Nur mit fälliger Impfung“ im Kodex und Suche nach Impfstoff
+    await go(p, 'kodex');
+    await p.click('#filter-btn');
+    await p.locator('dialog .check', { hasText: 'Nur mit fälliger Impfung' }).click();
+    await sheet(p, 'Anwenden'); await gone(p);
+    assert.equal(await p.locator('.card').count(), 2);
+    assert.match(await p.textContent('#results'), /Impfpflege[\s\S]*Impfhaus|Impfhaus[\s\S]*Impfpflege/);
+    await p.click('[data-act=unfilter][data-key=vacDue]');
+    await p.fill('#q', 'Colombovac');
+    assert.equal(await p.locator('.card').count(), 1);
+    await p.fill('#q', '');
+
+    // Zweitimpfung direkt über „Jetzt eintragen“ dokumentieren -> übernimmt Daten & schlägt Auffrischung +1 Jahr vor; alter Hinweis verschwindet
+    await go(p, 'taube-vac-pf');
+    await p.click('[data-act=vac-followup]'); await p.waitForSelector('#v-against');
+    assert.equal(await p.inputValue('#v-against'), 'PMV');
+    assert.equal(await p.inputValue('#v-product'), 'RP Vacc');
+    assert.equal(await p.inputValue('#v-vet'), 'Praxis Süd');
+    assert.equal(await p.inputValue('#v-nextkind'), 'auffrischung');
+    assert.equal(await p.inputValue('#v-next'), await p.evaluate(() => TK.addYears(TK.today(), 1)));
+    await sheet(p, 'Speichern'); await gone(p);
+    assert.equal(await p.locator('.vac-due.over').count(), 0);
+    assert.match(await p.textContent('.vaccines'), /Auffrischung: PMV/);
+    assert.match(await p.textContent('.vaccines'), /Zweitimpfung vom .* erledigt/);
+
+    // Formular-Speichern lässt Impfpass in Ruhe; Privatsphäre hält ihn lokal; Backup nimmt ihn vollständig mit
+    await go(p, 'bearbeiten-vac-pf'); await p.fill('#f-area', 'Park'); await p.click('.savebar .btn'); await p.waitForSelector('.vaccines');
+    assert.equal(await p.evaluate(() => TK.store.bird('vac-pf').vaccines.length), 2);
+    const leaked = await p.evaluate(() => { const b = TK.store.bird('vac-pf'); const felder = new Proxy({}, { get: () => true }); return JSON.stringify([TK.shareView(b, { level: 'gruppe', ort: 'genau', felder }), TK.anonView(b)]); });
+    assert.doesNotMatch(leaked, /vaccines|RP Vacc|CH-42|Praxis Süd/);
+
+    await go(p, 'backup');
+    const bFile = await download(p, () => p.click('[data-act=b-save]'));
+    assert.match(fs.readFileSync(bFile, 'utf8'), /RP Vacc/);
+    const q = await device();
+    await go(q, 'backup'); await upload(q, () => q.click('[data-act=import]'), bFile);
+    await q.waitForSelector('[name=mode]', { state: 'attached' }); await q.locator('.level', { hasText: 'Alles ersetzen' }).click();
+    await sheet(q, 'Einspielen'); await gone(q);
+    await q.waitForFunction(() => TK.store.bird('vac-pf')?.vaccines.length === 2);
+    await q.context().close();
+
+    // Bearbeiten, Löschen und ungültige Impf-Einträge bereinigen
+    await go(p, 'taube-vac-pf');
+    await p.locator('[data-act=vac-edit]').first().click(); await p.click('#v-del'); await gone(p);
+    assert.equal(await p.evaluate(() => TK.store.bird('vac-pf').vaccines.length), 1);
+    assert.deepEqual(await p.evaluate(() => [{}, null, { against: 'PMV', date: '2026-02-30' }, { against: '', date: '2026-02-01' }].map(TK.cleanVaccine)), [null, null, null, null]);
+    assert.deepEqual(await p.evaluate(() => { const { id, ...x } = TK.cleanVaccine({ against: 'PMV', date: '2026-05-10', nextDate: '2026-05-01', nextKind: 'bogus' }); return x; }), { against: 'PMV', product: '', date: '2026-05-10', nextDate: '', nextKind: '', batch: '', vet: '', notes: '' });
+    await p.context().close();
+  });
+
+  await step('Medikamenten-Checkliste: tägliche Gaben (1×/2×/3×), Tageswechsel, Synchronisation und Privatsphäre', async () => {
+    const p = await device({ viewport: { width: 360, height: 740 } });
+    // Beispiele entfernen und eigene Tauben anlegen (Pflege, Haustaube, Entlassen)
+    await p.evaluate(async () => {
+      await TK.store.removeDemo();
+      await TK.store.saveBird(TK.cleanBird({ id: 'mc-pf', nr: 301, name: 'MedPflege', status: 'pflege', intakeDate: TK.daysAgo(10) }));
+      await TK.store.saveBird(TK.cleanBird({ id: 'mc-ht', nr: 302, name: 'MedHaus', status: 'haustaube', intakeDate: TK.daysAgo(20), homeDate: TK.daysAgo(10), meds: [{ id: 'm-ht', name: 'Augentropfen', dose: '1 Tropfen', times: 1, from: TK.daysAgo(3) }] }));
+      await TK.store.saveBird(TK.cleanBird({ id: 'mc-ent', nr: 303, name: 'MedEntlassen', status: 'entlassen', intakeDate: TK.daysAgo(20), releaseDate: TK.daysAgo(1), meds: [{ id: 'm-ent', name: 'AltMittel', from: TK.daysAgo(5) }] }));
+    });
+    // Auf Steckbrief von MedPflege ein 2× tägliches Mittel eintragen
+    await go(p, 'taube-mc-pf');
+    await p.click('[data-act=med-add]'); await p.waitForSelector('#m-name');
+    await p.fill('#m-name', 'Ronidazol'); await p.fill('#m-dose', '0,5 ml');
+    await p.locator('dialog .segment label', { hasText: '2× täglich' }).click();
+    await p.fill('#m-from', await p.evaluate(() => TK.daysAgo(2)));
+    await sheet(p, 'Speichern'); await gone(p);
+    assert.match(await p.textContent('.facts'), /Ronidazol2× täglichläuft/);
+    assert.equal(await p.locator('[data-act=med-toggle]').count(), 2);
+
+    // Startseite zeigt kompakte Medikamenten-Leiste (0 von 3 Gaben, 2 Tauben offen)
+    await go(p, 'pflege');
+    assert.match(await p.textContent('.todo-bar'), /Medikamente heute[\s\S]*0 von 3 Gaben · 2 Tauben offen/);
+    assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), 360);
+
+    // Checkliste öffnen: Pflege + Haustaube sichtbar, Entlassen ausgeschlossen
+    await p.click('.todo-bar'); await p.waitForFunction(() => document.body.dataset.route === 'medikamente');
+    assert.equal(await p.locator('.med-group').count(), 2);
+    assert.doesNotMatch(await p.textContent('#view'), /MedEntlassen/);
+    assert.match(await p.textContent('.med-summary'), /0 von 3 Gaben[\s\S]*2 Tauben noch offen/);
+    assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), 360);
+
+    // Erste Gabe für MedPflege (Morgens) und einzige Gabe für MedHaus abhaken
+    await p.locator('[data-act=med-toggle][data-bird=mc-pf][data-slot="0"]').click();
+    await p.waitForSelector('[data-act=med-toggle][data-bird=mc-pf][data-slot="0"][aria-pressed=true]');
+    await p.locator('[data-act=med-toggle][data-bird=mc-ht][data-slot="0"]').click();
+    await p.waitForSelector('.med-group.done');
+    assert.match(await p.textContent('.med-summary'), /2 von 3 Gaben[\s\S]*1 Taube noch offen/);
+    // Erledigte Taube rutscht nach unten
+    assert.match(await p.locator('.med-group').first().textContent(), /MedPflege/);
+    assert.match(await p.locator('.med-group').last().textContent(), /MedHaus/);
+
+    // Synchronisation mit dem Steckbrief: Morgens abgehakt, Abends noch offen; dort Abends abhaken -> alles erledigt
+    await p.locator('.med-bird-link', { hasText: 'MedPflege' }).click();
+    await p.waitForSelector('.portrait');
+    assert.equal(await p.locator('[data-act=med-toggle][data-slot="0"]').getAttribute('aria-pressed'), 'true');
+    assert.equal(await p.locator('[data-act=med-toggle][data-slot="1"]').getAttribute('aria-pressed'), 'false');
+    await p.locator('[data-act=med-toggle][data-slot="1"]').click();
+    await p.waitForSelector('[data-act=med-toggle][data-slot="1"][aria-pressed=true]');
+
+    // Bearbeiten des Mittels behält den Abhak-Verlauf bei
+    await p.click('[data-act=med-edit]'); await p.fill('#m-notes', 'Nach dem Fressen'); await sheet(p, 'Speichern'); await gone(p);
+    assert.equal(await p.locator('[data-act=med-toggle][data-slot="0"]').getAttribute('aria-pressed'), 'true');
+    assert.equal(await p.locator('[data-act=med-toggle][data-slot="1"]').getAttribute('aria-pressed'), 'true');
+
+    // Auf Startseite „Alles erledigt“
+    await go(p, 'pflege');
+    assert.match(await p.textContent('.todo-bar.done'), /3 von 3 Gaben · Alles erledigt/);
+
+    // Tageswechsel zu Gestern und zurück zu Heute
+    await go(p, 'medikamente');
+    assert.equal(await p.locator('[data-act=med-day][data-dir="1"]').isDisabled(), true);
+    await p.click('[data-act=med-day][data-dir="-1"]');
+    assert.match(await p.textContent('.med-day-label'), /Gestern/);
+    assert.match(await p.textContent('.med-summary'), /0 von 3 Gaben/);
+    await p.locator('[data-act=med-toggle][data-bird=mc-pf][data-slot="0"]').click();
+    await p.waitForSelector('.med-summary:has-text("1 von 3 Gaben")');
+    await p.click('[data-act=med-day][data-dir="0"]');
+    assert.match(await p.textContent('.med-day-label'), /Heute/);
+    assert.match(await p.textContent('.med-summary'), /3 von 3 Gaben[\s\S]*Alles erledigt/);
+
+    // Privatsphäre: given wird nicht in shareView geteilt, bleibt aber im Backup erhalten
+    const shared = await p.evaluate(() => { const b = TK.store.bird('mc-pf'); const felder = new Proxy({}, { get: () => true }); return JSON.stringify(TK.shareView(b, { level: 'gruppe', ort: 'genau', felder })); });
+    assert.doesNotMatch(shared, /"given"/);
+    assert.match(shared, /"times":2/);
+
+    await go(p, 'backup');
+    const mFile = await download(p, () => p.click('[data-act=b-save]'));
+    const q = await device();
+    await go(q, 'backup'); await upload(q, () => q.click('[data-act=import]'), mFile);
+    await q.waitForSelector('[name=mode]', { state: 'attached' }); await q.locator('.level', { hasText: 'Alles ersetzen' }).click();
+    await sheet(q, 'Einspielen'); await gone(q);
+    await q.waitForFunction(() => TK.store.bird('mc-pf')?.meds[0]?.given?.length === 3);
+    await q.context().close();
     await p.context().close();
   });
 

@@ -106,7 +106,11 @@
     },
     async reload() {
       const [birds, settings] = await Promise.all([all('birds'), get('kv', 'settings')]);
-      S.birds = birds.map((b) => ({ ...b, diary: b.diary || [], ageClass: TK.cleanAge(b.ageClass), ...(b.privacy && { privacy: TK.cleanPrivacy(b.privacy) }) }));
+      S.birds = birds.map((b) => ({
+        ...b, diary: b.diary || [], vaccines: b.vaccines || [],
+        meds: (b.meds || []).map((m) => ({ times: 1, given: [], ...m })),
+        ageClass: TK.cleanAge(b.ageClass), ...(b.privacy && { privacy: TK.cleanPrivacy(b.privacy) }),
+      }));
       S.settings = settings || S.settings || DEFAULTS();
       S.settings.privacy = TK.cleanPrivacy(S.settings.privacy);
       if (!TK.validSecret(S.settings.sk)) { // erster Start oder Vorversion
