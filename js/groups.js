@@ -56,12 +56,14 @@
   const okCache = new Map();
   const verifyOp = (op, by) => {
     const k = `${op.s}${by}${op.d}`;
-    if (!okCache.has(k)) {
-      let ok = false;
-      try { ok = N.schnorr.verify(unb64url(op.s), hash(op.d), N.hexToBytes(by)); } catch { /* ungültig */ }
-      okCache.set(k, ok);
+    if (okCache.has(k)) return true;
+    let ok = false;
+    try { ok = N.schnorr.verify(unb64url(op.s), hash(op.d), N.hexToBytes(by)); } catch { /* ungültig */ }
+    if (ok) {
+      if (okCache.size > 10000) okCache.clear();
+      okCache.set(k, true);
     }
-    return okCache.get(k);
+    return ok;
   };
   // Unterschriebene Austrittserklärung: Damit darf jede Admin-Person jemanden austragen, auch Ranghöhere.
   // Sie gilt nur für die laufende Mitgliedschaft (since = Schritt der Aufnahme), nicht nach einem späteren Wiedereintritt.
@@ -124,7 +126,10 @@
   TK.groupState = (g) => {
     if (!g.log.length) return null;
     const k = opHash(g.log.at(-1));
-    if (!stateCache.has(k)) stateCache.set(k, replay(g.log));
+    if (!stateCache.has(k)) {
+      if (stateCache.size > 500) stateCache.clear();
+      stateCache.set(k, replay(g.log));
+    }
     return stateCache.get(k);
   };
 
@@ -143,7 +148,7 @@
       declined: Array.isArray(g.declined) ? g.declined.filter((x) => HEX64.test(x)) : [],
       demoSk: TK.validSecret(g.demoSk) ? g.demoSk : '',
       // Zeitpunkte der neuesten lesbaren Liste und eines Ausschlusses, damit veraltete Listen nichts umwerfen
-      listAt: Number(g.listAt) || 0, outAt: Number(g.outAt) || 0,
+      listAt: Number(g.listAt) || 0, outAt: Number(g.outAt) || 0, outBy: HEX64.test(g.outBy || '') ? g.outBy : '',
     };
   };
 
@@ -171,6 +176,7 @@
     if (s.length <= MAX_CONTENT) return [s];
     const size = MAX_CONTENT - 40;
     const n = Math.ceil(s.length / size);
+    if (n > MAX_PAGES) { console.warn('Mitgliederliste zu groß für den Abgleich'); return []; }
     return Array.from({ length: n }, (_, i) => `liste.${checksum(s)}.${i}.${n}.${s.slice(i * size, (i + 1) * size)}`);
   };
   const askTopic = (secret) => hex(mac(unb64url(secret), 'anfragen'));
@@ -191,7 +197,7 @@
   };
   const validEvent = (e) => {
     try {
-      return e.kind === KIND && HEX64.test(e.pubkey) && HEX64.test(e.id) && Number.isInteger(e.created_at) && e.created_at < now() + DAY &&
+      return e.kind === KIND && HEX64.test(e.pubkey) && HEX64.test(e.id) && Number.isInteger(e.created_at) && e.created_at > 0 && e.created_at <= now() + 600 &&
         typeof e.content === 'string' && e.content.length <= 65536 && Array.isArray(e.tags) && e.tags.length < 10 && /^[0-9a-f]{40}$/.test(tag(e, 'd') || '') &&
         eventId(e) === e.id && N.schnorr.verify(N.hexToBytes(e.sig), N.hexToBytes(e.id), N.hexToBytes(e.pubkey));
     } catch { return false; }
@@ -276,7 +282,7 @@
     return { content, parts };
   };
 
-  const saveGroup = async (g) => { await TK.store.write([['groups', 'put', g]]); };
+  const saveGroup = async (g) => { await TK.store.write([['groups', 'put', g]]); TK.onStore?.(); };
 
   // Eigene Schritte anhängen. Nach einem Ausschluss entsteht sofort ein neuer Schlüssel.
   const append = (g, body) => {
@@ -385,6 +391,7 @@
       if (!g.keys[k]) return null; // Schlüssel kommt vielleicht noch, daher nicht merken
       try { v = await openJSON(unb64url(g.keys[k]), box, `${g.id}|${ev.pubkey}|${tag(ev, 'd')}`); } catch { /* beschädigt */ }
     }
+    if (opened.size > 10000) opened.clear();
     opened.set(ev.id, v);
     return v;
   };
@@ -393,6 +400,9 @@
     const next = before.length ? better(before, found.log) : found.log;
     if (next === found.log || !g.keys[found.keyId]) g.keys = { ...g.keys, [found.keyId]: found.key };
     if (next === before) return false;
+    let fork = 0;
+    while (fork < before.length && fork < next.length && before[fork].d === next[fork].d) fork++;
+    const renamed = next.slice(fork).some((o) => JSON.parse(o.d).t === 'name');
     g.log = next;
     const st = TK.groupState(g);
     g.name = st.name;
@@ -402,7 +412,7 @@
     for (const o of before) {
       if (have.has(o.d)) continue;
       const { t, m, n, a, b } = JSON.parse(o.d);
-      if (b === S.me && t !== 'gruendung') append(g, { t, m, n, a });
+      if (b === S.me && t !== 'gruendung' && !(t === 'name' && renamed)) append(g, { t, m, n, a });
     }
     return true;
   };
@@ -430,14 +440,17 @@
       if (got === 'kein-fach' && !own) {
         // Liste einer bekannten Admin-Person ohne Fach für mich: ausgeschlossen
         const sent = rows.get(`${g.id}|${S.me}|${listTags(g)[0]}`)?.ev.created_at || 0;
-        if (g.status === 'aktiv' && st?.admins.includes(ev.pubkey) && JSON.parse(content).k !== st.keyId && at > Math.max(g.listAt, sent)) {
-          g.status = 'draussen'; g.outAt = at; changed = true; list.push(...parts);
+        const prev = rows.get(`${g.id}|${ev.pubkey}|${listTags(g)[0]}`)?.ev.created_at || 0;
+        if (g.status === 'aktiv' && st?.admins.includes(ev.pubkey) && JSON.parse(content).k !== st.keyId && (at > Math.max(g.listAt, sent) || (prev > 0 && at > prev))) {
+          g.status = 'draussen'; g.outAt = Math.min(at, now()); g.outBy = ev.pubkey; changed = true; list.push(...parts);
         }
       } else if (got && got !== 'kein-fach') {
         for (const p of parts) tips.set(p.id, opHash(got.log.at(-1)));
         if (await adopt(g, got)) changed = true;
         g.listAt = Math.max(g.listAt, at);
-        const state = TK.groupState(g).members.has(S.me) ? (at >= g.outAt ? 'aktiv' : g.status) : 'draussen';
+        const cur = TK.groupState(g);
+        if (g.outBy && !cur.admins.includes(g.outBy)) { g.outAt = 0; g.outBy = ''; }
+        const state = cur.members.has(S.me) ? (at >= g.outAt ? 'aktiv' : g.status) : 'draussen';
         if (state !== g.status) { g.status = state; changed = true; }
         list.push(...parts);
       }
@@ -484,7 +497,7 @@
         byPk.set(ev.pubkey, p);
         p.createdAt = Math.max(p.createdAt, ev.created_at * 1000);
         if (v?.k === 'profil') { p.senderName = TK.str(v.name, 60) || p.senderName; p.exit = v.left === true && validExit(st, ev.pubkey, v.a) ? v.a : ''; p.left = !!p.exit || (v.left === true && ev.content.startsWith(`${st.keyId}.`)); } // ohne Erklärung (bis 0.9.1) gilt ein Abschied nur bis zum nächsten Schlüsselwechsel
-        if (v?.k === 'taube' && v.bird) { if (TK.FEATURES.steckbriefe) p.birds.push(v.bird); else p.anon.push(TK.anonView(TK.cleanBird(v.bird))); }
+        if (v?.k === 'taube' && v.bird && typeof v.bird === 'object') { if (TK.FEATURES.steckbriefe) p.birds.push(v.bird); else p.anon.push(TK.anonView(TK.cleanBird(v.bird))); }
         if (v?.k === 'anonym' && Array.isArray(v.list)) p.anon.push(...v.list);
       }
       for (const p of byPk.values()) {
@@ -597,16 +610,24 @@
     }),
     dropGroup: (gid) => queue(async () => {
       const g = S.groups.find((x) => x.id === gid);
-      await TK.store.write([['groups', 'delete', gid], ['kv', 'delete', TK.groupFolderKey(g)], ...rowsOf(g).map((r) => ['events', 'delete', r.key])]);
-      for (const r of rowsOf(g)) rows.delete(r.key);
+      if (!g) return;
+      const dead = rowsOf(g);
+      await TK.store.write([['groups', 'delete', gid], ['kv', 'delete', TK.groupFolderKey(g)], ...dead.map((r) => ['events', 'delete', r.key])]);
+      for (const r of dead) { rows.delete(r.key); opened.delete(r.ev.id); }
       for (const [key, x] of twin) if (x.gid === gid) twin.delete(key);
+      for (const key of [...pending.keys()]) if (key.startsWith(`${gid}|`)) pending.delete(key);
+      tagCache.delete(gid);
       leaving.delete(gid);
       S.groups = S.groups.filter((x) => x.id !== gid);
       await derive();
+      TK.onStore?.();
       TK.sync?.wake(true);
     }),
-    cleanEventRow: (r) => {
-      const g = S.groups.find((x) => x.id === r?.gid);
+    clearGroupCaches: () => {
+      okCache.clear(); stateCache.clear(); tagCache.clear(); opened.clear(); photoCache.clear(); pending.clear(); twin.clear();
+    },
+    cleanEventRow: (r, groups = S.groups) => {
+      const g = groups.find((x) => x.id === r?.gid);
       return g && validEvent(r.ev) ? { key: rowKey(g, r.ev), gid: g.id, ev: r.ev, h: typeof r.h === 'string' ? r.h : undefined } : null;
     },
   });

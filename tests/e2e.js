@@ -486,6 +486,100 @@ if (PART) (async () => {
   await step('Kein seitliches Scrollen bei 360 px', async () => {
     const s = await device({ viewport: { width: 360, height: 740 } });
     for (const r of ['pflege', 'kodex', 'neu', 'statistik', 'gruppen', 'privatsphaere', 'backup']) { await go(s, r); assert.equal(await s.evaluate(() => document.documentElement.scrollWidth), 360, r); }
+    await s.context().close();
+  });
+
+  await step('Prüfungen aus dem Audit: Pakete, Fotos, Base64, Relays, Rückkehr und Barrierefreiheit', async () => {
+    const p = await device();
+    // 1. cleanPackage umgeht cleanAnon nicht mehr; ungültige Monate/careDays/Tags werden bereinigt
+    const pkg = await p.evaluate(() => {
+      const x = TK.cleanPackage({ groupId: 'g1', senderId: 's1', anon: [
+        { anon: true, status: 'bogus', intakeDate: null, tags: ['Geheim'] },
+        { anon: true, month: '2026-05', status: 'entlassen', careDays: '', tags: ['PMV', 'Eigen'] },
+        { month: '2026-06', status: 'pflege', careDays: false, tags: ['PMV'] },
+      ] });
+      const st = TK.stats(x.anon);
+      return { n: x.anon.length, tags: x.anon.map((b) => b.tags), days: x.anon.map((b) => b.careDays), total: st.total };
+    });
+    assert.deepEqual(pkg, { n: 2, tags: [['PMV', 'Sonstiges'], ['PMV']], days: [null, null], total: 2 });
+
+    // 2. cleanPhoto weist gefälschte JPEGs, angehängte Daten, MPF-APP2 und übergroße Bilder sauber ab bzw. zeichnet neu
+    const imgRes = await p.evaluate(async () => {
+      const fake = new Blob([new Uint8Array([0xff, 0xd8, 0xff, 0xda, 0x00, 0x00])], { type: 'image/jpeg' });
+      const fakeOut = await TK.cleanPhoto(fake, 480);
+      const cv = document.createElement('canvas'); cv.width = 600; cv.height = 600; cv.getContext('2d').fillRect(0, 0, 600, 600);
+      const big = await new Promise((ok) => { cv.toBlob(ok, 'image/jpeg', 0.9); });
+      const bigOut = await TK.cleanPhoto(big, 300);
+      const bigBmp = await createImageBitmap(bigOut);
+      const raw = new Uint8Array(await big.arrayBuffer());
+      const trailing = new Blob([raw, new TextEncoder().encode('GEHEIM')], { type: 'image/jpeg' });
+      const trailingOut = await TK.cleanPhoto(trailing, 800);
+      const mpf = new Uint8Array([0xff, 0xe2, 0x00, 0x08, 0x4d, 0x50, 0x46, 0x00, 0x01, 0x02]);
+      const withMpf = new Blob([raw.subarray(0, 2), mpf, raw.subarray(2)], { type: 'image/jpeg' });
+      const mpfOut = await TK.cleanPhoto(withMpf, 800);
+      return {
+        fakeNull: fakeOut === null,
+        bigMax: Math.max(bigBmp.width, bigBmp.height),
+        trailingClean: !(await trailingOut.text()).includes('GEHEIM'),
+        mpfStripped: !(await mpfOut.text()).includes('MPF\0'),
+      };
+    });
+    assert.deepEqual(imgRes, { fakeNull: true, bigMax: 300, trailingClean: true, mpfStripped: true });
+
+    // 3. Defektes Base64 und defektes Backup-Salt werfen keine rohen Ausnahmen
+    const b64Err = await p.evaluate(async () => {
+      const badBlob = TK.dataURLToBlob('data:image/jpeg;base64,A');
+      let saltErr = '';
+      try { await TK.openBackup({ enc: { iterations: 600000, salt: '!' } }, 'pw'); } catch (e) { saltErr = e.message; }
+      return [badBlob, saltErr];
+    });
+    assert.equal(b64Err[0], null); assert.match(b64Err[1], /beschädigt/);
+
+    // 4. Statistik-Zeitreihe enthält auch künftige Aufnahmedaten
+    const fut = await p.evaluate(() => TK.stats([{ intakeDate: '2029-05-01', status: 'pflege', tags: [] }]).series.some((s) => s.key === '2029-05' && s.value === 1));
+    assert.equal(fut, true);
+
+    // 5. Relay-Prüfung lehnt 4 ungültige Adressen ab (kein stilles Zurücksetzen auf Standard)
+    await p.evaluate(() => TK.foundGroup('RelayTest'));
+    await go(p, 'gruppen'); await p.click('[data-group] summary'); await p.click('[data-act=relays]');
+    await p.fill('#g-relays', 'http://a.example\nhttp://b.example\nhttp://c.example\nhttp://d.example');
+    await sheet(p, 'Speichern');
+    await p.waitForSelector('dialog .form-error:has-text("wss://")');
+    await sheet(p, 'Abbrechen'); await gone(p);
+
+    // 6. Verstorbene Haustaube: Einzugsdatum im Formular änder- und leerbar
+    await p.evaluate(async () => {
+      await TK.store.saveBird(TK.cleanBird({ id: 'vh1', nr: 99, name: 'Hanna', status: 'verstorben', intakeDate: TK.daysAgo(10), homeDate: TK.daysAgo(5), deathDate: TK.daysAgo(1) }));
+    });
+    await go(p, 'bearbeiten-vh1'); assert.equal(await p.locator('#f-vhome').count(), 1);
+    await p.fill('#f-vhome', ''); await p.click('.savebar .btn'); await p.waitForSelector('.portrait');
+    assert.equal(await p.evaluate(() => TK.store.bird('vh1').homeDate), '');
+
+    // 7. Barrierefreiheit: Tooltip verschwindet bei focusout, Diagrammpunkte haben aria-label
+    await go(p, 'statistik');
+    const a11y = await p.evaluate(() => {
+      const seg = document.querySelector('.stackbar i');
+      seg.focus();
+      const shown = !document.querySelector('#tip').hidden;
+      seg.blur();
+      return { hasLabel: !!seg.getAttribute('aria-label'), shown, hiddenAfterBlur: document.querySelector('#tip').hidden };
+    });
+    assert.deepEqual(a11y, { hasLabel: true, shown: true, hiddenAfterBlur: true });
+
+    // 8. Rückkehr zur Startseite ohne Hash lädt Daten neu; ?state= wird bei deaktiviertem autoBackup ignoriert
+    const p2 = await device();
+    await p2.goto(`${URL_}?state=fremd`); await p2.waitForSelector('.hero');
+    assert.equal(await p2.evaluate(() => location.hash), '');
+    const reloaded = await p2.evaluate(async () => {
+      let n = 0; const orig = TK.store.reload; TK.store.reload = async (...args) => { n++; return orig(...args); };
+      document.dispatchEvent(new Event('visibilitychange'));
+      await new Promise((r) => setTimeout(r, 100));
+      TK.store.reload = orig;
+      return n;
+    });
+    assert(reloaded >= 1);
+    await p2.context().close();
+    await p.context().close();
   });
 
   } else if (PART === 'cloud') {
@@ -921,6 +1015,11 @@ if (PART) (async () => {
     await c.evaluate((o) => TK.importGroupFile(o), await file(a)); await a.evaluate((o) => TK.importGroupFile(o), await file(c));
     const st = (p) => p.evaluate(() => { const s = TK.groupState(TK.state.groups[0]); return [s.tip, [...s.members.values()].sort().join()]; });
     assert.deepEqual(await st(a), await st(c)); assert.match((await st(a))[1], /E,F/);
+    // Gleichzeitige Umbenennung: der ranghöhere Name gewinnt und wird nicht vom nachrangigen Zweig überschrieben
+    await act(a, { t: 'name', n: 'Nord Chef' }); await act(c, { t: 'name', n: 'Nord Alt' });
+    await c.evaluate((o) => TK.importGroupFile(o), await file(a)); await a.evaluate((o) => TK.importGroupFile(o), await file(c));
+    for (const p of [a, c]) assert.equal(await p.evaluate(() => TK.groupState(TK.state.groups[0]).name), 'Nord Chef');
+    await act(a, { t: 'name', n: 'Nord' });
     await act(a, { t: 'ausschluss', m: other }); await act(a, { t: 'ausschluss', m: more });
     await c.evaluate((g) => TK.updateGroup(g, { auto: true }), gid);
     await wait(c, () => TK.groupState(TK.state.groups[0]).members.size === 2);

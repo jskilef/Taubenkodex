@@ -3,8 +3,9 @@
 {
   const S = TK.state;
   TK.RELAYS = ['wss://relay.damus.io', 'wss://nos.lol', 'wss://relay.primal.net', 'wss://relay.nostr.net'];
+  TK.validRelay = (u) => typeof u === 'string' && /^wss:\/\/[\w.-]+(:\d+)?(\/[\w./-]*)?$/.test(u);
   TK.cleanRelays = (list) => {
-    const ok = (Array.isArray(list) ? list : []).filter((u) => typeof u === 'string' && /^wss:\/\/[\w.-]+(:\d+)?(\/[\w./-]*)?$/.test(u)).slice(0, 8);
+    const ok = (Array.isArray(list) ? list : []).filter(TK.validRelay).slice(0, 8);
     return ok.length ? [...new Set(ok)] : [...TK.RELAYS];
   };
 
@@ -155,7 +156,12 @@
       }, 200);
     },
     // Nach Rückkehr zur App oder ins Netz sofort neu verbinden
-    retryNow() { for (const l of links.values()) if (!l.ws || l.ws.readyState > 1) { clearTimeout(l.timer); l.tries = 0; l.open(); } },
+    retryNow() {
+      for (const l of links.values()) {
+        if (!l.ws || l.ws.readyState > 1) { clearTimeout(l.timer); l.tries = 0; l.open(); }
+        else if (l.ws.readyState === 1 && !l.ready) { clearTimeout(l.renew); l.closed = 0; l.topics = ''; l.subscribe(); }
+      }
+    },
     // Beim Verlassen einer Gruppe: Abschied an alle erreichbaren Relays, höchstens zehn Sekunden
     async farewell(g, events) {
       const ls = [...links.values()].filter((l) => l.ready && g.relays.includes(l.url));

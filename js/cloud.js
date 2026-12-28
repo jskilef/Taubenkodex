@@ -169,7 +169,7 @@
   };
   // Schlüssel sofort aus der Adresszeile nehmen, noch bevor irgendetwas anderes lädt
   let answer = null;
-  {
+  if (TK.FEATURES.autoBackup) {
     const q = new URLSearchParams(location.search.slice(1)); const f = new URLSearchParams(location.hash.slice(1));
     const x = q.has('state') ? q : f.has('state') ? f : null;
     if (x) { answer = Object.fromEntries(x); history.replaceState(null, '', `${location.pathname}#backup`); }

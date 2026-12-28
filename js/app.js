@@ -18,6 +18,10 @@
   };
 
   TK.render = () => {
+    TK.onLeave?.();
+    TK.onLeave = null;
+    const tip = $('#tip');
+    if (tip) tip.hidden = true;
     const [name, a, b] = parse();
     const n = ++drawn;
     const live = () => n === drawn; // asynchrone Ansichten dürfen eine neuere nicht überschreiben
@@ -90,7 +94,7 @@
 
   // Zweiter Tab oder Rückkehr zur App: Stand neu einlesen, außer mitten in einer Eingabe.
   document.addEventListener('visibilitychange', async () => {
-    if (document.visibilityState !== 'visible' || !route || $('dialog') || ['neu', 'bearbeiten', 'backup', 'beitritt', 'privatsphaere'].includes(parse()[0])) return;
+    if (document.visibilityState !== 'visible' || !drawn || $('dialog') || ['neu', 'bearbeiten', 'backup', 'beitritt', 'privatsphaere'].includes(parse()[0])) return;
     TK.sync.retryNow();
     await TK.store.reload();
     await TK.loadGroups();
