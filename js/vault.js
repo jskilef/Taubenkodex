@@ -31,7 +31,7 @@
   TK.makeBackup = async (pass) => {
     const lock = pass ? await TK.makeLock(pass) : null;
     const snap = await TK.store.snapshot(); // auch, was ein anderer Tab gerade eingetragen hat
-    const { birds, settings, groups, events } = snap;
+    const { birds, settings, groups, events, tasks } = snap;
     const photoFiles = {};
     const docFiles = {};
     const lines = [];
@@ -53,14 +53,14 @@
         await add(docFiles, f.id, `„${f.name}“ von ${TK.birdName(b)}`, d?.blob?.size > 0 && Object.hasOwn(TK.FILE_TYPES, d.blob.type), () => TK.docText(d, lock));
       }
     }
-    const parts = { birds, photoFiles, ...(Object.keys(docFiles).length && { docFiles }), settings, groups, events };
+    const parts = { birds, photoFiles, ...(Object.keys(docFiles).length && { docFiles }), tasks, settings, groups, events };
     const data = new Blob([await TK.dataText(parts, lock), ...lines], { type: 'application/json' });
     // Gegenprobe: Als gesichert gilt nur, was sich auch wieder öffnen lässt.
     let ok = false;
     try {
       const o = await TK.openBackup(await TK.readFile(data), lock);
       const ids = (l, k) => l.map((x) => x[k]).join();
-      ok = ids(o.birds, 'id') === ids(birds, 'id') && ids(o.groups, 'id') === ids(groups, 'id') && ids(o.events, 'key') === ids(events, 'key');
+      ok = ids(o.birds, 'id') === ids(birds, 'id') && ids(o.groups, 'id') === ids(groups, 'id') && ids(o.events, 'key') === ids(events, 'key') && JSON.stringify(o.tasks) === JSON.stringify(tasks);
       for (const id of Object.keys(photoFiles)) ok &&= TK.dataURLToBlob((await photoOf(o, id))?.full)?.size === snap.photos.get(id).full.size;
       for (const id of Object.keys(docFiles)) ok &&= (await docBlobOf(o, id))?.size === snap.files.get(id).blob.size;
     } catch (e) { console.warn('Gegenprobe:', e.message); }
@@ -74,7 +74,7 @@
     return { id: TK.uuid().slice(0, 8), key: await passKey(pass, salt, iterations), salt: TK.toB64(salt), iterations };
   };
   const wrap = async (kind, body, lock, aad) => {
-    const head = { app: APP, kind, version: kind === 'backup' ? 2 : 1 }; // 2: ältere Versionen würden Impfungen, Dateien und Gaben still weglassen
+    const head = { app: APP, kind, version: kind === 'backup' ? 3 : 1 }; // ältere Versionen würden still weglassen: 2 (0.12) Impfungen, Dateien und Gaben, 3 (0.13) Aufgaben, Wiege-Erinnerungen und Übersicht
     if (!lock) return JSON.stringify({ ...head, ...body });
     return JSON.stringify({ ...head, enc: { alg: 'AES-256-GCM', kdf: 'PBKDF2-SHA256', iterations: lock.iterations, salt: lock.salt }, ...await seal(lock.key, body, aad) });
   };
@@ -87,7 +87,7 @@
   const parse = (text) => { try { return JSON.parse(text); } catch { return null; } };
   const check = (o) => {
     if (o?.app !== APP || !['backup', 'gruppe'].includes(o.kind)) throw new Error('Diese Datei ist kein Taubenkodex-Export.');
-    if (o.version !== 1 && !(o.kind === 'backup' && o.version === 2)) throw new Error('Diese Datei stammt aus einer neueren Version. Bitte zuerst die App aktualisieren.');
+    if (o.version !== 1 && !(o.kind === 'backup' && [2, 3].includes(o.version))) throw new Error('Diese Datei stammt aus einer neueren Version. Bitte zuerst die App aktualisieren.');
     return o;
   };
   TK.parseFile = (text) => check(parse(text));
@@ -181,7 +181,7 @@
     if (!Array.isArray(o.birds)) throw new Error('Das Backup enthält keine Tauben.');
     await TK.store.reload();
     const ops = [];
-    if (mode === 'replace') for (const s of ['birds', 'photos', 'files', 'groups', 'events']) ops.push([s, 'clear']);
+    if (mode === 'replace') for (const s of ['birds', 'photos', 'files', 'groups', 'events', 'tasks']) ops.push([s, 'clear']);
     let n = 0;
     o.missing = 0;
     o.missingFiles = 0;
@@ -266,6 +266,22 @@
       if (o.missing + o.missingFiles > gaps) b.updatedAt = Math.max(1, b.updatedAt - 1); // gilt als etwas älter: Das vollständige Backup ergänzt später den Rest
       ops.push(['birds', 'put', b]);
       n++;
+    }
+    // Aufgaben: Beim Zusammenführen bleibt je Termin die spätere Änderung, kein Häkchen geht verloren. Backups bis 0.12 enthalten keine.
+    o.tasksChanged = 0;
+    const birdIds = new Set([...seen, ...(mode === 'merge' ? S.birds.map((b) => b.id) : [])]);
+    const taskIds = new Set();
+    for (const raw of Array.isArray(o.tasks) ? o.tasks : []) {
+      const t = TK.cleanTask(raw);
+      if (!t || taskIds.has(t.id)) continue;
+      taskIds.add(t.id);
+      if (t.birdId && !birdIds.has(t.birdId)) t.birdId = '';
+      ops.push(['tasks', 'update', t.id, (old) => {
+        const n = TK.mergeTask(old && TK.cleanTask(old), t);
+        if (old && JSON.stringify(n) === JSON.stringify(TK.cleanTask(old))) return undefined;
+        o.tasksChanged++;
+        return n;
+      }]);
     }
     // Gruppen hängen am Geräteschlüssel und kommen deshalb nur beim vollständigen Ersetzen mit.
     if (mode === 'replace') {

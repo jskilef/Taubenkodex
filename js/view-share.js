@@ -165,11 +165,13 @@
       if (!data) return;
     }
     const n = Array.isArray(data.birds) ? data.birds.length : 0;
+    const tasks = Array.isArray(data.tasks) ? data.tasks.length : 0;
+    const nTasks = (x) => (x === 1 ? '1 Aufgabe' : `${x} Aufgaben`);
     let mode;
     const ok = await TK.sheet({
       title: 'Backup einspielen', submit: 'Einspielen',
-      body: h`<p>${n === 1 ? '1 Taube' : `${n} Tauben`}, gesichert am ${TK.fmtTime(Number(data.createdAt) || 0)}.</p>
-        <div class="levels"><label class="level"><input type="radio" name="mode" value="merge" checked><span><b>Zusammenführen</b><small>Vorhandenes bleibt. Bei derselben Taube gilt der neuere Stand. Gruppen kommen nicht mit.</small></span></label>
+      body: h`<p>${n === 1 ? '1 Taube' : `${n} Tauben`}${tasks > 0 && ` und ${nTasks(tasks)}`}, gesichert am ${TK.fmtTime(Number(data.createdAt) || 0)}.</p>
+        <div class="levels"><label class="level"><input type="radio" name="mode" value="merge" checked><span><b>Zusammenführen</b><small>Vorhandenes bleibt. Bei derselben Taube gilt der neuere Stand, bei Aufgaben je Termin die spätere Änderung. Gruppen und Einstellungen kommen nicht mit.</small></span></label>
         <label class="level"><input type="radio" name="mode" value="replace"><span><b>Alles ersetzen</b><small>Löscht zuerst die ${S.birds.length} Tauben auf diesem Gerät. Bringt auch deine Gruppen mit, zum Beispiel aufs neue Handy. Das alte Gerät sollte danach nicht mehr in den Gruppen mitmachen.</small></span></label></div>`,
       onSubmit: (fd) => { mode = fd.get('mode'); },
     });
@@ -188,7 +190,7 @@
       if (done === null) { TK.toast('Nicht eingespielt. Auf diesem Gerät ist alles wie vorher.'); return null; }
       if (data.missing || data.missingFiles) {
         TK.toast(`Übernommen, aber ${gaps()}.`, true);
-      } else TK.toast(done ? `${done === 1 ? '1 Taube' : `${done} Tauben`} übernommen${data.renumbered ? `, ${data.renumbered} mit neuer Nummer, weil die alte schon vergeben war` : ''}` : 'Alles war schon auf dem neuesten Stand');
+      } else TK.toast(done ? `${done === 1 ? '1 Taube' : `${done} Tauben`} übernommen${data.renumbered ? `, ${data.renumbered} mit neuer Nummer, weil die alte schon vergeben war` : ''}${tasks && data.tasksChanged ? `, dazu ${nTasks(data.tasksChanged)}` : ''}` : data.tasksChanged ? `${nTasks(data.tasksChanged)} übernommen` : 'Alles war schon auf dem neuesten Stand');
       TK.render();
       const lid = [...Object.values(data.photoFiles || {}), ...Object.values(data.docFiles || {})].map((f) => /-(?:foto|datei)-.+-([0-9a-f]{8})\.json$/.exec(String(f))?.[1]).find(Boolean);
       return { mode, lock: o.enc && data.key ? { id: lid || TK.uuid().slice(0, 8), key: data.key, salt: o.enc.salt, iterations: Number(o.enc.iterations) } : null };
@@ -412,7 +414,7 @@
       <section class="panel"><h2>Wiederherstellen</h2><p>Liest Backups und Gruppendateien. Vor dem Einspielen siehst du, was drin ist.</p><div class="btns">${S.auto && h`<button class="btn" data-act="cloud-restore">${icon('cloud')}Aus ${S.auto.provider === 'ordner' ? 'dem Ordner' : label()} holen</button>`}<button class="btn" data-act="import">${icon('up')}Datei auswählen</button></div></section>
       <section class="panel"><h2>${S.auto?.ready ? 'Speicher' : 'Erinnerung und Speicher'}</h2>${!S.auto?.ready && h`<label class="field">An Backups erinnern<select id="b-remind">${[[7, 'Jede Woche'], [14, 'Alle zwei Wochen'], [30, 'Jeden Monat'], [0, 'Nicht erinnern']].map(([v, l]) => h`<option value="${v}" ${v === remindDays && TK.raw('selected')}>${l}</option>`)}</select></label>`}
         <p class="hint">${est?.usage != null && `Belegt: ${TK.bytes(est.usage)}. `}${kept ? 'Der Browser behält die Daten dauerhaft.' : 'Bei knappem Speicher könnte der Browser Daten aufräumen. Als installierte App ist das unwahrscheinlicher.'}</p></section>
-      <section class="panel"><h2>Alles löschen</h2><p>Entfernt sämtliche Tauben, Fotos, Dateien, Gruppen und Einstellungen von diesem Gerät.</p><button class="btn quiet danger-text" data-act="wipe">${icon('trash')}Alle Daten löschen</button></section>`);
+      <section class="panel"><h2>Alles löschen</h2><p>Entfernt sämtliche Tauben, Fotos, Dateien, Aufgaben, Gruppen und Einstellungen von diesem Gerät.</p><button class="btn quiet danger-text" data-act="wipe">${icon('trash')}Alle Daten löschen</button></section>`);
     $('#b-remind')?.addEventListener('change', (e) => run(async () => { await TK.store.saveSettings({ remindDays: Number(e.target.value) }); TK.toast('Gespeichert'); }));
   };
   const busy = (fn) => (el) => run(async () => { el.disabled = true; try { await fn(el); } finally { el.disabled = false; } });
@@ -464,7 +466,7 @@
         })) { TK.render(); return; }
       }
       for (const g of [...S.groups]) await TK.dropGroup(g.id);
-      await TK.store.write(['birds', 'photos', 'files', 'groups', 'events', 'kv'].map((s) => [s, 'clear']));
+      await TK.store.write(['birds', 'photos', 'files', 'groups', 'events', 'tasks', 'kv'].map((s) => [s, 'clear']));
       TK.clearGroupCaches();
       await TK.auto.disconnect();
       S.settings = null;

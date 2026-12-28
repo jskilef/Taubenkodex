@@ -23,7 +23,7 @@
   const live = (rec) => Object.assign(rec, { save: () => save(rec) });
   const print = async () => {
     const { lastBackup, ...settings } = S.settings;
-    const text = JSON.stringify([S.birds, settings, S.groups.map((g) => [g.id, g.name, g.status, g.log.at(-1)?.s, Object.keys(g.keys).sort(), g.relays, g.auto])]);
+    const text = JSON.stringify([S.birds, S.tasks, settings, S.groups.map((g) => [g.id, g.name, g.status, g.log.at(-1)?.s, Object.keys(g.keys).sort(), g.relays, g.auto])]);
     return TK.toB64(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))));
   };
 
@@ -38,7 +38,7 @@
   const upload = async (rec) => {
     const cloud = TK.openCloud(rec);
     const mark = await print();
-    const { birds, settings, groups, events, photos, files } = await TK.store.snapshot(); // Stand von jetzt; spätere Änderungen lösen einen neuen Lauf aus
+    const { birds, settings, groups, events, tasks, photos, files } = await TK.store.snapshot(); // Stand von jetzt; spätere Änderungen lösen einen neuen Lauf aus
     let lost = 0; // auf diesem Gerät nicht mehr vorhanden
     const there = new Set(await cloud.list());
     const photoFiles = {};
@@ -62,7 +62,7 @@
       docFiles[id] = name;
     }
     const today = TK.today();
-    const parts = { birds, photoFiles, ...(Object.keys(docFiles).length && { docFiles }), settings, groups, events };
+    const parts = { birds, photoFiles, ...(Object.keys(docFiles).length && { docFiles }), tasks, settings, groups, events };
     await cloud.write(`taubenkodex-${device()}-${today}.json`, await TK.dataText(parts, rec.lock));
     Object.assign(rec, { print: mark, last: Date.now(), need: false, error: lost ? `Unvollständig gesichert: ${lost === 1 ? 'Ein Foto oder eine Datei fehlt' : `${lost} Fotos oder Dateien fehlen`} auf diesem Gerät.` : '' });
     await save(rec);

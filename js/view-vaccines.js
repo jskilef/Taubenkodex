@@ -24,41 +24,47 @@
     }
     return out;
   };
-  TK.vaccineIcs = (bird, v) => {
-    const kind = TK.VACCINE_NEXT[v.nextKind] || 'Folgeimpfung';
-    const start = v.nextDate.replace(/-/g, '');
-    const end = TK.addDays(v.nextDate, 1).replace(/-/g, '');
+  // time leer: ganztägig mit Erinnerung am Vortag, sonst Termin in Ortszeit mit Erinnerung eine Stunde vorher
+  TK.eventIcs = ({ uid, prod, date, time = '', summary, desc, alarm }) => {
+    const day = date.replace(/-/g, '');
     const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
-    const summary = `${kind} ${v.against} – ${TK.birdName(bird)} (${TK.nr(bird.nr)})`;
-    const desc = [
-      `Taube: ${TK.birdName(bird)} (${TK.nr(bird.nr)})`,
-      `Impfung gegen: ${v.against}`,
-      v.product && `Impfstoff: ${v.product}`,
-      `Vorherige Impfung am: ${TK.fmt(v.date)}`,
-      v.vet && `Tierarztpraxis: ${v.vet}`,
-      v.notes && `Notizen: ${v.notes}`,
-    ].filter(Boolean).join('\n');
     const lines = [
       'BEGIN:VCALENDAR',
       'VERSION:2.0',
-      'PRODID:-//Taubenkodex//Impfpass//DE',
+      `PRODID:-//Taubenkodex//${prod}//DE`,
       'CALSCALE:GREGORIAN',
       'BEGIN:VEVENT',
-      `UID:taubenkodex-vac-${v.id}@local`,
+      `UID:${uid}@local`,
       `DTSTAMP:${stamp}`,
-      `DTSTART;VALUE=DATE:${start}`,
-      `DTEND;VALUE=DATE:${end}`,
+      ...(time ? [`DTSTART:${day}T${time.replace(':', '')}00`, 'DURATION:PT1H']
+        : [`DTSTART;VALUE=DATE:${day}`, `DTEND;VALUE=DATE:${TK.addDays(date, 1).replace(/-/g, '')}`]),
       `SUMMARY:${escIcs(summary)}`,
       `DESCRIPTION:${escIcs(desc)}`,
       'BEGIN:VALARM',
       'ACTION:DISPLAY',
-      'TRIGGER:-PT15H',
-      `DESCRIPTION:${escIcs(`Morgen: ${kind} ${v.against} für ${TK.birdName(bird)}`)}`,
+      `TRIGGER:-PT${time ? 1 : 15}H`,
+      `DESCRIPTION:${escIcs(alarm)}`,
       'END:VALARM',
       'END:VEVENT',
       'END:VCALENDAR',
     ];
     return `${lines.map(foldIcs).join('\r\n')}\r\n`;
+  };
+  TK.vaccineIcs = (bird, v) => {
+    const kind = TK.VACCINE_NEXT[v.nextKind] || 'Folgeimpfung';
+    return TK.eventIcs({
+      uid: `taubenkodex-vac-${v.id}`, prod: 'Impfpass', date: v.nextDate,
+      summary: `${kind} ${v.against} – ${TK.birdName(bird)} (${TK.nr(bird.nr)})`,
+      desc: [
+        `Taube: ${TK.birdName(bird)} (${TK.nr(bird.nr)})`,
+        `Impfung gegen: ${v.against}`,
+        v.product && `Impfstoff: ${v.product}`,
+        `Vorherige Impfung am: ${TK.fmt(v.date)}`,
+        v.vet && `Tierarztpraxis: ${v.vet}`,
+        v.notes && `Notizen: ${v.notes}`,
+      ].filter(Boolean).join('\n'),
+      alarm: `Morgen: ${kind} ${v.against} für ${TK.birdName(bird)}`,
+    });
   };
 
   // --- Ansicht im Steckbrief ---
@@ -115,7 +121,7 @@
       const b = await TK.store.fresh(bird.id);
       await TK.store.saveBird({ ...b, vaccines: update(b.vaccines || []) });
       TK.toast(msg);
-      TK.render();
+      TK.refresh();
     };
 
     await TK.sheet({

@@ -29,10 +29,31 @@ window.TK = {};
     return `${x.slice(0, 8)}-${x.slice(8, 12)}-${x.slice(12, 16)}-${x.slice(16, 20)}-${x.slice(20)}`;
   };
 
+  // Kurzes Kennzeichen für einen Stand: So merkt ein Knopf, ob sich seit der Anzeige etwas geändert hat
+  TK.mark = (v) => {
+    let a = 5381; let b = 52711;
+    for (const c of JSON.stringify(v)) { const n = c.charCodeAt(0); a = Math.imul(a, 33) ^ n; b = Math.imul(b, 31) + n | 0; }
+    return `${(a >>> 0).toString(36)}-${(b >>> 0).toString(36)}`;
+  };
+
+  // Formular auf einen Stand anwenden, der neuer sein kann: Nur was hier geändert wurde, zählt.
+  // first/now: Eingaben beim Öffnen und jetzt · base/cur: gespeicherter Stand beim Öffnen und jetzt
+  // both: Felder, die auch anderswo geändert wurden, dort aber anders
+  TK.mergeForm = ({ first, now, base, cur }) => {
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    const changed = Object.keys(now).filter((k) => !same(now[k], first[k]));
+    return {
+      changed, both: changed.filter((k) => !same(cur[k], base[k]) && !same(cur[k], now[k])),
+      next: { ...cur, ...Object.fromEntries(changed.map((k) => [k, now[k]])) },
+    };
+  };
+  TK.askBoth = (labels) => TK.confirm('In einem anderen Tab geändert', `Seit du dieses Fenster geöffnet hast, wurde auch dort geändert: ${[...new Set(labels)].join(', ')}. Sollen deine Eingaben von hier gelten?`, 'Meine Eingaben speichern', false);
+
   // --- Datum: überall lokale Kalendertage als "YYYY-MM-DD" ---
   const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   const utc = (s) => { const [y, m, d] = s.split('-').map(Number); return Date.UTC(y, m - 1, d); };
   TK.today = () => iso(new Date());
+  TK.now = () => `${TK.today()}T${new Date().toTimeString().slice(0, 5)}`; // Ortszeit wie im Tagebuch
   TK.daysAgo = (n) => { const d = new Date(); d.setDate(d.getDate() - n); return iso(d); };
   TK.isDate = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && !isNaN(utc(s)) &&
     new Date(utc(s)).toISOString().slice(0, 10) === s;
@@ -81,6 +102,12 @@ window.TK = {};
     folder: '<path d="M3 7a1.500 1.500 0 0 1 1.500-1.500H9l2 2.500h8.500A1.500 1.500 0 0 1 21 9.500V18a1.500 1.500 0 0 1-1.500 1.500h-15A1.500 1.500 0 0 1 3 18z"/>',
     cloud: '<path d="M7 18.500a4 4 0 0 1-.6-8A6 6 0 0 1 18 9.500a4.500 4.500 0 0 1-.5 9z"/>',
     copy: '<rect x="8" y="8" width="12" height="12" rx="2.500"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
+    gear: '<circle cx="12" cy="12" r="2.500"/><circle cx="12" cy="12" r="6.500"/><path d="M12 5.500v-3M12 21.500v-3M5.500 12h-3M21.500 12h-3M7.400 7.400 5.300 5.300M18.700 18.700l-2.100-2.100M7.400 16.600l-2.100 2.100M18.700 5.300l-2.100 2.100"/>',
+    scale: '<rect x="4" y="4" width="16" height="16.500" rx="3"/><path d="M8 8.500a6 6 0 0 1 8 0l-2 2.500h-4zM12 8.500l1-1.500"/>',
+    syringe: '<path d="m18 3 3 3M19.500 4.500 16 8M10 7l7 7M12 9l-7 7v3h3l7-7M8.500 12.500l1.500 1.500M5 19l-2 2"/>',
+    list: '<rect x="4.500" y="4.500" width="15" height="16.500" rx="2.500"/><path d="M9 3h6v3H9zM8.500 11h7M8.500 15.500h5"/>',
+    alert: '<path d="M12 4 2.800 19.500h18.400zM12 10v4.500M12 17.200v.1"/>',
+    skip: '<path d="m5 6 8 6-8 6zM18 6v12"/>',
     eye: '<path d="M2.500 12C5 7.500 8 5.500 12 5.500s7 2 9.500 6.500c-2.500 4.500-5.500 6.500-9.500 6.500S5 16.500 2.500 12z"/><circle cx="12" cy="12" r="3"/>',
   };
   TK.icon = (name) => new Safe(`<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ''}</svg>`);
@@ -155,6 +182,15 @@ window.TK = {};
     d.showModal();
     onOpen?.(d);
   });
+  // Auswahl aus wenigen Möglichkeiten. Rückgabe: Schlüssel der gewählten, sonst null. options: [Schlüssel, Text, Icon, warnend]
+  TK.choose = async ({ title, body, options }) => {
+    let pick = null;
+    await TK.sheet({
+      title, body: h`${body}<div class="choices">${options.filter(Boolean).map(([k, label, icon, danger]) => h`<button type="button" class="btn ${danger && 'quiet danger-text'}" data-pick="${k}">${TK.icon(icon)}${label}</button>`)}</div>`,
+      onOpen: (d) => d.addEventListener('click', (e) => { const b = e.target.closest('[data-pick]'); if (b) { pick = b.dataset.pick; d.close(); } }),
+    });
+    return pick;
+  };
   TK.confirm = (title, text, submit = 'Löschen', danger = true) =>
     TK.sheet({ title, body: h`<p>${text}</p>`, submit, danger });
 

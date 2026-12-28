@@ -2,12 +2,12 @@
 {
   const { $ } = TK;
   const S = TK.state;
-  const NAV = { pflege: 'pflege', medikamente: 'pflege', kodex: 'kodex', taube: '', bearbeiten: '', neu: 'neu', statistik: 'statistik', gruppen: 'gruppen', beitritt: 'gruppen', gast: 'gruppen', privatsphaere: 'gruppen', backup: 'gruppen' };
-  const TITLE = { kodex: 'Kodex', medikamente: 'Medikamente', beitritt: 'Einladung', neu: 'Neue Taube', statistik: 'Statistik', gruppen: 'Gruppen', privatsphaere: 'Privatsphäre', backup: 'Backup' };
+  const NAV = { pflege: 'pflege', medikamente: 'pflege', aufgaben: 'pflege', kodex: 'kodex', taube: '', bearbeiten: '', neu: 'neu', statistik: 'statistik', gruppen: 'gruppen', beitritt: 'gruppen', gast: 'gruppen', privatsphaere: 'gruppen', backup: 'gruppen' };
+  const TITLE = { kodex: 'Kodex', medikamente: 'Medikamente', aufgaben: 'Aufgaben', beitritt: 'Einladung', neu: 'Neue Taube', statistik: 'Statistik', gruppen: 'Gruppen', privatsphaere: 'Privatsphäre', backup: 'Backup' };
   let route = '';
   let drawn = 0;
   let drawnDay = ''; // Tag, an dem die Ansicht gezeichnet wurde
-  const listScroll = { pflege: 0, kodex: 0, medikamente: 0 };
+  const listScroll = { pflege: 0, kodex: 0, medikamente: 0, aufgaben: 0 };
 
   const parse = () => {
     const r = location.hash.slice(1);
@@ -44,6 +44,23 @@
     if (name === 'beitritt') return TK.views.beitritt(el, a);
     if (name === 'taube') return TK.views.taube(el, a);
     return TK.views[name](el, null, live);
+  };
+
+  // Nach einer kleinen Änderung: Auf der Startseite erneuert sich nur, was sich geändert hat, sonst die Ansicht. Fokus und Stelle auf
+  // dem Bildschirm bleiben. el: das benutzte Bedienelement, denn auf dem iPhone bekommt ein angetippter Knopf keinen Fokus.
+  const marker = (el) => (el?.dataset?.act ? JSON.stringify(Object.entries(el.dataset).filter(([k]) => k !== 'to' && k !== 'mark')) : '');
+  const find = (m) => m && TK.$$('#view [data-act]').find((x) => marker(x) === m);
+  let opener = ''; // zuletzt in der Ansicht benutzt, dorthin geht der Fokus nach einem Fenster zurück
+  TK.refresh = async (el) => {
+    const used = marker(el?.closest('#view') ? el : document.activeElement?.closest?.('#view') && document.activeElement) || opener;
+    const top = find(used)?.getBoundingClientRect().top;
+    const at = scrollY;
+    if (broken || drawnDay !== TK.today() || !TK.updateDash?.()) await TK.render();
+    const now = find(used);
+    scrollTo(0, now && top != null ? scrollY + now.getBoundingClientRect().top - top : at);
+    const focus = () => { if (!$('dialog') && (!document.activeElement || document.activeElement === document.body)) find(used)?.focus({ preventScroll: true }); };
+    const d = TK.$$('dialog').at(-1);
+    if (d) d.addEventListener('close', () => setTimeout(focus)); else focus();
   };
 
   // Punkt am Menü, wenn jemand auf Aufnahme wartet
@@ -102,6 +119,7 @@
   document.addEventListener('click', async (e) => {
     const el = e.target.closest('[data-act]');
     if (!el) return;
+    if (el.closest('#view')) opener = marker(el);
     try { await TK.actions[el.dataset.act]?.(el); } catch (x) { console.error(x); TK.toast(x.message, true); }
   });
 
@@ -122,7 +140,13 @@
     if (newDay) TK.toast(`Ein neuer Tag hat begonnen. Abgehakt wird jetzt für heute, den ${TK.fmt(TK.today())}.`);
   };
   // Bleibt die App über Mitternacht offen, zeigt sie danach den neuen Tag
-  setInterval(() => { if (drawn && !broken && document.visibilityState === 'visible' && drawnDay !== TK.today() && free()) redraw(); }, 5000);
+  // Hinweise wie „Seit 24 Stunden kein Eintrag“ hängen an der Uhrzeit: Die Übersicht rechnet deshalb jede Minute nach
+  let minute = TK.now();
+  setInterval(() => {
+    if (!drawn || broken || document.visibilityState !== 'visible' || !free()) return;
+    if (drawnDay !== TK.today()) redraw(); else if (minute !== TK.now()) TK.updateDash();
+    minute = TK.now();
+  }, 5000);
 
   (async () => {
     try {

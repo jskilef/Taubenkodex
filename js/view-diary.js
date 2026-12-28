@@ -53,53 +53,128 @@
     for (const e of list) by.set(day(e.at), [...(by.get(day(e.at)) || []), e]);
     return [...by].map(([d, l]) => h`<h3>${dayName(d)}</h3><ul class="meds">${l.map((e) => item(b, e))}</ul>`);
   };
+  const weighLine = (b) => {
+    const w = TK.weighState(b);
+    const state = !w ? '' : w.state === 'offen' ? (w.late ? `seit ${TK.sinceDays(w.late)} überfällig` : 'heute fällig') : `nächstes Mal ${TK.dayTitle(w.next).replace(/^(Heute|Morgen|Übermorgen)$/, (x) => x.toLowerCase())}`;
+    return h`<button type="button" class="link weigh-line" data-act="weigh-plan" data-bird="${b.id}">${icon('scale')}<span>Ans Wiegen erinnern: ${TK.weighText(b.weigh)}${state && `, ${state}`}</span></button>`;
+  };
   TK.diarySection = (b) => {
     const list = [...b.diary].reverse();
     // Die letzten Tage offen, aber mindestens drei Einträge; der Rest lässt sich ausklappen
     const recent = Math.max(3, list.filter((e) => day(e.at) >= TK.daysAgo(2)).length);
     return h`<section class="panel diary"><header><h2>Tagebuch</h2><button class="btn small" data-act="diary-add" data-bird="${b.id}">${icon('plus')}Eintrag</button></header>
+      ${TK.isHere(b) && weighLine(b)}
       ${list.length ? h`${weights(b.diary)}${days(b, list.slice(0, recent))}${list.length > recent && h`<details><summary>${list.length - recent === 1 ? '1 älterer Eintrag' : `${list.length - recent} ältere Einträge`}</summary>${days(b, list.slice(recent))}</details>`}`
     : h`<p class="hint">Noch keine Einträge. Halte hier Gewicht, Fütterung und Kot fest, dann siehst du den Verlauf.</p>`}</section>`;
   };
 
   // Auswahl als Chips; „Keine Angabe“ macht eine Wahl wieder rückgängig
   const pick = (title, name, set, val) => h`<fieldset><legend>${title}</legend><div class="chips">${[...Object.entries(set), ['', 'Keine Angabe']].map(([k, l]) => h`<label class="chip"><input type="radio" name="${name}" value="${k}" ${checked(val === k)}>${l}</label>`)}</div></fieldset>`;
-  const now = () => { const d = new Date(); return `${TK.today()}T${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
-  const entrySheet = async (bird, old) => {
+  const { now } = TK;
+  const when = (at) => `${day(at) === TK.today() ? 'heute, ' : ''}${TK.fmt(day(at))}, ${at.slice(11, 16)} Uhr`;
+  // quick: von der Startseite aus nur das Gewicht, alles andere zum Ausklappen
+  const entrySheet = async (bird, old, quick = false) => {
     const e = old || { at: now(), weight: null, feeding: '', food: '', droppings: [], condition: '', note: '' };
     const last = bird.diary.filter((x) => x.weight != null && x !== old).at(-1);
     const foods = [...new Set(S.birds.flatMap((b) => b.diary.map((x) => x.food)).filter(Boolean))].slice(-30);
     let remove = false;
+    let chosen = !!old; // Zeitpunkt selbst gewählt? Dann gilt er, auch über Mitternacht
     const save = async (list, text) => {
       // Frisch lesen: Während das Fenster offen war, kann sich die Taube geändert haben
       const b = await TK.store.fresh(bird.id);
       await TK.store.saveBird({ ...b, diary: list(b.diary) });
-      TK.toast(text); TK.render();
+      TK.toast(text); TK.refresh();
     };
     await TK.sheet({
-      title: old ? 'Eintrag bearbeiten' : 'Tagebuch: neuer Eintrag', submit: 'Speichern',
+      title: quick ? `${TK.birdName(bird)} wiegen` : old ? 'Eintrag bearbeiten' : 'Tagebuch: neuer Eintrag', submit: 'Speichern',
       body: h`<label class="field">Gewicht in Gramm<input id="d-weight" name="weight" inputmode="decimal" autocomplete="off" maxlength="10" value="${e.weight == null ? '' : TK.num(e.weight, 1).replace(/\./g, '')}" placeholder="${last ? `zuletzt ${TK.num(last.weight, 1)}` : 'z. B. 285'}"></label>
+        ${quick && h`<p class="hint">${last ? `Zuletzt ${grams(last.weight)} am ${TK.fmt(day(last.at))}` : 'Noch kein Gewicht eingetragen'}. Gespeichert wird für <b id="d-when">${when(e.at)}</b>.</p>`}
+        ${quick ? raw('<details><summary>Weitere Angaben</summary><div class="more">') : ''}
         ${pick('Fütterung', 'feeding', TK.FEEDING, e.feeding)}
         <label class="field">Was und wie viel<input id="d-food" name="food" maxlength="200" autocomplete="off" value="${e.food}" list="d-foods" placeholder="z. B. 15 ml Aufzuchtbrei"></label><datalist id="d-foods">${foods.map((x) => h`<option value="${x}">`)}</datalist>
         <fieldset><legend>Kot (mehreres möglich)</legend><div class="chips">${Object.entries(TK.DROPPINGS).map(([k, l]) => h`<label class="chip"><input type="checkbox" name="droppings" value="${k}" ${checked(e.droppings.includes(k))}>${l}</label>`)}</div></fieldset>
         ${pick('Allgemeinzustand', 'condition', TK.CONDITION, e.condition)}
         <label class="field">Notiz<textarea id="d-note" name="note" rows="2" maxlength="1000">${e.note}</textarea></label>
-        <label class="field">Zeitpunkt<input type="datetime-local" id="d-at" name="at" value="${e.at}" max="${now()}"></label>
+        <label class="field">Zeitpunkt<input type="datetime-local" id="d-at" name="at" value="${e.at}" max="${now()}"></label>${quick ? raw('</div></details>') : ''}
         ${old && h`<button type="button" class="btn quiet danger-text" id="d-del">${icon('trash')}Eintrag löschen</button>`}`,
-      onOpen: (d) => $('#d-del', d)?.addEventListener('click', () => { remove = true; $('form', d).requestSubmit(); }),
+      onOpen: (d) => {
+        if (quick) $('#d-weight', d).focus();
+        $('#d-at', d).addEventListener('input', (x) => { chosen = true; if (quick && x.target.value) $('#d-when', d).textContent = when(x.target.value); });
+        $('#d-del', d)?.addEventListener('click', () => { remove = true; $('form', d).requestSubmit(); });
+      },
       onSubmit: async (fd) => {
         if (remove) { remove = false; await save((l) => l.filter((x) => x.id !== old.id), 'Eintrag gelöscht'); return; }
         const w = fd.get('weight').trim().replace(/\s*g$/i, '').replace(',', '.');
         if (w && !(/^\d{1,4}(\.\d+)?$/.test(w) && Math.round(Number(w) * 10) / 10 > 0 && Number(w) <= TK.MAX_WEIGHT)) return 'Bitte das Gewicht in Gramm angeben, zum Beispiel 285 oder 32,5.';
+        if (quick && !w) return 'Bitte das Gewicht eintragen.';
         const n = TK.cleanEntry({ ...Object.fromEntries(fd), id: old?.id, at: fd.get('at').slice(0, 16), weight: w ? Number(w) : null, droppings: fd.getAll('droppings') });
         if (!n) return 'Bitte Datum und Uhrzeit angeben.';
         if (n.at > now()) return 'Der Zeitpunkt liegt in der Zukunft.';
         if (n.weight == null && !n.feeding && !n.food && !n.droppings.length && !n.condition && !n.note) return 'Bitte mindestens eine Angabe machen.';
+        // Vor Mitternacht geöffnet, danach gespeichert: Welcher Tag gemeint ist, weiß nur, wer gewogen hat
+        if (!chosen && day(n.at) !== TK.today()) {
+          const at = now();
+          const pick = await TK.choose({ title: 'Ein neuer Tag hat begonnen', body: h`<p>Für wann soll der Eintrag gelten?</p>`, options: [['new', when(at), 'calendar'], ['old', when(n.at), 'calendar']] });
+          if (!pick) return 'Noch nicht gespeichert. Bitte den Tag wählen.';
+          if (pick === 'new') n.at = at;
+        }
         await save((l) => [...l.filter((x) => x.id !== n.id), n], old ? 'Eintrag gespeichert' : 'Ins Tagebuch eingetragen');
       },
     });
   };
+  // --- Wiege-Erinnerung je Taube ---
+  const PLANS = [[0, 'Aus'], [1, 'Täglich'], [2, 'Alle 2 Tage'], [3, 'Alle 3 Tage'], [7, 'Wöchentlich']];
+  const planSheet = (bird) => {
+    const cur = bird.weigh?.every || 0;
+    const own = !PLANS.some(([n]) => n === cur);
+    return TK.sheet({
+      title: `${TK.birdName(bird)}: ans Wiegen erinnern`, submit: 'Speichern',
+      body: h`<fieldset><legend>Wie oft?</legend><div class="chips">${PLANS.map(([n, l]) => h`<label class="chip"><input type="radio" name="every" value="${n}" ${checked(!own && n === cur)}>${l}</label>`)}
+          <label class="chip"><input type="radio" name="every" value="eigen" ${checked(own)}>Eigener Abstand</label></div></fieldset>
+        <label class="field" id="w-own" ${!own && raw('hidden')}>Abstand in Tagen<input id="w-days" name="days" inputmode="numeric" maxlength="3" autocomplete="off" value="${own ? cur : ''}" placeholder="z. B. 5"></label>
+        <p class="hint">Die Erinnerung steht auf der Startseite und erledigt sich von selbst, sobald im Tagebuch ein Gewicht steht.</p>`,
+      onOpen: (d) => d.addEventListener('change', (e) => { if (e.target.name === 'every') { $('#w-own', d).hidden = e.target.value !== 'eigen'; if (e.target.value === 'eigen') $('#w-days', d).focus(); } }),
+      onSubmit: async (fd) => {
+        const v = fd.get('every') === 'eigen' ? fd.get('days').trim() : fd.get('every');
+        if (!/^\d{1,3}$/.test(v) || Number(v) > 365 || (fd.get('every') === 'eigen' && Number(v) < 1)) return 'Bitte eine Zahl von 1 bis 365 angeben.';
+        const every = Number(v);
+        // Ein neuer Rhythmus beginnt heute, nicht rückwirkend
+        await TK.store.editBird(bird.id, (b) => (every === (b.weigh?.every || 0) ? null : { ...b, weigh: every ? { every, from: TK.today() } : null }));
+        TK.toast(every ? `Erinnerung ans Wiegen: ${TK.weighText({ every })}` : 'Keine Erinnerung ans Wiegen'); TK.refresh();
+      },
+    });
+  };
+  const birdOf = (el) => { const b = TK.store.bird(el.dataset.bird); if (!b) TK.render(); return b; };
   Object.assign(TK.actions, {
+    'weigh-plan': (el) => { const b = birdOf(el); if (b) return planSheet(b); },
+    'weigh-now': (el) => { const b = birdOf(el); if (b) return entrySheet(b, null, true); },
+    'weigh-menu': async (el) => {
+      const bird = birdOf(el); if (!bird) return;
+      const today = TK.today(); // „heute“ ist der Tag, den das Menü zeigt, auch wenn inzwischen Mitternacht war
+      const w = TK.weighState(bird, today);
+      const last = w?.last ? `Zuletzt ${grams(w.last.weight)} am ${TK.fmt(day(w.last.at))}.` : 'Noch kein Gewicht eingetragen.';
+      const open = w?.state === 'offen';
+      const pick = await TK.choose({
+        title: `${TK.birdName(bird)} wiegen`,
+        body: h`<p>${last} Erinnerung ${TK.weighText(bird.weigh)}.</p>`,
+        options: [
+          w?.state !== 'erledigt' && ['now', 'Gewicht eintragen', 'scale'],
+          open && ['later', 'Verschieben', 'calendar'], open && ['skip', 'Heute auslassen', 'skip'],
+          w?.state === 'ausgelassen' && ['unskip', 'Doch noch wiegen', 'back'],
+          ['plan', 'Erinnerung ändern', 'edit'], ['bird', 'Zur Taube', 'kodex'],
+        ],
+      });
+      const edit = (patch) => TK.store.editBird(bird.id, (b) => b.weigh && { ...b, weigh: { ...b.weigh, ...patch } });
+      if (pick === 'now') return entrySheet(bird, null, true);
+      if (pick === 'plan') return planSheet(bird);
+      if (pick === 'bird') { TK.go(`taube-${bird.id}`); return; }
+      if (pick === 'later') { // ohne Messwert: Ins Tagebuch kommt dabei nichts
+        const to = await TK.pickDay(`${TK.birdName(bird)}: Wiegen verschieben`);
+        if (!to) return;
+        await edit({ laterOn: today, laterTo: to }); TK.toast(`Wiegen verschoben auf ${TK.fmt(to)}`);
+      } else if (pick === 'skip') { await edit({ skip: today }); TK.toast('Wiegen heute ausgelassen'); } else if (pick === 'unskip') await edit({ skip: '' }); else return;
+      TK.refresh();
+    },
     'diary-add': (el) => { const b = TK.store.bird(el.dataset.bird); if (b) return entrySheet(b); },
     'diary-edit': (el) => {
       const b = TK.store.bird(el.dataset.bird);

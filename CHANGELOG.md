@@ -6,6 +6,35 @@ Versionen folgen dem Schema `HAUPT.NEBEN.FEHLER`:
 - **NEBEN** (0.9.0 → 0.10.0): neue oder geänderte Funktionen
 - **HAUPT** (→ 1.0.0): erste Fassung, die im Pflegealltag auf echten Handys erprobt ist; danach nur bei großen Umbrüchen
 
+## 0.13.1 (28.12.2026)
+
+Behebt zwölf Befunde einer Prüfung von 0.13.0, jeder mit Test. Vor dem Umstieg von 0.12 bitte ein Backup sichern, siehe 0.13.0.
+
+- **Gaben und Aufgaben abhaken:** Wurde das Mittel oder die Aufgabe inzwischen in einem anderen Tab geändert, zählt das Häkchen nicht mehr ungefragt für den neuen Eintrag. Die App zeigt, was jetzt dort steht, und fragt nach.
+- **Andere Taube für eine Aufgabe:** Erledigtes bleibt bei der bisherigen Taube, für die neue beginnt die Aufgabe neu. Auch Uhrzeit und Notizen von Erledigtem ändern sich nicht mehr nachträglich.
+- **Älteres Backup zusammenführen:** Verschobene Termine aus einem alten Plan kommen nicht mehr zurück.
+- **Zwei offene Fenster:** Aufgaben und Einstellungen der Übersicht speichern nur, was dort geändert wurde. Bei Widersprüchen fragt die App nach.
+- **Beispiele entfernen:** Eigene Aufgaben an Beispieltauben werden genannt und nicht mehr still mitgelöscht.
+- **Serie beenden** hinterlässt keinen überfälligen Termin mehr. Wieder geöffnete Termine bleiben erreichbar, bis sie geklärt sind.
+- **Wiegen über Mitternacht:** Das Fenster zeigt den Zeitpunkt und fragt nach dem Tag, wenn beim Speichern ein neuer begonnen hat.
+- Hinweise auf fehlende Einträge erscheinen auch, wenn die Übersicht offen bleibt.
+- Backups mit mehr als 20.000 Aufgaben kommen vollständig zurück.
+- Vorab Erledigtes zählt nur an dem Tag, an dem es erledigt wurde.
+- Aufgaben lassen sich auch ohne Tauben und bei ausgeblendetem „Heute“ anlegen.
+
+## 0.13.0 (28.12.2026)
+
+Vor dem Umstieg bitte ein Backup sichern: Sind die Daten einmal mit 0.13.0 geöffnet, lassen sie sich mit 0.12 nicht mehr öffnen.
+
+- **Tagesübersicht auf der Startseite:** „Heute“ zeigt Medikamente, Wiegen, Impfungen und eigene Aufgaben mit Fortschritt, „Braucht Aufmerksamkeit“ was auffällt, „Demnächst“ die nächsten 3, 7 oder 14 Tage. Gaben, Gewicht und Aufgaben lassen sich direkt dort erledigen. Suche, Filter und Karten stehen darunter.
+- **Eigene Aufgaben:** einmalig, täglich, wöchentlich, monatlich oder im eigenen Abstand, auf Wunsch mit Taube, Uhrzeit, Notiz und „Wichtig“. Erledigen, wieder öffnen, verschieben, auslassen, als Kalendertermin speichern. Bei Serien lässt sich ein einzelner Termin oder die ganze Serie ändern, der Verlauf bleibt. Aufgaben zu einer Taube ruhen, sobald sie entlassen oder verstorben ist, und werden mit ihr gelöscht.
+- **Ans Wiegen erinnern:** je Taube einstellbar im Tagebuch. Ein eingetragenes Gewicht erledigt die Erinnerung von selbst. Verschieben und Auslassen trägt nie einen Messwert ein.
+- **Hinweise:** Gewichtsveränderungen ab einer einstellbaren Schwelle, gestern nicht abgehakte Gaben, Überfälliges, endende Behandlungen und auf Wunsch fehlende Tagebucheinträge. Es sind Hinweise auf deine Einträge, keine medizinische Bewertung. Sie lassen sich ausblenden, ohne dass sich an den Einträgen etwas ändert.
+- **Übersicht anpassen:** Abschnitte, Reihenfolge, Auf- und Zugeklapptes, Schwellen und Zeiträume über das Zahnrad.
+- Nach dem Update ist nichts Neues eingeschaltet, das alte Tauben nachträglich meldet: Wiege-Erinnerungen und Hinweise auf fehlende Einträge sind zuerst aus, Gewichte werden nur aus den letzten 7 Tagen verglichen.
+- Häkchen und Einstellungen aus zwei Tabs überschreiben sich nicht mehr gegenseitig.
+- Aufgaben, Wiege-Erinnerungen und Einstellungen der Übersicht bleiben auf dem Gerät und kommen ins eigene Backup, eine Gruppe sieht nichts davon. Backups dieser Version lassen sich nur ab 0.13.0 einspielen, ältere Backups weiter wie bisher.
+
 ## 0.12.1 (28.12.2026)
 
 - **Medikamente:** Bleibt die App über Mitternacht offen, zeigt sie danach den neuen Tag. Bisher ließ sich eine Gabe unbemerkt

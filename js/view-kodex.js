@@ -47,7 +47,7 @@
     $('#filter-btn').classList.toggle('on', act.length > 0);
   };
 
-  const dueLink = ({ bird, v, left }) => h`<a href="#taube-${bird.id}">${TK.birdName(bird)} (${v.against}, ${left < 0 ? 'überfällig' : left === 0 ? 'heute' : left === 1 ? 'morgen' : `in ${TK.sinceDays(left)}`})</a>`;
+  const dueLink = ({ bird, v, left }) => h`<a href="#taube-${bird.id}">${TK.birdName(bird)} (${v.against}, ${TK.dueShort(left)})</a>`;
 
   const view = (home) => (el) => {
     TK.home = home;
@@ -59,31 +59,37 @@
     const stuck = auto && auto.pending && (auto.need || auto.error) && Date.now() - auto.last > 20 * 36e5;
     const due = !auto && real > 0 && remindDays > 0 && Date.now() - lastBackup > remindDays * 864e5;
     const treated = pool().filter((b) => b.meds.some(TK.medActive)).length;
-    const check = home === 'pflege' ? TK.medChecklist(S.birds) : null;
-    const openBirds = check ? check.items.filter((x) => !x.complete).length : 0;
-    const vacDue = TK.dueVaccines(S.birds);
+    const dash = home === 'pflege' && TK.hasDash();
+    const vacDue = home === 'kodex' ? TK.dueVaccines(S.birds) : []; // auf der Startseite Teil der Übersicht
     const anyOver = vacDue.some((x) => x.overdue || x.left === 0);
     el.innerHTML = h`<header class="hero"><div class="wrap">
         <div class="brand"><span class="lens" aria-hidden="true"></span><div><h1>${home === 'pflege' ? 'Taubenkodex' : 'Gesamter Kodex'}</h1>
-          ${home === 'pflege' && h`<p>${n('pflege') === 1 ? '1 Taube' : `${n('pflege')} Tauben`} in Pflege${treated > 0 && `, ${treated} mit laufender Behandlung`}</p>`}</div></div>
+          ${home === 'pflege' && h`<p>${new Date().toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' })}</p><p>${n('pflege') === 1 ? '1 Taube' : `${n('pflege')} Tauben`} in Pflege${treated > 0 && `, ${treated} mit laufender Behandlung`}${n('haustaube') > 0 && ` · ${n('haustaube')}\u00a0${n('haustaube') === 1 ? 'Haustaube' : 'Haustauben'}`}</p>`}</div>
+          ${dash && h`<button type="button" class="round hero-btn" data-act="dash-settings" aria-label="Übersicht anpassen">${icon('gear')}</button>`}</div>
         ${home === 'kodex' && h`<div class="status-row" role="group" aria-label="Nach Status filtern">
           <button data-act="status" data-key=""><b>${S.birds.length}</b>Alle</button>
           ${Object.keys(TK.STATUS).map((k) => h`<button data-act="status" data-key="${k}"><b><i class="led s-${k}"></i>${n(k)}</b>${TK.STATUS[k].label}</button>`)}
         </div>`}</div></header>
       <div class="wrap">
+        ${dash && h`${TK.dashboard()}<h2 class="list-title">Meine Tauben</h2>`}
         <div class="searchbar"><label class="search">${icon('search')}<span class="sr">Suche</span><input id="q" type="search" placeholder="Name, Nummer, Ort, Befund" value="${f.q}" autocomplete="off"></label>
           <button class="round" id="filter-btn" data-act="filter" aria-label="Filter und Sortierung">${icon('filter')}</button></div>
-        ${check && check.total > 0 && h`<a class="todo-bar ${openBirds === 0 && 'done'}" href="#medikamente">${icon('pill')}<span><b>Medikamente heute</b><small>${check.done} von ${check.total} ${check.total === 1 ? 'Gabe' : 'Gaben'} · ${openBirds === 0 ? 'Alles erledigt' : openBirds === 1 ? '1 Taube offen' : `${openBirds} Tauben offen`}</small></span>${icon('next')}</a>`}
         ${vacDue.length > 0 && h`<p class="note vac-note ${anyOver && 'warn'}">${icon('shield')}<span><b>${vacDue.length === 1 ? '1 Impfung steht an' : `${vacDue.length} Impfungen stehen an`}:</b> ${vacDue.slice(0, 4).map((x, i) => h`${i > 0 && ', '}${dueLink(x)}`)}${vacDue.length > 4 && ` und ${vacDue.length - 4} weitere`}</span></p>`}
         ${!S.persistent && h`<p class="note warn">Dieser Browser erlaubt gerade keine dauerhafte Speicherung. Deine Einträge gehen beim Schließen verloren. Bitte den privaten Modus verlassen oder ein Backup sichern.</p>`}
         ${stuck && h`<p class="note">${auto.need ? `${TK.PROVIDERS[auto.provider].label} braucht kurz deine Bestätigung, damit das Backup weiterläuft.` : `Das automatische Backup hängt: ${auto.error}`} ${auto.need ? h`<button class="link" data-act="cloud-again">Jetzt bestätigen</button>` : h`<a href="#backup">Ansehen</a>`}</p>`}
         ${due && h`<p class="note">${lastBackup ? `Letztes Backup: ${TK.fmtTime(lastBackup)}.` : 'Deine Daten liegen nur auf diesem Gerät und sind noch nicht gesichert.'} <a href="#backup">Jetzt sichern</a></p>`}
         ${S.birds.some((b) => b.demo) && h`<p class="note">Zum Ausprobieren sind Beispieltauben angelegt. <button class="link" data-act="remove-demo">Beispiele entfernen</button></p>`}
-        <p id="count" class="count" aria-live="polite"></p><div id="results"></div></div>`;
+        <p id="count" class="count" aria-live="polite"></p><div id="results"></div>
+        ${home === 'pflege' && !dash && h`<div class="btns dash-extra">${TK.addTaskButton()}</div>`}</div>`;
     $('#q').addEventListener('input', (e) => { f.q = e.target.value; results(); });
     results();
+    shownHead = headline();
   };
 
+  // Karten nachziehen, wenn sich durch eine kleine Änderung die Auswahl geändert hat. false: Kopfzeile stimmt nicht mehr
+  const headline = () => S.birds.map((b) => `${b.id}:${b.status}:${b.meds.some(TK.medActive)}`).join();
+  let shownHead = '';
+  TK.updateList = () => { if (shownHead !== headline()) return false; if (f.vacDue) results(); return true; };
   TK.views.pflege = view('pflege');
   TK.views.kodex = view('kodex');
 
@@ -101,16 +107,26 @@
     'remove-demo': async () => {
       await TK.store.reload();
       const used = TK.store.usedDemos();
+      const shown = { birds: new Map(S.birds.map((b) => [b.id, b.updatedAt])), tasks: new Set(S.tasks.map((t) => t.id)) };
+      const extras = (b) => {
+        const n = S.tasks.filter((t) => t.birdId === b.id).length;
+        const l = [b.files.length > 0 && (b.files.length === 1 ? '1 Datei' : `${b.files.length} Dateien`), n > 0 && (n === 1 ? '1 Aufgabe' : `${n} Aufgaben`)].filter(Boolean);
+        return l.length > 0 && ` (${l.join(', ')})`;
+      };
       let keep = [];
       if (!await TK.sheet({
         title: 'Beispieltauben entfernen?', submit: 'Entfernen', danger: true,
         body: h`<p>Die mitgelieferten Beispiele werden gelöscht. Deine eigenen Tauben bleiben.</p>
           ${used.length > 0 && h`<fieldset><legend>Hier hast du selbst etwas eingetragen</legend>
-            ${used.map((b) => h`<label class="check"><input type="checkbox" name="keep" value="${b.id}" checked>${TK.birdName(b)} behalten${b.files.length > 0 && ` (${b.files.length === 1 ? '1 Datei' : `${b.files.length} Dateien`})`}</label>`)}
-            <p class="hint">Behaltene werden zu eigenen Tauben, die nur du siehst. Ohne Häkchen wird die Taube mit deinen Ergänzungen gelöscht.</p></fieldset>`}`,
+            ${used.map((b) => h`<label class="check"><input type="checkbox" name="keep" value="${b.id}" checked>${TK.birdName(b)} behalten${extras(b)}</label>`)}
+            <p class="hint">Behaltene werden zu eigenen Tauben, die nur du siehst. Ohne Häkchen wird die Taube mit deinen Ergänzungen und Aufgaben gelöscht.</p></fieldset>`}`,
         onSubmit: (fd) => { keep = fd.getAll('keep'); },
       })) return;
-      await TK.store.removeDemo(keep);
+      try { await TK.store.removeDemo(keep, shown); } catch (e) {
+        if (!e.clash) throw e;
+        TK.toast('Bei den Beispielen wurde gerade noch etwas eingetragen. Bitte noch einmal prüfen.', true); // nichts gelöscht, neu fragen
+        return TK.actions['remove-demo']();
+      }
       TK.toast('Beispiele entfernt');
       TK.render();
     },

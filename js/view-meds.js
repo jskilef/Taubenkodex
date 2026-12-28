@@ -10,7 +10,7 @@
   // Gemeinsame Abhak-Schalter für Checkliste (#medikamente) und Steckbrief (#taube-...)
   TK.medDoseButtons = (bird, med, day = TK.today()) => {
     return h`<div class="dose-row">${TK.medSlots(med, day).map(({ slot, label, on }) => {
-      return h`<button type="button" class="chip dose ${on && 'on'}" data-act="med-toggle" data-bird="${bird.id}" data-med="${med.id}" data-day="${day}" ${day === TK.today() && raw('data-today')} data-slot="${slot}" aria-pressed="${on ? 'true' : 'false'}" aria-label="${med.name}: ${label} am ${TK.fmt(day)}">${icon('check')}${label}</button>`;
+      return h`<button type="button" class="chip dose ${on && 'on'}" data-act="med-toggle" data-bird="${bird.id}" data-med="${med.id}" data-day="${day}" ${day === TK.today() && raw('data-today')} data-slot="${slot}" data-mark="${TK.medMark(med, day, slot)}" aria-pressed="${on ? 'true' : 'false'}" aria-label="${TK.birdName(bird)}, ${med.name}: ${label} am ${TK.fmt(day)}">${icon('check')}${label}</button>`;
     })}</div>`;
   };
 
@@ -69,29 +69,32 @@
       TK.render();
     },
     'med-toggle': async (el) => {
-      const { bird: bid, med: mid, day, slot } = el.dataset;
+      const { bird: bid, med: mid, day, slot, mark } = el.dataset;
       if (!TK.isDate(day) || !/^[0-2]$/.test(slot)) return;
       const give = el.getAttribute('aria-pressed') !== 'true'; // was man sieht, zählt: nicht umschalten, falls ein anderer Tab schneller war
       // Als „heute“ angezeigt, aber inzwischen ist Mitternacht vorbei
       if ('today' in el.dataset && day !== TK.today()
         && !await TK.confirm('Ein neuer Tag hat begonnen', `Die Liste war noch vom ${TK.fmt(day)}. Soll die Änderung für diesen Tag gelten? Für heute hakst du danach in der neuen Liste ab.`, `Für den ${TK.fmt(day)}`, false)) { TK.render(); return; }
       queue = queue.catch(() => {}).then(async () => {
-        const b = await TK.store.fresh(bid).catch(() => null);
-        if (!b) { TK.render(); return; }
         const key = `${day}:${slot}`;
-        let changed = false;
-        const meds = b.meds.map((m) => {
-          if (m.id !== mid) return m;
-          changed = true;
-          const cur = Array.isArray(m.given) ? m.given : [];
-          const given = [...cur.filter((x) => x !== key), ...(give ? [key] : [])];
-          return { ...m, given };
-        });
-        if (!changed) { TK.render(); return; }
-        await TK.store.saveBird({ ...b, meds });
-        await TK.render();
-        const same = TK.$$('[data-act=med-toggle]').find((x) => x.dataset.bird === bid && x.dataset.med === mid && x.dataset.day === day && x.dataset.slot === slot);
-        same?.focus({ preventScroll: true });
+        // Angehakt wird nur, was zu sehen war. Hat ein anderer Tab das Mittel inzwischen geändert, wird erst nachgefragt
+        for (let seen = mark; TK.store.bird(bid);) {
+          let now = null; // Stand, der nicht mehr zur Anzeige passt
+          await TK.store.editBird(bid, (b) => {
+            now = null;
+            const med = b.meds.find((m) => m.id === mid);
+            if (!med || TK.medMark(med, day, slot) !== seen) { now = { bird: b, med }; return null; }
+            return { ...b, meds: b.meds.map((m) => (m.id !== mid ? m : { ...m, given: [...(m.given || []).filter((x) => x !== key), ...(give ? [key] : [])] })) };
+          }).catch((e) => { if (TK.store.bird(bid)) throw e; });
+          if (!now) break;
+          await TK.refresh();
+          const { med } = now;
+          seen = TK.medMark(med, day, slot);
+          if (!seen) { TK.toast('Diese Gabe ist inzwischen nicht mehr vorgesehen. Es wurde nichts geändert.', true); return; }
+          const { label } = TK.medSlots(med, day).find((x) => x.slot === Number(slot));
+          if (!await TK.confirm('Das Mittel wurde inzwischen geändert', `Für ${TK.birdName(now.bird)} steht hier jetzt: ${[med.name, med.dose, `${TK.medTimes(med, day)}× täglich`, med.notes].filter(Boolean).join(', ')}. ${give ? 'Soll diese Gabe als gegeben gelten' : 'Soll das Häkchen weg'} (${label}, ${TK.fmt(day)})?`, give ? 'Als gegeben eintragen' : 'Häkchen entfernen', false)) return;
+        }
+        await TK.refresh(el);
       });
       await queue;
     },

@@ -14,6 +14,19 @@ Daten gehören immer zu einem Browser und einer Adresse. Wer die App umzieht, ni
 
 Die Startseite „In Pflege“ zeigt nur die Tauben, die gerade da sind. Der „Kodex“ daneben enthält alle. Wer als „Haustaube“ dauerhaft ein Zuhause gefunden hat, belegt keinen Pflegeplatz mehr; die Pflegedauer endet mit dem Einzug. Dort lässt sich oben nach Status auswählen.
 
+### Tagesübersicht
+
+Oben auf der Startseite steht, was der Tag bringt. Suche, Filter und Karten folgen darunter unter „Meine Tauben“.
+
+- **Heute:** Medikamente, Wiegen, Impfungen und eigene Aufgaben, jeweils direkt zum Abhaken oder Eintragen. Der Fortschritt zählt jede Gabe einzeln. Überfälliges steht getrennt daneben. Ausgelassenes und Verschobenes zählt nie als erledigt.
+- **Braucht Aufmerksamkeit:** Gewichtsveränderungen, gestern nicht abgehakte Gaben, Überfälliges, endende Behandlungen und auf Wunsch fehlende Tagebucheinträge. Hinweise lassen sich ausblenden, bis morgen oder bis sich etwas ändert. An den Einträgen ändert das nichts.
+- **Demnächst:** Termine der nächsten 3, 7 oder 14 Tage.
+- **Zahnrad:** Abschnitte, Reihenfolge, Auf- und Zugeklapptes, Schwelle für Gewichtsveränderungen und Zeiträume.
+
+**Ans Wiegen erinnern** lässt sich je Taube im Tagebuch einstellen. Ein eingetragenes Gewicht erledigt die Erinnerung. **Aufgaben** gibt es einmalig oder als Serie (täglich, wöchentlich, monatlich, eigener Abstand), mit oder ohne Taube. Bei Serien lässt sich ein einzelner Termin oder alles ändern. Ist eine Taube nicht mehr da, ruhen ihre Aufgaben.
+
+Die Hinweise zeigen nur, was in den eigenen Einträgen steht. Die Schwelle für Gewichtsveränderungen (voreingestellt 8 % innerhalb von 7 Tagen) ist eine Anzeigeeinstellung, kein medizinischer Grenzwert. Erinnert wird nur in der geöffneten App, Push-Nachrichten gibt es nicht.
+
 ## Aufbau
 
 | Datei | Inhalt |
@@ -31,12 +44,30 @@ Die Startseite „In Pflege“ zeigt nur die Tauben, die gerade da sind. Der „
 | `js/view-diary.js` | Tagebuch einer Taube mit Gewichtskurve |
 | `js/view-vaccines.js` | Impfpass mit Erinnerungen für Zweitimpfung/Auffrischung und Kalender-Export |
 | `js/view-meds.js` | Tägliche Medikamenten-Checkliste und Gaben-Schalter |
+| `js/tasks.js` | Eigene Aufgaben: Datenmodell, Wiederholungen, Termine (reine Funktionen) |
+| `js/dashboard.js` | Tagesübersicht berechnen: Heute, Hinweise, Demnächst (reine Funktionen) |
+| `js/view-tasks.js` | Aufgabenliste, Formular, Aktionen je Termin |
+| `js/view-dashboard.js` | Tagesübersicht anzeigen und anpassen |
 | `js/view-files.js` | Hinterlegte Dateien pro Taube (PDFs, Bilder ohne Metadaten, Text) |
 | `js/images.js` | Fotos zuschneiden und verkleinern, gezeichnete Platzhalter |
 | `js/view-*.js`, `js/app.js` | Ansichten und Navigation |
 | `sw.js`, `manifest.webmanifest` | Installation und Offline-Modus |
 
 Neue Dateien auch in `sw.js` in die Liste `FILES` eintragen.
+
+### Datenmodell der Tagesübersicht
+
+Die Übersicht speichert nichts doppelt. Gaben, Gewichte und Impfungen liest sie aus der Taube, alle Termine werden jedes Mal ausgerechnet. Neu gespeichert wird nur:
+
+| Ort | Inhalt |
+|---|---|
+| Bereich `tasks` | Aufgaben: `title`, `birdId`, `date`, `time`, `notes`, `important`, Wiederholung (`unit` = `tag`, `woche`, `monat` oder leer, `every`, `until`), `since` (ab wann der jetzige Plan gilt), `planAt` (wann Beginn oder Abstand zuletzt geändert wurden) und `log` |
+| `bird.weigh` | Wiege-Erinnerung: `every` (Tage), `from`, `skip` (ausgelassener Tag), `laterOn`/`laterTo` (verschoben am/auf), sonst `null` |
+| `settings.dash` | Einstellungen der Übersicht und ausgeblendete Hinweise |
+
+`log` hält je Termin fest, was geschehen ist, unter dem ursprünglich geplanten Tag: `s` (`erledigt`, `ausgelassen`, `weg` oder leer), `on` (Tag der Erledigung), `to` (verschoben auf), `edit` (Abweichungen nur für diesen Termin), `was` (Angaben beim Abhaken, falls die Serie seither geändert wurde), `re` (ausdrücklich wieder geöffnet), `at` (Zeitpunkt der Änderung). Deshalb bleibt der Verlauf, wenn sich der Plan ändert. Übernimmt eine andere Taube eine Aufgabe mit Verlauf, entsteht eine neue Aufgabe: Erledigtes bleibt bei der bisherigen Taube. Gerechnet wird mit Kalendertagen, nicht mit Stunden: Zeitumstellung und Schaltjahre verschieben nichts, monatlich am 31. heißt in kürzeren Monaten am letzten Tag.
+
+**Umstieg:** Beim ersten Öffnen mit 0.13.0 wird die Datenbank von Version 3 auf 4 gehoben. Dabei kommt nur der leere Bereich `tasks` dazu, vorhandene Einträge werden nicht umgeschrieben. Fehlt `weigh` oder `dash`, gelten die Vorgaben. Zurück zu 0.12 geht es im selben Browser danach nicht mehr.
 
 ## Gruppen
 
@@ -66,7 +97,7 @@ Eine Gruppe sieht zusammengezählte Zahlen: Aufnahmen, Belegung, Befunde, Ausgä
 ## Privatsphäre
 
 - Jede Taube folgt dem Profil-Standard oder einer eigenen Einstellung: *nur für mich* oder *Zahlen für die Gruppenstatistik*. Voreingestellt ist *nur für mich*. Beim Gründen und Beitreten fragt die App einmal nach.
-- Tagebuch (Gewicht, Fütterung, Kot, Zustand), Impfpass, hinterlegte Dateien und abgehakte Medikamentengaben bleiben immer auf dem Gerät und in eigenen Backups.
+- Tagebuch (Gewicht, Fütterung, Kot, Zustand), Impfpass, hinterlegte Dateien, abgehakte Medikamentengaben, Aufgaben, Wiege-Erinnerungen und Einstellungen der Übersicht bleiben immer auf dem Gerät und in eigenen Backups.
 - Freitexte und selbst angelegte Tags werden nie übertragen, eigene Tags zählen als „Sonstiges“. Die Vorschau im Steckbrief zeigt genau, was von einer Taube in die Statistik eingeht.
 - Fotos verlieren beim Hinzufügen alle Metadaten (EXIF mit Standort, Zeitpunkt und Gerät), noch bevor sie gespeichert werden. Dasselbe gilt für Fotos aus eingespielten Backups. Das Original in der Galerie bleibt unverändert.
 - „Alle Daten löschen“ fragt bei Gruppen nach: *Austreten* zieht die eigenen Zahlen auch bei den anderen zurück. *Mitglied bleiben* ist für den Umzug per Backup gedacht, weil altes und neues Gerät denselben Schlüssel haben.
@@ -77,6 +108,8 @@ Eine Gruppe sieht zusammengezählte Zahlen: Aufnahmen, Belegung, Befunde, Ausgä
 Download oder Teilen-Menü, eine Datei mit allen Daten samt Fotos, auf Wunsch mit Passwort. Mit Passwort ist das Backup verschlüsselt (PBKDF2 mit 600.000 Runden, AES-256-GCM). Vor der Erfolgsmeldung öffnet die App die Datei zur Probe. Sie erinnert an fällige Backups.
 
 Aufbau: erste Zeile die Daten, danach je Zeile ein Foto, jede Zeile für sich JSON. Dateien bis 0.9.0 (alles in einer Zeile) liest die App weiter.
+
+Seit 0.13.0 gilt Format 3, mit Aufgaben, Wiege-Erinnerungen und Einstellungen der Übersicht. Ältere Apps lehnen es ab, statt etwas davon still wegzulassen. Backups in Format 1 und 2 lassen sich weiter einspielen: Beim Zusammenführen bleiben die Aufgaben auf dem Gerät, beim Ersetzen verschwinden sie wie alles andere. Beim Zusammenführen zweier Stände derselben Aufgabe zählt je Termin die spätere Änderung. Verschobenes aus einem Stand mit älterem Plan bleibt dabei weg. Einstellungen kommen nur beim Ersetzen mit.
 
 ### Zurückgestellt: automatisches Backup
 
@@ -117,7 +150,7 @@ npm exec --prefix tests playwright install chromium      # einmalig
 node tests/e2e.js
 ```
 
-Fünf Teile laufen gleichzeitig (`allein`, `cloud`, `zahlen`, `stoerung`, `gruppen`), einzeln per Argument. Die Version von [Playwright](https://playwright.dev/) steht fest in `tests/package.json`. Auf GitHub laufen die Tests bei jedem Push und Pull Request (`.github/workflows/test.yml`), dort wird auch geprüft, ob eine geänderte App eine neue Versionsnummer hat.
+Sieben Teile laufen gleichzeitig (`allein`, `heute`, `schutz`, `cloud`, `zahlen`, `stoerung`, `gruppen`), einzeln per Argument. Die Version von [Playwright](https://playwright.dev/) steht fest in `tests/package.json`. Auf GitHub laufen die Tests bei jedem Push auf `main` und `beta` und bei jedem Pull Request (`.github/workflows/test.yml`), dort wird auch geprüft, ob eine geänderte App eine neue Versionsnummer hat.
 
 ## Version
 
