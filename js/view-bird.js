@@ -165,7 +165,7 @@
       if (!await TK.confirm(`${TK.birdName(b0)} löschen?`, 'Steckbrief, Foto, Tagebuch, Impfpass, Dateien und Medikation werden endgültig von diesem Gerät entfernt.')) return;
       await TK.store.deleteBird(b0.id);
       TK.toast('Taube gelöscht');
-      TK.go(TK.home, true);
+      if (location.hash === `#taube-${b0.id}`) TK.go(TK.home, true); // wer schon weitergegangen ist, bleibt dort
     },
     'preview-share': () => {
       const b = current; if (!b) return;
@@ -371,9 +371,9 @@
       try {
         const saved = await TK.store.saveBird(next, photo);
         dropTempURL();
-        TK.dirty = false;
+        if (alive) TK.dirty = false;
         TK.toast(old ? 'Änderungen gespeichert' : `${TK.birdName(saved)} ist im Kodex`);
-        TK.go(`taube-${saved.id}`, true);
+        if (alive) TK.go(`taube-${saved.id}`, true);
       } catch (x) { error(x.message); }
     });
   };

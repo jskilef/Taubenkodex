@@ -1141,6 +1141,22 @@ if (PART) (async () => {
     await p.context().close();
   });
 
+  await step('Dauert Löschen oder Speichern länger, holt es niemanden von der nächsten Seite zurück', async () => {
+    const p = await device();
+    await p.evaluate(async () => {
+      for (const n of [1, 2]) await TK.store.saveBird(TK.cleanBird({ id: `weg${n}`, nr: 20 + n, name: `Weg ${n}`, status: 'pflege' }));
+      for (const k of ['deleteBird', 'saveBird']) { const o = TK.store[k]; TK.store[k] = async (...x) => { await new Promise((ok) => { window.weiter = ok; }); const r = await o(...x); window.fertig = k; return r; }; }
+    });
+    await go(p, 'taube-weg1'); await p.click('[data-act=delete-bird]'); await sheet(p, 'Löschen'); await gone(p);
+    await go(p, 'neu'); await p.fill('#f-name', 'getippt'); await p.evaluate(() => window.weiter()); await p.waitForFunction(() => window.fertig === 'deleteBird'); await p.waitForTimeout(150);
+    assert.deepEqual(await p.evaluate(() => [location.hash, document.querySelectorAll('dialog').length, document.querySelector('#f-name').value, TK.dirty, !TK.store.bird('weg1')]), ['#neu', 0, 'getippt', true, true]);
+    // Formular während des Speicherns verlassen und ein neues begonnen: Das neue bleibt offen und geschützt
+    await p.evaluate(() => { TK.dirty = false; }); await go(p, 'bearbeiten-weg2'); await p.fill('#f-notes', 'x'); await p.click('.savebar .btn'); await p.evaluate(() => { TK.dirty = false; });
+    await go(p, 'neu'); await p.fill('#f-name', 'zweites'); await p.evaluate(() => window.weiter()); await p.waitForFunction(() => window.fertig === 'saveBird'); await p.waitForTimeout(150);
+    assert.deepEqual(await p.evaluate(() => [location.hash, document.querySelector('#f-name').value, TK.dirty, TK.store.bird('weg2').notes]), ['#neu', 'zweites', true, 'x']);
+    await p.evaluate(() => { TK.dirty = false; }); await p.context().close();
+  });
+
   await step('Eingaben gehen nicht verloren: Fenster, zweiter Tab, Obergrenzen und unzugängliche Datenbank', async () => {
     const p = await device({ viewport: { width: 900, height: 900 }, isMobile: false, hasTouch: false });
     await p.evaluate(async () => { await TK.store.removeDemo(); await TK.store.saveBird(TK.cleanBird({ id: 'tab', nr: 1, name: 'Tab', status: 'pflege', intakeDate: TK.daysAgo(9), area: 'Westend', meds: [{ id: 'tm', name: 'Mittel', times: 1, from: TK.daysAgo(9) }] })); });

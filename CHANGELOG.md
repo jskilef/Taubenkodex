@@ -6,6 +6,10 @@ Versionen folgen dem Schema `HAUPT.NEBEN.FEHLER`:
 - **NEBEN** (0.9.0 → 0.10.0): neue oder geänderte Funktionen
 - **HAUPT** (→ 1.0.0): erste Fassung, die im Pflegealltag auf echten Handys erprobt ist; danach nur bei großen Umbrüchen
 
+## 0.12.1 (28.12.2026)
+
+- Wer nach dem Löschen oder Speichern einer Taube oder nach einer Beitrittsanfrage schon eine andere Seite geöffnet hat, bleibt dort und wird nicht mehr zurückgeholt.
+
 ## 0.12.0 (28.12.2026)
 
 - Impfpass für jede Taube: Impfungen mit Impfstoff, Charge, Tierarztpraxis und optionaler Erinnerung für Zweitimpfung oder Auffrischung eintragen. Fällige oder überfällige Termine erscheinen auf der Startseite und im Kodex (für Tauben in Pflege und Haustauben), lassen sich filtern und als Kalendertermin (`.ics`) speichern. Der Impfpass bleibt auf dem Gerät und im eigenen Backup.

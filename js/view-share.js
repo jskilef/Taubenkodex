@@ -131,6 +131,7 @@
       if (btn.disabled) return;
       btn.disabled = true;
       const err = await joinWith(g, new FormData(e.target)).catch((x) => x.message);
+      if (!e.target.isConnected) return; // schon auf einer anderen Seite
       if (err) { btn.disabled = false; $('#join-form .form-error').textContent = err; return; }
       TK.go('gruppen', true);
     });
