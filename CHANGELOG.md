@@ -6,6 +6,12 @@ Versionen folgen dem Schema `HAUPT.NEBEN.FEHLER`:
 - **NEBEN** (0.9.0 → 0.10.0): neue oder geänderte Funktionen
 - **HAUPT** (→ 1.0.0): erste Fassung, die im Pflegealltag auf echten Handys erprobt ist; danach nur bei großen Umbrüchen
 
+## 0.11.1 (28.12.2026)
+
+- Gruppen & Privatsphäre: Eingehende Statistik-Einträge werden immer vollständig geprüft, auch wenn sie bereits als geprüft markiert sind. Nachrichten mit einem Zeitstempel mehr als eine Stunde in der Zukunft werden abgelehnt und blockieren die Ausschluss-Erkennung nicht mehr, und gleichzeitige Umbenennungen durch nachrangige Admins überschreiben ranghöhere nicht mehr. Beim Löschen aller Daten werden auch Zwischenspeicher im Arbeitsspeicher geleert.
+- Fotos & Backup: Beim Einspielen von Backups prüft die App nun das gesamte JPEG-Bild samt Größe und weist beschädigte Dateien, nachgelagerte Metadaten sowie eingebettete Vorschauen (MPF) sicher zurück. Beschädigte Base64-Daten oder defekte Backup-Köpfe führen zu sauberen Fehlermeldungen statt Abbrüchen; vollständiges Wiederherstellen schreibt Gruppen und Ereignisse wieder in einem Schritt.
+- Zuverlässigkeit & Bedienung: Rückkehr zur App auf der Startseite stößt den Abgleich jetzt zuverlässig an, auch bei vom Server beendeten Abos. Die Server-Prüfung lehnt ungültige Listen sauber ab; Schnellaktionen lesen die Taube frisch ein; bei verstorbenen Haustauben lässt sich das Einzugsdatum im Formular anpassen; Gewichtseingaben mit „g“ werden nicht mehr abgeschnitten; temporäre Foto-URLs werden freigegeben; Diagrammpunkte und Dialoge sind besser für Screenreader ausgezeichnet.
+
 ## 0.11.0 (27.12.2026)
 
 - Tagebuch für jede Taube, wie eine Patientenkurve: Gewicht, Fütterung, Kot, Allgemeinzustand und Notizen mit Zeitpunkt. Das Gewicht erscheint als Kurve. Das Tagebuch bleibt auf dem Gerät und kommt mit ins Backup, eine Gruppe sieht nichts davon.

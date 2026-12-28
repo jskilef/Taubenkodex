@@ -486,6 +486,106 @@ if (PART) (async () => {
   await step('Kein seitliches Scrollen bei 360 px', async () => {
     const s = await device({ viewport: { width: 360, height: 740 } });
     for (const r of ['pflege', 'kodex', 'neu', 'statistik', 'gruppen', 'privatsphaere', 'backup']) { await go(s, r); assert.equal(await s.evaluate(() => document.documentElement.scrollWidth), 360, r); }
+    await s.context().close();
+  });
+
+  await step('Prüfungen aus dem Audit: Pakete, Fotos, Base64, Relays, Rückkehr und Barrierefreiheit', async () => {
+    const p = await device();
+    // 1. cleanPackage umgeht cleanAnon nicht mehr; ungültige Monate/careDays/Tags werden bereinigt
+    const pkg = await p.evaluate(() => {
+      const x = TK.cleanPackage({ groupId: 'g1', senderId: 's1', anon: [
+        { anon: true, status: 'bogus', intakeDate: null, tags: ['Geheim'] },
+        { anon: true, month: '2026-05', status: 'entlassen', careDays: '', tags: ['PMV', 'Eigen'] },
+        { month: '2026-06', status: 'pflege', careDays: false, tags: ['PMV'] },
+      ] });
+      const st = TK.stats(x.anon);
+      return { n: x.anon.length, tags: x.anon.map((b) => b.tags), days: x.anon.map((b) => b.careDays), total: st.total };
+    });
+    assert.deepEqual(pkg, { n: 2, tags: [['PMV', 'Sonstiges'], ['PMV']], days: [null, null], total: 2 });
+
+    // 2. cleanPhoto weist gefälschte JPEGs, angehängte Daten, MPF-APP2 und übergroße Bilder sauber ab bzw. zeichnet neu
+    const imgRes = await p.evaluate(async () => {
+      const fake = new Blob([new Uint8Array([0xff, 0xd8, 0xff, 0xda, 0x00, 0x00])], { type: 'image/jpeg' });
+      const fakeOut = await TK.cleanPhoto(fake, 480);
+      const cv = document.createElement('canvas'); cv.width = 600; cv.height = 600; cv.getContext('2d').fillRect(0, 0, 600, 600);
+      const big = await new Promise((ok) => { cv.toBlob(ok, 'image/jpeg', 0.9); });
+      const bigOut = await TK.cleanPhoto(big, 300);
+      const bigBmp = await createImageBitmap(bigOut);
+      const raw = new Uint8Array(await big.arrayBuffer());
+      const trailing = new Blob([raw, new TextEncoder().encode('GEHEIM')], { type: 'image/jpeg' });
+      const trailingOut = await TK.cleanPhoto(trailing, 800);
+      const mpf = new Uint8Array([0xff, 0xe2, 0x00, 0x08, 0x4d, 0x50, 0x46, 0x00, 0x01, 0x02]);
+      const withMpf = new Blob([raw.subarray(0, 2), mpf, raw.subarray(2)], { type: 'image/jpeg' });
+      const mpfOut = await TK.cleanPhoto(withMpf, 800);
+      return {
+        fakeNull: fakeOut === null,
+        bigMax: Math.max(bigBmp.width, bigBmp.height),
+        trailingClean: !(await trailingOut.text()).includes('GEHEIM'),
+        mpfStripped: !(await mpfOut.text()).includes('MPF\0'),
+      };
+    });
+    assert.deepEqual(imgRes, { fakeNull: true, bigMax: 300, trailingClean: true, mpfStripped: true });
+
+    // 3. Defektes Base64 und defektes Backup-Salt werfen keine rohen Ausnahmen
+    const b64Err = await p.evaluate(async () => {
+      const badBlob = TK.dataURLToBlob('data:image/jpeg;base64,A');
+      let saltErr = '';
+      try { await TK.openBackup({ enc: { iterations: 600000, salt: '!' } }, 'pw'); } catch (e) { saltErr = e.message; }
+      return [badBlob, saltErr];
+    });
+    assert.equal(b64Err[0], null); assert.match(b64Err[1], /beschädigt/);
+
+    // 4. Ein falsches Datum aus der Zukunft verdrängt die echten Zahlen nicht aus der Zeitreihe
+    const fut = await p.evaluate(() => { const real = [40, 20, 0].map((n) => ({ intakeDate: TK.daysAgo(n), status: 'pflege', tags: [] })); const sum = (l) => { const { series } = TK.stats(l); return [series.reduce((n, s) => n + s.value, 0), series.at(-1).key === TK.today().slice(0, 7)]; }; const late = TK.cleanAnon({ month: '9999-12', status: 'pflege' }); return [sum([...real, late]), sum([late])]; });
+    assert.deepEqual(fut, [[3, true], [0, true]]);
+
+    // 5. Relay-Prüfung lehnt 4 ungültige Adressen ab (kein stilles Zurücksetzen auf Standard)
+    await p.evaluate(() => TK.foundGroup('RelayTest'));
+    await go(p, 'gruppen'); await p.click('[data-group] summary'); await p.click('[data-act=relays]');
+    await p.fill('#g-relays', 'http://a.example\nhttp://b.example\nhttp://c.example\nhttp://d.example');
+    await sheet(p, 'Speichern');
+    await p.waitForSelector('dialog .form-error:has-text("wss://")');
+    await sheet(p, 'Abbrechen'); await gone(p);
+
+    // 6. Verstorbene Haustaube: Einzugsdatum im Formular änder- und leerbar
+    await p.evaluate(async () => {
+      await TK.store.saveBird(TK.cleanBird({ id: 'vh1', nr: 99, name: 'Hanna', status: 'verstorben', intakeDate: TK.daysAgo(10), homeDate: TK.daysAgo(5), deathDate: TK.daysAgo(1) }));
+    });
+    await go(p, 'bearbeiten-vh1'); assert.equal(await p.locator('#f-vhome').count(), 1);
+    await p.fill('#f-vhome', await p.evaluate(() => TK.daysAgo(11))); await p.click('.savebar .btn'); await p.waitForSelector('text=liegt vor der Aufnahme'); assert.equal(await p.evaluate(() => document.activeElement.id), 'f-vhome');
+    await p.fill('#f-vhome', ''); await p.click('.savebar .btn'); await p.waitForSelector('.portrait');
+    assert.equal(await p.evaluate(() => TK.store.bird('vh1').homeDate), '');
+
+    // 7. Barrierefreiheit: Tooltip verschwindet bei focusout, Diagrammpunkte haben aria-label
+    await go(p, 'statistik');
+    const a11y = await p.evaluate(() => {
+      const seg = document.querySelector('.stackbar i');
+      seg.focus();
+      const shown = !document.querySelector('#tip').hidden;
+      seg.blur();
+      return { hasLabel: !!seg.getAttribute('aria-label'), shown, hiddenAfterBlur: document.querySelector('#tip').hidden };
+    });
+    assert.deepEqual(a11y, { hasLabel: true, shown: true, hiddenAfterBlur: true });
+
+    // Mit dem Finger bleibt der Wert stehen, auch wenn derselbe Punkt noch einmal angetippt wird
+    await p.evaluate(() => TK.store.saveBird(TK.cleanBird({ id: 'tipp', nr: 98, diary: [3, 2, 1].map((n, i) => ({ at: `${TK.daysAgo(n)}T08:00`, weight: 250 + i * 5 })) })));
+    await go(p, 'taube-tipp'); await p.locator('.curve').scrollIntoViewIfNeeded(); await p.waitForTimeout(100);
+    for (const [i, w] of [[1, '255 g'], [1, '255 g'], [2, '260 g']]) { const q = await p.locator('.hit').nth(i).boundingBox(); await p.touchscreen.tap(q.x + q.width / 2, q.y + q.height / 2); await p.waitForTimeout(100); assert(await p.locator('#tip').isVisible(), w); assert((await p.textContent('#tip')).endsWith(w)); }
+
+    // 8. Rückkehr zur Startseite ohne Hash lädt Daten neu; ?state= wird bei deaktiviertem autoBackup ignoriert
+    const p2 = await device();
+    await p2.goto(`${URL_}?state=fremd`); await p2.waitForSelector('.hero');
+    assert.equal(await p2.evaluate(() => location.hash), '');
+    const reloaded = await p2.evaluate(async () => {
+      let n = 0; const orig = TK.store.reload; TK.store.reload = async (...args) => { n++; return orig(...args); };
+      document.dispatchEvent(new Event('visibilitychange'));
+      await new Promise((r) => setTimeout(r, 100));
+      TK.store.reload = orig;
+      return n;
+    });
+    assert(reloaded >= 1);
+    await p2.context().close();
+    await p.context().close();
   });
 
   } else if (PART === 'cloud') {
@@ -789,13 +889,34 @@ if (PART) (async () => {
     await go(a, 'gruppen'); await a.click('[data-group] summary'); await a.click('[data-act=leave]'); await sheet(a, 'Verlassen'); await wait(a, () => !TK.state.groups.length);
     for (const p of [f, h]) await wait(p, (k) => !TK.groupState(TK.state.groups[0]).members.has(k), pkA);
     await act(f, { t: 'ausschluss', m: await pk(h) }); await wait(h, () => TK.state.groups[0].status === 'draussen'); await f.waitForTimeout(500); assert.deepEqual(await st(f), [false, 1]);
-    await go(f, 'gruppen'); assert.doesNotMatch(await f.textContent('.people'), /Station A/);
+    await go(f, 'gruppen'); await wait(f, () => { const l = document.querySelector('.people'); return l && !/Station A/.test(l.textContent); }); // die Ansicht folgt erst nach dem Speichern
     // Ohne Austrittserklärung bleibt die Rangfolge gewahrt, auch mit einer erfundenen oder fremden
     assert.deepEqual(await f.evaluate(async () => {
       const top = TK.newSecret(); const out = [];
       for (const a_ of [undefined, 'x', 'A'.repeat(86)]) { try { await TK.groupAct(TK.state.groups[0].id, { t: 'ausschluss', m: TK.publicKey(top), a: a_ }); out.push('ging'); } catch { out.push('abgelehnt'); } }
       return out;
     }), ['abgelehnt', 'abgelehnt', 'abgelehnt']);
+  });
+  await step('Veraltete Listen schließen niemanden aus, Uhren dürfen eine Stunde abweichen', async () => {
+    const f = await device(); const g2 = await f.evaluate(async () => { await TK.foundGroup('Uhren'); return TK.state.groups[0].id; }); const code = await f.evaluate(() => TK.inviteCode(TK.state.groups[0]));
+    const act2 = (p, body) => p.evaluate(([i, x]) => TK.groupAct(i, x), [g2, body]);
+    const until = async (fn) => { for (let i = 0; i < 150; i++) { const x = await fn(); if (x) return x; await f.waitForTimeout(100); } throw new Error(`Zeit abgelaufen: ${fn}`); };
+    const [h, m, x] = await Promise.all(['H', 'M', 'X'].map(async (n) => { const p = await device({ hash: `#beitritt-${code}` }); await p.fill('#g-me', n); await p.click('#join-form .btn'); await p.waitForSelector('text=Deine Anfrage ist unterwegs'); return p; }));
+    const keys = await Promise.all([h, m, x].map(pk)); const [kh, km, kx] = keys; const kf = await pk(f);
+    for (const k of keys) { await wait(f, ([g, y]) => TK.state.asks[g]?.some((z) => z.pk === y), [g2, k]); await act2(f, { t: 'aufnahme', m: k, n: k.slice(0, 4) }); }
+    await act2(f, { t: 'admin', m: kh }); for (const p of [h, m]) await wait(p, () => TK.state.groups[0].status === 'aktiv' && TK.groupState(TK.state.groups[0]).admins.length === 2);
+    // Liste einer Person in deren Gruppendatei; k nennt den Schlüssel, für den sie gilt
+    const file = async (p, k) => { const o = JSON.parse((await p.evaluate(() => TK.groupFile(TK.state.groups[0]))).text); const ev = o.events.find((e) => e.pubkey === k && e.content.startsWith('{')); return ev && { o: { ...o, events: [ev] }, k: JSON.parse(ev.content).k }; };
+    const seen = await until(() => file(m, kh)); await m.evaluate((g) => TK.updateGroup(g, { auto: false }), g2);
+    // M ist offline: H schließt aus, die Gründungsperson nimmt wieder auf und schließt X aus. Die neuere Liste trifft zuerst ein.
+    await act2(h, { t: 'ausschluss', m: km }); const older = await until(async () => { const y = await file(h, kh); return y && y.k !== seen.k && y; });
+    await wait(f, (k) => !TK.groupState(TK.state.groups[0]).members.has(k), km); await f.waitForTimeout(1500); await act2(f, { t: 'aufnahme', m: km, n: 'M' }); await act2(f, { t: 'ausschluss', m: kx });
+    const newer = await until(async () => { const y = await file(f, kf); return y && ![seen.k, older.k].includes(y.k) && y; });
+    for (const y of [newer, older]) { await m.evaluate((o) => TK.importGroupFile(o), y.o); assert.equal(await m.evaluate(() => TK.state.groups[0].status), 'aktiv'); }
+    // Geht die eigene Uhr 45 Minuten nach, kommt Neues trotzdem sofort an; mehrere Stunden aus der Zukunft gelten nicht
+    await h.evaluate(() => { const n = Date.now.bind(Date); Date.now = () => n() - 45 * 60000; }); await act2(f, { t: 'name', n: 'Uhren 2' }); await wait(h, () => TK.state.groups[0].name === 'Uhren 2');
+    assert.deepEqual(await f.evaluate((g) => { const [ev] = TK.ownEvents(TK.state.groups[0]); const n = Date.now; const at = ev.created_at * 1000; const out = [-50, -70].map((min) => { Date.now = () => at + min * 60000; return !!TK.cleanEventRow({ gid: g, ev }); }); Date.now = n; return out; }, g2), [true, false]);
+    for (const p of [f, h, m, x]) await p.context().close();
   });
   } else {
   const b = await device();
@@ -921,6 +1042,11 @@ if (PART) (async () => {
     await c.evaluate((o) => TK.importGroupFile(o), await file(a)); await a.evaluate((o) => TK.importGroupFile(o), await file(c));
     const st = (p) => p.evaluate(() => { const s = TK.groupState(TK.state.groups[0]); return [s.tip, [...s.members.values()].sort().join()]; });
     assert.deepEqual(await st(a), await st(c)); assert.match((await st(a))[1], /E,F/);
+    // Gleichzeitige Umbenennung: der ranghöhere Name gewinnt und wird nicht vom nachrangigen Zweig überschrieben
+    await act(a, { t: 'name', n: 'Nord Chef' }); await act(c, { t: 'name', n: 'Nord Alt' });
+    await c.evaluate((o) => TK.importGroupFile(o), await file(a)); await a.evaluate((o) => TK.importGroupFile(o), await file(c));
+    for (const p of [a, c]) assert.equal(await p.evaluate(() => TK.groupState(TK.state.groups[0]).name), 'Nord Chef');
+    await act(a, { t: 'name', n: 'Nord' });
     await act(a, { t: 'ausschluss', m: other }); await act(a, { t: 'ausschluss', m: more });
     await c.evaluate((g) => TK.updateGroup(g, { auto: true }), gid);
     await wait(c, () => TK.groupState(TK.state.groups[0]).members.size === 2);

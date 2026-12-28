@@ -28,7 +28,8 @@
     // Jeder Wert reagiert auf der ganzen Höhe, bis zur Mitte zum Nachbarn: auch mit dem Finger gut zu treffen
     const hits = list.map((e, i) => {
       const a = i ? (x[i - 1] + x[i]) / 2 : 0; const b = i < x.length - 1 ? (x[i] + x[i + 1]) / 2 : 100;
-      return h`<div class="hit" tabindex="0" style="left:${a}%;width:${b - a}%" data-tip="${dayName(day(e.at))}, ${e.at.slice(11)} Uhr: ${grams(e.weight)}"><i style="left:${b > a ? ((x[i] - a) / (b - a)) * 100 : 0}%;top:${y(e.weight)}%"></i></div>`;
+      const tip = `${dayName(day(e.at))}, ${e.at.slice(11)} Uhr: ${grams(e.weight)}`;
+      return h`<div class="hit" tabindex="0" role="img" aria-label="${tip}" aria-describedby="tip" style="left:${a}%;width:${b - a}%" data-tip="${tip}"><i style="left:${b > a ? ((x[i] - a) / (b - a)) * 100 : 0}%;top:${y(e.weight)}%"></i></div>`;
     });
     return h`<div class="curve ${list.length > 30 && 'many'}" role="group" aria-label="Gewichtsverlauf von ${grams(list[0].weight)} am ${TK.fmt(day(list[0].at))} bis ${grams(list.at(-1).weight)} am ${TK.fmt(day(list.at(-1).at))}">
       <div class="plot">${ticks.map((v) => h`<span class="tick" style="top:${y(v)}%"><b>${TK.num(v, 1)}</b></span>`)}
@@ -78,7 +79,7 @@
     };
     await TK.sheet({
       title: old ? 'Eintrag bearbeiten' : 'Tagebuch: neuer Eintrag', submit: 'Speichern',
-      body: h`<label class="field">Gewicht in Gramm<input id="d-weight" name="weight" inputmode="decimal" autocomplete="off" maxlength="6" value="${e.weight == null ? '' : TK.num(e.weight, 1).replace(/\./g, '')}" placeholder="${last ? `zuletzt ${TK.num(last.weight, 1)}` : 'z. B. 285'}"></label>
+      body: h`<label class="field">Gewicht in Gramm<input id="d-weight" name="weight" inputmode="decimal" autocomplete="off" maxlength="10" value="${e.weight == null ? '' : TK.num(e.weight, 1).replace(/\./g, '')}" placeholder="${last ? `zuletzt ${TK.num(last.weight, 1)}` : 'z. B. 285'}"></label>
         ${pick('Fütterung', 'feeding', TK.FEEDING, e.feeding)}
         <label class="field">Was und wie viel<input id="d-food" name="food" maxlength="200" autocomplete="off" value="${e.food}" list="d-foods" placeholder="z. B. 15 ml Aufzuchtbrei"></label><datalist id="d-foods">${foods.map((x) => h`<option value="${x}">`)}</datalist>
         <fieldset><legend>Kot (mehreres möglich)</legend><div class="chips">${Object.entries(TK.DROPPINGS).map(([k, l]) => h`<label class="chip"><input type="checkbox" name="droppings" value="${k}" ${checked(e.droppings.includes(k))}>${l}</label>`)}</div></fieldset>

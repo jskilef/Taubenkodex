@@ -23,7 +23,7 @@
   const live = (rec) => Object.assign(rec, { save: () => save(rec) });
   const print = async () => {
     const { lastBackup, ...settings } = S.settings;
-    const text = JSON.stringify([S.birds, settings, S.groups.map((g) => [g.id, g.name])]);
+    const text = JSON.stringify([S.birds, settings, S.groups.map((g) => [g.id, g.name, g.status, g.log.at(-1)?.s, Object.keys(g.keys).sort(), g.relays, g.auto])]);
     return TK.toB64(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))));
   };
 
@@ -133,7 +133,8 @@
     },
     async protect(pass) {
       const rec = await load();
-      Object.assign(rec, { lock: pass ? await TK.makeLock(pass) : null, ready: true, print: '' });
+      const lock = pass && typeof pass === 'object' ? pass : pass ? await TK.makeLock(pass) : null;
+      Object.assign(rec, { lock, ready: true, print: '' });
       await TK.store.write([['kv', 'put', rec]]);
       show(rec, true);
     },

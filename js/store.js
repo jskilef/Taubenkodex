@@ -73,13 +73,14 @@
         const photo = typeof b?.photo === 'string' ? TK.dataURLToBlob(b.photo) && b.photo : null;
         return { ...c, photo };
       }),
-      anon: (Array.isArray(p.anon) ? p.anon : []).slice(0, 5000).map((a) => (a?.anon ? a : TK.cleanAnon(a))),
+      anon: (Array.isArray(p.anon) ? p.anon : []).slice(0, 5000).map(TK.cleanAnon).filter(Boolean),
     };
   };
   Object.assign(TK, { cleanSettings, cleanPackage });
 
   const S = TK.state = { birds: [], groups: [], packages: [], asks: {}, me: '', settings: null, auto: null, persistent: true };
   const urls = new Map(); // photoId -> { full, thumb } Objekt-URLs
+  let settingsChain = Promise.resolve();
 
   // Freigegebenes in den Gruppen nachziehen
   const changed = () => { TK.touchGroups().catch((e) => console.warn('Abgleich nicht möglich', e)); };
@@ -114,7 +115,7 @@
       for (const id of known) {
         if (urls.has(id)) continue;
         const p = await get('photos', id);
-        if (p) urls.set(id, { full: URL.createObjectURL(p.full), thumb: URL.createObjectURL(p.thumb) });
+        if (p && !urls.has(id)) urls.set(id, { full: URL.createObjectURL(p.full), thumb: URL.createObjectURL(p.thumb) });
       }
       TK.onStore?.();
     },
@@ -147,10 +148,15 @@
       await write(S.birds.filter((b) => b.demo).flatMap((b) => [['birds', 'delete', b.id], ...(b.photoId ? [['photos', 'delete', b.photoId]] : [])]));
       await store.reload();
     },
-    async saveSettings(patch) {
-      await write([['kv', 'put', { ...S.settings, ...patch }]]);
-      S.settings = { ...S.settings, ...patch };
-      if (patch.privacy || patch.memberName) changed();
+    saveSettings(patch) {
+      const p = settingsChain.then(async () => {
+        const next = { ...S.settings, ...patch };
+        await write([['kv', 'put', next]]);
+        S.settings = next;
+        if (patch.privacy || patch.memberName) changed();
+      });
+      settingsChain = p.catch(() => {});
+      return p;
     },
   };
 

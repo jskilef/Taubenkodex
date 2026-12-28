@@ -8,14 +8,17 @@
     if (!scope) return S.birds;
     // Eigene Tauben zählen in der Gruppe nur so, wie sie geteilt werden.
     const { full, anon } = TK.shareSets();
-    return [...full.map(TK.cleanBird), ...anon.map(TK.cleanAnon),
+    return [...full.map(TK.cleanBird), ...anon.map(TK.cleanAnon).filter(Boolean),
       ...S.packages.filter((p) => p.groupId === scope).flatMap((p) => (p.left ? [] : [...p.birds, ...p.anon]))];
   };
   const pct = (x) => `${TK.num(x * 100)} %`;
   const taube = (n) => (n === 1 ? '1 Taube' : `${n} Tauben`);
 
   // Ein Balken über alle Ausgänge: Farbe = Status, Abstufung = Situation
-  const outcome = (s) => h`<div class="stackbar">${s.outcomes.flatMap((o) => o.parts.filter((p) => p.n).map((p) => h`<i class="s-${o.status} t${p.key ? p.i : 'x'}" style="flex:${p.n}" tabindex="0" data-tip="${TK.STATUS[o.status].label}, ${p.label}: ${taube(p.n)}, ${pct(p.n / s.total)}"></i>`))}</div>
+  const outcome = (s) => h`<div class="stackbar">${s.outcomes.flatMap((o) => o.parts.filter((p) => p.n).map((p) => {
+    const tip = `${TK.STATUS[o.status].label}, ${p.label}: ${taube(p.n)}, ${pct(p.n / s.total)}`;
+    return h`<i class="s-${o.status} t${p.key ? p.i : 'x'}" style="flex:${p.n}" tabindex="0" role="img" aria-label="${tip}" aria-describedby="tip" data-tip="${tip}"></i>`;
+  }))}</div>
       <div class="outcomes">${s.outcomes.map((o) => h`<div class="s-${o.status}"><h3><i class="t0"></i>${TK.STATUS[o.status].label}<b>${o.n}</b><small>${pct(o.n / s.total)}</small></h3>
         ${o.n > 0 && h`<ul>${o.parts.filter((p) => p.n).map((p) => h`<li><i class="t${p.key ? p.i : 'x'}"></i>${p.label}<b>${p.n}</b><small>${pct(p.n / s.total)}</small></li>`)}</ul>`}</div>`)}</div>`;
   const columns = (s) => {
@@ -23,12 +26,15 @@
     const step = Math.ceil(s.series.length / 12);
     const detail = (x) => Object.entries(TK.STATUS).filter(([k]) => x.count[k]).map(([k, v]) => `${x.count[k]} ${v.label}`).join(', ');
     return h`<ul class="legend row">${Object.entries(TK.STATUS).map(([k, v]) => h`<li><i class="s-${k} t0"></i>${v.label}</li>`)}</ul>
-      <div class="columns" style="--n:${s.series.length}">${s.series.map((x, i) => h`<div class="col${x.dim ? ' dim' : ''}" tabindex="0" data-tip="${x.long}: ${taube(x.value)}${x.value > 0 && ` (${detail(x)})`}">
-      <span class="bar"><b style="bottom:${(x.value / max) * 86}%">${x.value > 0 && (x.value === max || s.series.length <= 12) && x.value}</b><span class="stack-col" style="height:${(x.value / max) * 86}%">${Object.keys(TK.STATUS).filter((k) => x.count[k]).reverse().map((k) => h`<i class="s-${k} t0" style="flex:${x.count[k]}"></i>`)}</span></span><small>${i % step === 0 ? x.short : ''}</small></div>`)}</div>`;
+      <div class="columns" style="--n:${s.series.length}">${s.series.map((x, i) => {
+        const tip = `${x.long}: ${taube(x.value)}${x.value > 0 ? ` (${detail(x)})` : ''}`;
+        return h`<div class="col${x.dim ? ' dim' : ''}" tabindex="0" role="img" aria-label="${tip}" aria-describedby="tip" data-tip="${tip}">
+      <span class="bar"><b style="bottom:${(x.value / max) * 86}%">${x.value > 0 && (x.value === max || s.series.length <= 12) && x.value}</b><span class="stack-col" style="height:${(x.value / max) * 86}%">${Object.keys(TK.STATUS).filter((k) => x.count[k]).reverse().map((k) => h`<i class="s-${k} t0" style="flex:${x.count[k]}"></i>`)}</span></span><small>${i % step === 0 ? x.short : ''}</small></div>`;
+      })}</div>`;
   };
   const bars = (s) => {
     const top = s.tags.slice(0, 8);
-    return h`<ul class="bars">${top.map((t) => h`<li tabindex="0" data-tip="${t.name}: ${taube(t.n)}, ${pct(t.n / s.total)} der Aufnahmen"><span>${t.name}</span><span class="track"><i style="width:${(t.n / top[0].n) * 100}%"></i></span><b>${t.n}</b></li>`)}</ul>
+    return h`<ul class="bars">${top.map((t) => h`<li tabindex="0" aria-describedby="tip" data-tip="${t.name}: ${taube(t.n)}, ${pct(t.n / s.total)} der Aufnahmen"><span>${t.name}</span><span class="track"><i style="width:${(t.n / top[0].n) * 100}%"></i></span><b>${t.n}</b></li>`)}</ul>
       ${s.tags.length > 8 && h`<p class="hint">${s.tags.length - 8} weitere stehen in der Tabelle.</p>`}`;
   };
   const table = (head, rows) => h`<details><summary>Als Tabelle</summary><table><thead><tr>${head.map((x) => h`<th>${x}</th>`)}</tr></thead><tbody>${rows.map((r) => h`<tr>${r.map((c) => h`<td>${c}</td>`)}</tr>`)}</tbody></table></details>`;
@@ -73,9 +79,10 @@
 
   // Tooltip für alle [data-tip]
   const tip = $('#tip');
+  const hide = () => { tip.hidden = true; };
   const show = (e) => {
     const t = e.target.closest?.('[data-tip]');
-    if (!t) { tip.hidden = true; return; }
+    if (!t) { hide(); return; }
     tip.textContent = t.dataset.tip;
     tip.hidden = false;
     const r = t.getBoundingClientRect();
@@ -84,6 +91,9 @@
     tip.style.top = `${Math.max(8, r.top - tip.offsetHeight - 6)}px`;
   };
   document.addEventListener('pointerover', show);
+  // Nur die Maus verlässt das Fenster. Ein Finger „verlässt“ es bei jedem Loslassen, der Wert soll dann stehen bleiben.
+  document.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') hide(); });
   document.addEventListener('focusin', show);
-  document.addEventListener('scroll', () => { tip.hidden = true; }, { passive: true });
+  document.addEventListener('focusout', hide);
+  document.addEventListener('scroll', hide, { passive: true });
 }

@@ -90,12 +90,14 @@ window.TK = {};
   };
 
   // Bottom-Sheet. onSubmit bekommt FormData; Rückgabe einer Zeichenkette = Fehlermeldung, Sheet bleibt offen.
+  let sheetUid = 0;
   TK.sheet = ({ title, body, submit, danger, onSubmit, onOpen, cancel = 'Abbrechen' }) => new Promise((resolve) => {
     const d = document.createElement('dialog');
+    const titleId = `sheet-title-${++sheetUid}`;
     d.className = 'sheet';
-    d.setAttribute('aria-labelledby', 'sheet-title');
+    d.setAttribute('aria-labelledby', titleId);
     d.innerHTML = h`<form novalidate>
-      <header><h2 id="sheet-title">${title}</h2><button type="button" class="round" data-close aria-label="Schließen">${TK.icon('x')}</button></header>
+      <header><h2 id="${titleId}">${title}</h2><button type="button" class="round" data-close aria-label="Schließen">${TK.icon('x')}</button></header>
       <div class="sheet-body">${body}</div>
       <p class="form-error" role="alert"></p>
       <footer><button type="button" class="btn quiet" data-close>${submit ? cancel : 'Schließen'}</button>
@@ -125,7 +127,7 @@ window.TK = {};
   // Stückweise (Vielfache von 3): btoa gibt bei sehr großen Texten ohne Fehlermeldung einen leeren Text zurück.
   TK.toB64 = (bytes) => {
     let s = '';
-    for (let i = 0; i < bytes.length; i += 0x7ffe) s += btoa(String.fromCharCode(...bytes.subarray(i, i + 0x7ffe)));
+    for (let i = 0; i < bytes.length; i += 0x3000) s += btoa(String.fromCharCode(...bytes.subarray(i, i + 0x3000)));
     return s;
   };
   TK.fromB64 = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
@@ -133,17 +135,12 @@ window.TK = {};
   // Nimmt nur Rasterbilder an – importierte Dateien könnten sonst SVG/HTML einschleusen.
   TK.dataURLToBlob = (url) => {
     const m = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(url || '');
-    return m ? new Blob([TK.fromB64(m[2])], { type: m[1] }) : null;
+    if (!m) return null;
+    try { return new Blob([TK.fromB64(m[2])], { type: m[1] }); } catch { return null; }
   };
 
   // --- Dateien ausgeben ---
   TK.saveFile = async (name, text) => {
-    if (window.claude?.use) { // Vorschau in einer Sandbox, die eigene Downloads sperrt
-      const dl = await window.claude.use('downloads');
-      if (!dl) throw new Error('In dieser Vorschau sind Downloads gesperrt.');
-      await dl.save({ filename: name, data: new Blob([text], { type: 'application/json' }) });
-      return;
-    }
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
     a.download = name;

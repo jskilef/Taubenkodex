@@ -92,8 +92,10 @@
   TK.openBackup = async (o, pass) => {
     if (!o.enc) return o;
     const n = Number(o.enc.iterations);
-    if (!(n >= 1e5 && n <= 5e6)) throw new Error('Das Backup ist beschädigt.');
-    const key = pass.key || await passKey(pass, TK.fromB64(o.enc.salt), n); // Passwort oder gespeicherter Schlüssel
+    let salt;
+    try { salt = TK.fromB64(o.enc.salt); } catch { /* unten */ }
+    if (!(n >= 1e5 && n <= 5e6) || !salt?.length) throw new Error('Das Backup ist beschädigt.');
+    const key = pass?.key || await passKey(pass, salt, n); // Passwort oder gespeicherter Schlüssel
     try { return Object.assign(await unseal(key, o, 'backup'), { key, fetchPhoto: o.fetchPhoto }); } catch { throw new Error('Das Passwort passt nicht zu diesem Backup.'); }
   };
   // Fotos liegen in eigenen Zeilen der Datei, bis 0.9.0 in den Daten selbst, beim automatischen Backup einzeln daneben
@@ -160,17 +162,14 @@
     if (mode === 'replace') {
       const groups = (Array.isArray(o.groups) ? o.groups : []).map(TK.cleanGroup).filter(Boolean);
       ops.push(...groups.map((g) => ['groups', 'put', g]));
+      const rows = (Array.isArray(o.events) ? o.events : []).map((r) => TK.cleanEventRow(r, groups)).filter(Boolean);
+      ops.push(...rows.map((r) => ['events', 'put', r]));
       if (o.settings) ops.push(['kv', 'put', { ...TK.cleanSettings(o.settings), seeded: true, since: Date.now() }]);
     }
     await TK.store.write(ops);
     await TK.store.reload();
-    if (mode === 'replace') {
-      await TK.loadGroups();
-      const rows = (Array.isArray(o.events) ? o.events : []).map(TK.cleanEventRow).filter(Boolean);
-      await TK.store.write(rows.map((r) => ['events', 'put', r]));
-      await TK.loadGroups();
-    }
-    TK.touchGroups();
+    if (mode === 'replace') await TK.loadGroups();
+    await TK.touchGroups();
     return n;
   };
 

@@ -166,10 +166,17 @@
     careDays: TK.careDays(b),
   });
   TK.cleanAnon = (a) => {
-    const n = a?.careDays == null ? NaN : Number(a.careDays);
-    const b = TK.cleanBird({ status: a?.status, situation: a?.situation, ageClass: a?.ageClass, tags: a?.tags, intakeDate: `${str(a?.month, 7)}-01` });
+    const month = typeof a?.month === 'string' ? a.month : typeof a?.intakeDate === 'string' ? a.intakeDate.slice(0, 7) : '';
+    const intakeDate = `${str(month, 7)}-01`;
+    if (!date(intakeDate)) return null;
+    const n = a?.careDays == null || a.careDays === '' || typeof a.careDays === 'boolean' ? NaN : Number(a.careDays);
+    const b = TK.cleanBird({
+      status: a?.status, situation: a?.situation, ageClass: a?.ageClass,
+      tags: list(a?.tags, 40).map((t) => (TK.TAGS.includes(t) ? t : 'Sonstiges')),
+      intakeDate,
+    });
     b.anon = true;
-    b.careDays = n >= 0 ? Math.round(n) : null;
+    b.careDays = Number.isFinite(n) && n >= 0 && n <= 36500 ? Math.round(n) : null;
     return b;
   };
 
@@ -218,7 +225,7 @@
     } else if (birds.length) {
       const first = birds.map((b) => b.intakeDate).sort()[0];
       const [y0, m0] = first.split('-').map(Number);
-      const [y1, m1] = TK.today().split('-').map(Number);
+      const [y1, m1] = TK.today().split('-').map(Number); // endet heute: Ein falsches Datum aus der Zukunft würde alle echten Zahlen verdrängen
       const n = (y1 - y0) * 12 + m1 - m0 + 1;
       if (n <= 24) {
         const start = Math.min(0, n - 6); // mindestens sechs Monate zeigen

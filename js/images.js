@@ -83,24 +83,51 @@
     return ok ? { x, y, side, whole: W === H && side === base } : null;
   });
 
-  // JPEG ohne EXIF, XMP, IPTC und Kommentare? Erlaubt sind nur JFIF (APP0), Farbprofil (APP2) und Adobe-Farbangabe (APP14).
+  // JPEG ohne EXIF, XMP, IPTC, MPF, Kommentare oder angehängte Daten? Erlaubt sind nur JFIF (APP0), ICC-Farbprofil (APP2) und Adobe (APP14).
+  const ICC = [0x49, 0x43, 0x43, 0x5f, 0x50, 0x52, 0x4f, 0x46, 0x49, 0x4c, 0x45, 0x00]; // "ICC_PROFILE\0"
   const isClean = (b) => {
-    if (b[0] !== 0xff || b[1] !== 0xd8) return false;
-    for (let i = 2; i + 4 <= b.length;) {
+    if (b.length < 4 || b[0] !== 0xff || b[1] !== 0xd8) return false;
+    let hasScan = false;
+    for (let i = 2; i + 2 <= b.length;) {
       if (b[i] !== 0xff) return false;
+      while (i + 1 < b.length && b[i + 1] === 0xff) i++;
+      if (i + 1 >= b.length) return false;
       const m = b[i + 1];
-      if (m === 0xda) return true; // ab hier nur noch Bilddaten
-      if (m === 0xfe || (m >= 0xe0 && m <= 0xef && ![0xe0, 0xe2, 0xee].includes(m))) return false;
-      i += 2 + b[i + 2] * 256 + b[i + 3];
+      if (m === 0xd9) return hasScan && i + 2 === b.length; // EOI exakt am Dateiende
+      if (m === 0x01 || (m >= 0xd0 && m <= 0xd7)) { i += 2; continue; }
+      if (i + 4 > b.length) return false;
+      const len = b[i + 2] * 256 + b[i + 3];
+      if (len < 2 || i + 2 + len > b.length) return false;
+      if (m === 0xfe || (m >= 0xe0 && m <= 0xef && m !== 0xe0 && m !== 0xee && !(m === 0xe2 && len >= 14 && ICC.every((v, k) => b[i + 4 + k] === v)))) return false;
+      i += 2 + len;
+      if (m === 0xda) {
+        hasScan = true;
+        // Entropiedaten bis zum nächsten echten Marker überspringen (0xFF00 und RST0–RST7 gehören zu den Bilddaten)
+        while (i < b.length) {
+          if (b[i] !== 0xff) { i++; continue; }
+          if (i + 1 >= b.length) return false;
+          const next = b[i + 1];
+          if (next === 0x00 || (next >= 0xd0 && next <= 0xd7)) { i += 2; continue; }
+          if (next === 0xff) { i++; continue; }
+          break;
+        }
+      }
     }
     return false;
   };
-  // Für Fotos aus Backups: Saubere bleiben unverändert, alle anderen werden neu gezeichnet. Unlesbares ergibt null.
+  // Für Fotos aus Backups: Nur gültige, saubere Bilder innerhalb der Höchstgröße bleiben unverändert; alle anderen werden neu gezeichnet. Unlesbares ergibt null.
   TK.cleanPhoto = async (blob, max) => {
-    if (!blob || isClean(new Uint8Array(await blob.arrayBuffer()))) return blob;
+    if (!blob) return null;
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    const clean = isClean(bytes);
     const url = URL.createObjectURL(blob);
     const img = new Image();
-    try { img.src = url; await img.decode(); return await shrink(img, max, 0.82); } catch { return null; } finally { URL.revokeObjectURL(url); }
+    try {
+      img.src = url;
+      await img.decode();
+      if (clean && img.naturalWidth <= max && img.naturalHeight <= max) return blob;
+      return await shrink(img, max, 0.82);
+    } catch { return null; } finally { URL.revokeObjectURL(url); }
   };
 
   // Kleines Bild für Gruppen: muss samt Steckbrief in eine Relay-Nachricht passen

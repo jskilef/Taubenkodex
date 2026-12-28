@@ -100,19 +100,26 @@
   // Optionale Auswahl; „Keine Angabe“ macht eine Wahl wieder rückgängig
   const situationChips = (status, name, val) => h`<fieldset><legend>${{ pflege: 'Aktuelle Situation', entlassen: 'Wohin?', haustaube: 'Wo lebt sie?', verstorben: 'Wie?' }[status]} (optional)</legend><div class="chips">${[...Object.entries(TK.SITUATIONS[status]), ['', 'Keine Angabe']].map(([k, l]) => h`<label class="chip"><input type="radio" name="${name}" value="${k}" ${checked(val === k)}>${l}</label>`)}</div></fieldset>`;
 
+  const earlyHome = (b) => b.status === 'verstorben' && !!b.homeDate && b.homeDate < b.intakeDate;
   const endError = (b) => {
     const e = TK.endDate(b);
     if (e && e < b.intakeDate) return `Das Datum liegt vor der Aufnahme am ${TK.fmt(b.intakeDate)}.`;
+    if (earlyHome(b)) return `Der Einzug als Haustaube am ${TK.fmt(b.homeDate)} liegt vor der Aufnahme am ${TK.fmt(b.intakeDate)}.`;
     if (b.status === 'verstorben' && e && b.homeDate && e < b.homeDate) return `Das Datum liegt vor dem Einzug als Haustaube am ${TK.fmt(b.homeDate)}.`;
     if (e && e > TK.today()) return 'Das Datum liegt in der Zukunft.';
     return '';
   };
 
+  const fresh = (id) => {
+    const b = TK.store.bird(id);
+    if (!b) throw new Error('Diese Taube gibt es nicht mehr.');
+    return b;
+  };
   Object.assign(TK.actions, {
-    'med-add': () => { const b = current; medSheet(null, async (m, id) => { await TK.store.saveBird({ ...b, meds: mergeMed(b.meds, m, id) }); TK.toast('Mittel eingetragen'); TK.render(); }); },
-    'med-edit': (el) => { const b = current; medSheet(b.meds.find((m) => m.id === el.dataset.med), async (m, id) => { await TK.store.saveBird({ ...b, meds: mergeMed(b.meds, m, id) }); TK.toast(m ? 'Mittel gespeichert' : 'Eintrag gelöscht'); TK.render(); }); },
+    'med-add': () => { const id = current.id; medSheet(null, async (m, mid) => { const b = fresh(id); await TK.store.saveBird({ ...b, meds: mergeMed(b.meds, m, mid) }); TK.toast('Mittel eingetragen'); TK.render(); }); },
+    'med-edit': (el) => { const id = current.id; medSheet(current.meds.find((m) => m.id === el.dataset.med), async (m, mid) => { const b = fresh(id); await TK.store.saveBird({ ...b, meds: mergeMed(b.meds, m, mid) }); TK.toast(m ? 'Mittel gespeichert' : 'Eintrag gelöscht'); TK.render(); }); },
     finish: (el) => {
-      const b = current; const to = el.dataset.to; const name = TK.birdName(b);
+      const b0 = current; const id = b0.id; const to = el.dataset.to; const name = TK.birdName(b0);
       const c = {
         entlassen: { title: `${name} entlassen`, label: 'Auswilderungsort oder Abgabe', date: 'releaseDate', text: 'releasePlace' },
         haustaube: { title: `${name} ist jetzt Haustaube`, label: 'Neues Zuhause', date: 'homeDate', text: 'homePlace' },
@@ -120,10 +127,11 @@
       }[to];
       TK.sheet({
         title: c.title, submit: 'Speichern',
-        body: h`${to === 'haustaube' && h`<p>${name} belegt dann keinen Pflegeplatz mehr und bleibt im Kodex.</p>`}<label class="field">Datum<input type="date" id="e-date" name="date" value="${TK.today()}" min="${b.homeDate || b.intakeDate}" max="${TK.today()}"></label>${situationChips(to, 'situation', b.status === 'haustaube' ? 'haustaube' : '')}
-          <label class="field">${c.label} (optional)<input id="e-text" name="text" maxlength="300"></label>`,
+        body: h`${to === 'haustaube' && h`<p>${name} belegt dann keinen Pflegeplatz mehr und bleibt im Kodex.</p>`}<label class="field">Datum<input type="date" id="e-date" name="date" value="${TK.today()}" min="${b0.homeDate || b0.intakeDate}" max="${TK.today()}"></label>${situationChips(to, 'situation', b0.status === 'haustaube' ? 'haustaube' : '')}
+          <label class="field">${c.label} (optional)<input id="e-text" name="text" maxlength="${to === 'verstorben' ? 1000 : 300}"></label>`,
         onSubmit: async (fd) => {
           if (!fd.get('date')) return 'Bitte ein Datum angeben.';
+          const b = fresh(id);
           const n = { ...b, status: to, situation: fd.get('situation'), [c.date]: fd.get('date'), [c.text]: fd.get('text') };
           const err = endError(n);
           if (err) return err;
@@ -134,14 +142,15 @@
       });
     },
     reopen: async () => {
+      const id = current.id;
       if (!await TK.confirm('Wieder in Pflege nehmen?', 'Enddatum und Angaben zu Entlassung, neuem Zuhause oder Tod werden dabei entfernt.', 'Wieder aufnehmen', false)) return;
-      await TK.store.saveBird({ ...current, status: 'pflege' });
+      await TK.store.saveBird({ ...fresh(id), status: 'pflege' });
       TK.render();
     },
     'delete-bird': async () => {
-      const b = current;
-      if (!await TK.confirm(`${TK.birdName(b)} löschen?`, 'Steckbrief, Foto, Tagebuch und Medikation werden endgültig von diesem Gerät entfernt.')) return;
-      await TK.store.deleteBird(b);
+      const b0 = current;
+      if (!await TK.confirm(`${TK.birdName(b0)} löschen?`, 'Steckbrief, Foto, Tagebuch und Medikation werden endgültig von diesem Gerät entfernt.')) return;
+      await TK.store.deleteBird(fresh(b0.id));
       TK.toast('Taube gelöscht');
       TK.go(TK.home, true);
     },
@@ -168,6 +177,8 @@
     let { meds } = b;
     let photo; // siehe store.saveBird
     let photoURL = old && TK.store.photoURL(old, 'full');
+    let tempURL = null;
+    const dropTempURL = () => { if (tempURL) { URL.revokeObjectURL(tempURL); tempURL = null; } };
     const tags = [...new Set([...TK.TAGS, ...S.birds.flatMap((x) => x.tags)])];
     const chip = (t, on) => h`<label class="chip"><input type="checkbox" name="tags" value="${t}" ${checked(on)}>${t}</label>`;
     const seg = (name, set, val) => h`<div class="segment">${Object.entries(set).map(([k, l]) => h`<label><input type="radio" name="${name}" value="${k}" ${checked(val === k)}><span>${l}</span></label>`)}</div>`;
@@ -184,7 +195,7 @@
         <div class="only-pflege">${situationChips('pflege', 's_pflege', b.status === 'pflege' ? b.situation : '')}</div>
         <div class="only-entlassen">${situationChips('entlassen', 's_entlassen', b.status === 'entlassen' ? b.situation : '')}<label class="field">Entlassen am<input type="date" id="f-rel" name="releaseDate" value="${b.releaseDate}" max="${TK.today()}"></label><label class="field">Auswilderungsort oder Abgabe (optional)<input id="f-relp" name="releasePlace" value="${b.releasePlace}" maxlength="300"></label></div>
         <div class="only-haustaube">${situationChips('haustaube', 's_haustaube', b.status === 'haustaube' ? b.situation : '')}<label class="field">Haustaube seit<input type="date" id="f-home" name="homeDate" value="${b.homeDate}" max="${TK.today()}"></label><label class="field">Neues Zuhause (optional)<input id="f-homep" name="homePlace" value="${b.homePlace}" maxlength="300"></label></div>
-        <div class="only-verstorben">${situationChips('verstorben', 's_verstorben', b.status === 'verstorben' ? b.situation : '')}<label class="field">Verstorben am<input type="date" id="f-dea" name="deathDate" value="${b.deathDate}" max="${TK.today()}"></label><label class="field">Grund (optional)<input id="f-dear" name="deathReason" value="${b.deathReason}" maxlength="1000"></label></div>
+        <div class="only-verstorben">${situationChips('verstorben', 's_verstorben', b.status === 'verstorben' ? b.situation : '')}<label class="field">Verstorben am<input type="date" id="f-dea" name="deathDate" value="${b.deathDate}" max="${TK.today()}"></label><label class="field">Grund (optional)<input id="f-dear" name="deathReason" value="${b.deathReason}" maxlength="1000"></label>${b.homeDate && h`<label class="field">Haustaube seit (optional)<input type="date" id="f-vhome" name="vHomeDate" value="${b.homeDate}" max="${TK.today()}"></label>`}</div>
         <label class="field">Aufgenommen am<input type="date" id="f-in" name="intakeDate" value="${b.intakeDate}" max="${TK.today()}"></label></section>
       <section class="panel"><h2>Fundort</h2><label class="field">Stadtteil oder Gegend<input id="f-area" name="area" value="${b.area}" maxlength="120" list="areas"></label><datalist id="areas">${[...new Set(S.birds.map((x) => x.area).filter(Boolean))].map((a) => h`<option value="${a}">`)}</datalist>
         <label class="field">Genaue Stelle (getrennt gespeichert, damit sie privat bleiben kann)<input id="f-exact" name="exact" value="${b.exact}" maxlength="300"></label></section>
@@ -214,6 +225,7 @@
     const showMeds = () => { $('#form-meds').innerHTML = meds.length ? h`${meds.map((m) => medItem(m, 'form-med'))}` : h`<li class="hint">Keine Behandlung eingetragen.</li>`; };
     const editMed = (m) => medSheet(m, (n, mid) => { meds = mergeMed(meds, n, mid); dirty(); showMeds(); });
     TK.actions['form-med'] = (x) => editMed(meds.find((m) => m.id === x.dataset.med));
+    TK.onLeave = () => { dropTempURL(); TK.actions['form-med'] = null; };
     const age = $('#f-age');
     const showAge = () => { const t = form.elements.ageEst.value || 'Keine Angabe'; $('#age-out').textContent = t; age.setAttribute('aria-valuetext', t); };
     const setAge = () => { form.elements.ageEst.value = TK.AGE_STEPS[age.value].text; showAge(); };
@@ -237,7 +249,8 @@
         const { before, ...p } = await TK.processPhoto(file, cut);
         source = { file, cut };
         photo = p;
-        photoURL = URL.createObjectURL(p.full);
+        dropTempURL();
+        photoURL = tempURL = URL.createObjectURL(p.full);
         dirty();
         $('#photo-info').textContent = `Verkleinert von ${TK.bytes(before)} auf ${TK.bytes(p.full.size)}. EXIF-Daten und Standort sind entfernt.`;
         showPhoto();
@@ -250,8 +263,12 @@
     };
     $('#f-camera').addEventListener('change', takePhoto);
     $('#f-gallery').addEventListener('change', takePhoto);
-    $('#photo-crop').addEventListener('click', async () => { if (source) usePhoto(source.file, source.cut); else usePhoto((await TK.store.get('photos', old.photoId)).full, null, true); });
-    $('#photo-del').addEventListener('click', () => { source = null; photo = null; photoURL = null; dirty(); showPhoto(); });
+    $('#photo-crop').addEventListener('click', async () => {
+      if (source) { usePhoto(source.file, source.cut); return; }
+      const stored = old?.photoId && await TK.store.get('photos', old.photoId);
+      if (stored?.full) usePhoto(stored.full, null, true); else $('#photo-info').textContent = 'Das Foto wurde nicht gefunden.';
+    });
+    $('#photo-del').addEventListener('click', () => { dropTempURL(); source = null; photo = null; photoURL = null; dirty(); showPhoto(); });
     $('#med-new').addEventListener('click', () => editMed(null));
     $('#tag-add').addEventListener('click', addTag);
     $('#new-tag').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addTag(); } });
@@ -278,17 +295,22 @@
       const inDate = fd.get('intakeDate');
       if (!inDate) { error('Bitte ein Aufnahmedatum angeben.', '#f-in'); return; }
       if (inDate > TK.today()) { error('Das Aufnahmedatum liegt in der Zukunft.', '#f-in'); return; }
-      const next = { ...b, demo: false, ...Object.fromEntries([...fd].filter(([k]) => !/^[ps]_/.test(k) && k !== 'own_privacy')), nr: Number(nr) || TK.store.nextNr(), situation: fd.get(`s_${fd.get('status')}`), tags: fd.getAll('tags'), meds, privacy: fd.has('own_privacy') ? TK.readPrivacy(fd, b.privacy) : null };
+      const next = { ...b, demo: false, ...Object.fromEntries([...fd].filter(([k]) => !/^[ps]_/.test(k) && k !== 'own_privacy' && k !== 'vHomeDate')), nr: Number(nr) || TK.store.nextNr(), situation: fd.get(`s_${fd.get('status')}`), tags: fd.getAll('tags'), meds, privacy: fd.has('own_privacy') ? TK.readPrivacy(fd, b.privacy) : null };
       if (next.status !== 'entlassen') next.releaseDate = next.releasePlace = '';
-      // Beim Wechsel zu „Verstorben“ zählt nur eine schon gespeicherte Zeit als Haustaube
-      if (next.status !== 'haustaube') { next.homeDate = next.status === 'verstorben' ? b.homeDate : ''; next.homePlace = next.status === 'verstorben' ? b.homePlace : ''; }
+      // Beim Wechsel zu „Verstorben“ zählt eine schon gespeicherte Zeit als Haustaube (lässt sich im Formular anpassen oder leeren)
+      if (next.status !== 'haustaube') {
+        const vh = next.status === 'verstorben' ? (fd.has('vHomeDate') ? fd.get('vHomeDate') : b.homeDate) : '';
+        next.homeDate = vh;
+        next.homePlace = vh ? b.homePlace : '';
+      }
       if (next.status !== 'verstorben') next.deathDate = next.deathReason = '';
       const err = endError(next);
-      if (err) { error(err, { entlassen: '#f-rel', haustaube: '#f-home' }[next.status] || '#f-dea'); return; }
+      if (err) { error(err, { entlassen: '#f-rel', haustaube: '#f-home' }[next.status] || (earlyHome(next) && $('#f-vhome') ? '#f-vhome' : '#f-dea')); return; }
       const btn = $('.savebar .btn');
       btn.disabled = true;
       try {
         const saved = await TK.store.saveBird(next, photo);
+        dropTempURL();
         TK.dirty = false;
         TK.toast(old ? 'Änderungen gespeichert' : `${TK.birdName(saved)} ist im Kodex`);
         TK.go(`taube-${saved.id}`, true);
