@@ -1567,6 +1567,36 @@ if (PART) (async () => {
 
     for (const p of [f, h, m, solo]) await p.context().close();
   });
+  await step('Gleichzeitige Schritte zweier Admins sperren kein neues Mitglied dauerhaft aus, echte Ausschlüsse bleiben', async () => {
+    const f = await device(); const g2 = await f.evaluate(async () => { await TK.foundGroup('Zweige'); return TK.state.groups[0].id; });
+    const act2 = (p, body) => p.evaluate(([i, x]) => TK.groupAct(i, x), [g2, body]);
+    const auto = (p, on) => p.evaluate(([g, x]) => TK.updateGroup(g, { auto: x }), [g2, on]);
+    const status = (p) => p.evaluate(() => TK.state.groups[0].status);
+    const give = (p, o) => p.evaluate((x) => TK.importGroupFile(x), o);
+    const listOf = async (p) => { const k = await pk(p); const o = JSON.parse((await p.evaluate(() => TK.groupFile(TK.state.groups[0]))).text); return { ...o, events: o.events.filter((e) => e.pubkey === k && /^(\{|liste\.)/.test(e.content)) }; };
+    const join2 = async (n) => {
+      const p = await device({ hash: `#beitritt-${await f.evaluate(() => TK.inviteCode(TK.state.groups[0]))}` }); await p.fill('#g-me', n); await p.click('#join-form .btn'); const k = await pk(p);
+      await wait(f, ([g, y]) => TK.state.asks[g]?.some((z) => z.pk === y), [g2, k]); await act2(f, { t: 'aufnahme', m: k, n }); await wait(p, () => TK.state.groups[0].status === 'aktiv'); return p;
+    };
+    const h = await join2('H'); const x = await join2('X'); const kx = await pk(x); await act2(f, { t: 'admin', m: await pk(h) }); await wait(h, () => TK.canManage(TK.state.groups[0]));
+    // Beide tragen X aus, ohne voneinander zu wissen. H's Zweig unterliegt und kennt die danach Aufgenommenen nicht.
+    await auto(h, false); await act2(h, { t: 'ausschluss', m: kx }); const stale = await listOf(h); await act2(f, { t: 'ausschluss', m: kx });
+    const n = await join2('N'); const o = await join2('O'); await wait(n, (k) => TK.groupState(TK.state.groups[0]).members.has(k), await pk(o)); for (const p of [f, n, o]) await auto(p, false);
+    const ahead = (p, min) => p.evaluate((ms) => { const D = Date.now.bind(Date); Date.now = () => D() + ms; }, min * 60000);
+    // O kennt den gemeinsamen Stand schon, bevor H's alte Liste eintrifft: H's eigene neue Liste hebt den Verdacht auf
+    await give(n, stale); assert.equal(await status(n), 'draussen');
+    await give(h, await listOf(f)); const merged = await listOf(h); await give(f, merged); await give(o, await listOf(f)); assert.equal(await status(o), 'aktiv');
+    await give(o, stale); assert.equal(await status(o), 'draussen'); await give(o, merged); assert.equal(await status(o), 'aktiv');
+    await o.evaluate(() => TK.loadGroups()); assert.equal(await status(o), 'aktiv'); // auch nach dem Neuladen
+    // Echter Ausschluss: Eine ältere Liste, die O noch nennt, holt O nicht zurück, auch wenn F's Uhr 25 Minuten vorgeht
+    await ahead(f, 25); await act2(f, { t: 'name', n: 'Zweige 2' }); const late = await listOf(f); await give(h, late);
+    await act2(h, { t: 'ausschluss', m: await pk(o) }); await give(o, await listOf(h)); assert.equal(await status(o), 'draussen');
+    await give(o, late); assert.equal(await status(o), 'draussen');
+    // N hört von H nie wieder etwas, aber die Gruppe geht mit N weiter: Eine Liste, die sicher jünger ist, genügt
+    await give(n, late); assert.equal(await status(n), 'draussen');
+    await ahead(f, 45); await ahead(n, 70); await act2(f, { t: 'name', n: 'Zweige 3' }); await give(n, await listOf(f)); assert.equal(await status(n), 'aktiv');
+    for (const p of [f, h, x, n, o]) await p.context().close();
+  });
   } else {
   const b = await device();
   let link; let c; let d; let gid;

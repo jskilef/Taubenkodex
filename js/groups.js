@@ -481,7 +481,10 @@
         if (res) dirty = true;
         if (at > g.listAt) { g.listAt = at; dirty = true; }
         const cur = TK.groupState(g);
-        if ((g.outBy && !cur.admins.includes(g.outBy)) || (g.outKey && cur.pastKeys.has(g.outKey))) { g.outAt = 0; g.outBy = ''; g.outKey = ''; dirty = true; }
+        // Der Schlüssel eines unterlegenen Zweigs taucht nie in pastKeys auf. Dann hebt eine sicher jüngere Liste, die mich nennt,
+        // den Ausschluss auf: von derselben Admin-Person (gleiche Uhr) oder jünger, als Uhren voneinander abweichen dürfen.
+        const back = g.outKey && cur.members.has(S.me) && at >= g.outAt + (ev.pubkey === g.outBy ? 0 : SKEW);
+        if (back || (g.outBy && !cur.admins.includes(g.outBy)) || (g.outKey && cur.pastKeys.has(g.outKey))) { g.outAt = 0; g.outBy = ''; g.outKey = ''; dirty = true; }
         const state = cur.members.has(S.me) ? (!g.outKey && at >= g.outAt ? 'aktiv' : g.status) : 'draussen';
         if (state !== g.status) { g.status = state; changed = true; dirty = true; }
         list.push(...parts);
