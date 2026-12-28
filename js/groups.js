@@ -195,9 +195,10 @@
     e.sig = hex(N.schnorr.sign(N.hexToBytes(e.id), N.hexToBytes(sk)));
     return e;
   };
+  const SKEW = 3600; // so weit darf die Uhr eines anderen Geräts vorgehen (oder die eigene nach)
   const validEvent = (e) => {
     try {
-      return e.kind === KIND && HEX64.test(e.pubkey) && HEX64.test(e.id) && Number.isInteger(e.created_at) && e.created_at > 0 && e.created_at <= now() + 600 &&
+      return e.kind === KIND && HEX64.test(e.pubkey) && HEX64.test(e.id) && Number.isInteger(e.created_at) && e.created_at > 0 && e.created_at <= now() + SKEW &&
         typeof e.content === 'string' && e.content.length <= 65536 && Array.isArray(e.tags) && e.tags.length < 10 && /^[0-9a-f]{40}$/.test(tag(e, 'd') || '') &&
         eventId(e) === e.id && N.schnorr.verify(N.hexToBytes(e.sig), N.hexToBytes(e.id), N.hexToBytes(e.pubkey));
     } catch { return false; }
@@ -440,8 +441,7 @@
       if (got === 'kein-fach' && !own) {
         // Liste einer bekannten Admin-Person ohne Fach für mich: ausgeschlossen
         const sent = rows.get(`${g.id}|${S.me}|${listTags(g)[0]}`)?.ev.created_at || 0;
-        const prev = rows.get(`${g.id}|${ev.pubkey}|${listTags(g)[0]}`)?.ev.created_at || 0;
-        if (g.status === 'aktiv' && st?.admins.includes(ev.pubkey) && JSON.parse(content).k !== st.keyId && (at > Math.max(g.listAt, sent) || (prev > 0 && at > prev))) {
+        if (g.status === 'aktiv' && st?.admins.includes(ev.pubkey) && JSON.parse(content).k !== st.keyId && at > Math.max(g.listAt, sent)) {
           g.status = 'draussen'; g.outAt = Math.min(at, now()); g.outBy = ev.pubkey; changed = true; list.push(...parts);
         }
       } else if (got && got !== 'kein-fach') {

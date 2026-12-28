@@ -100,9 +100,11 @@
   // Optionale Auswahl; „Keine Angabe“ macht eine Wahl wieder rückgängig
   const situationChips = (status, name, val) => h`<fieldset><legend>${{ pflege: 'Aktuelle Situation', entlassen: 'Wohin?', haustaube: 'Wo lebt sie?', verstorben: 'Wie?' }[status]} (optional)</legend><div class="chips">${[...Object.entries(TK.SITUATIONS[status]), ['', 'Keine Angabe']].map(([k, l]) => h`<label class="chip"><input type="radio" name="${name}" value="${k}" ${checked(val === k)}>${l}</label>`)}</div></fieldset>`;
 
+  const earlyHome = (b) => b.status === 'verstorben' && !!b.homeDate && b.homeDate < b.intakeDate;
   const endError = (b) => {
     const e = TK.endDate(b);
     if (e && e < b.intakeDate) return `Das Datum liegt vor der Aufnahme am ${TK.fmt(b.intakeDate)}.`;
+    if (earlyHome(b)) return `Der Einzug als Haustaube am ${TK.fmt(b.homeDate)} liegt vor der Aufnahme am ${TK.fmt(b.intakeDate)}.`;
     if (b.status === 'verstorben' && e && b.homeDate && e < b.homeDate) return `Das Datum liegt vor dem Einzug als Haustaube am ${TK.fmt(b.homeDate)}.`;
     if (e && e > TK.today()) return 'Das Datum liegt in der Zukunft.';
     return '';
@@ -303,7 +305,7 @@
       }
       if (next.status !== 'verstorben') next.deathDate = next.deathReason = '';
       const err = endError(next);
-      if (err) { error(err, { entlassen: '#f-rel', haustaube: '#f-home' }[next.status] || '#f-dea'); return; }
+      if (err) { error(err, { entlassen: '#f-rel', haustaube: '#f-home' }[next.status] || (earlyHome(next) && $('#f-vhome') ? '#f-vhome' : '#f-dea')); return; }
       const btn = $('.savebar .btn');
       btn.disabled = true;
       try {

@@ -91,7 +91,8 @@
     tip.style.top = `${Math.max(8, r.top - tip.offsetHeight - 6)}px`;
   };
   document.addEventListener('pointerover', show);
-  document.addEventListener('pointerleave', hide);
+  // Nur die Maus verlässt das Fenster. Ein Finger „verlässt“ es bei jedem Loslassen, der Wert soll dann stehen bleiben.
+  document.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') hide(); });
   document.addEventListener('focusin', show);
   document.addEventListener('focusout', hide);
   document.addEventListener('scroll', hide, { passive: true });
