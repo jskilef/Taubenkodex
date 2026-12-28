@@ -37,6 +37,8 @@ window.TK = {};
   TK.isDate = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && !isNaN(utc(s)) &&
     new Date(utc(s)).toISOString().slice(0, 10) === s;
   TK.days = (a, b) => Math.round((utc(b) - utc(a)) / 864e5);
+  TK.addDays = (s, n) => { const [y, m, d] = s.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10); };
+  TK.addYears = (s, n) => { const [y, m, d] = s.split('-').map(Number); const dt = new Date(Date.UTC(y + n, m - 1, d)); if (dt.getUTCMonth() !== m - 1) dt.setUTCDate(0); return dt.toISOString().slice(0, 10); };
   TK.fmt = (s) => (s ? s.split('-').reverse().join('.') : '');
   TK.fmtTime = (ts) => new Date(ts).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' });
   TK.nDays = (n) => (n === 1 ? '1 Tag' : `${n} Tage`);
@@ -50,6 +52,10 @@ window.TK = {};
     kodex: '<rect x="3" y="3" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="2"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
     minus: '<path d="M5 12h14"/>',
+    check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
+    shield: '<path d="M12 3 5 6v6c0 4.5 3 7.8 7 9 4-1.2 7-4.5 7-9V6z"/><path d="m9 12 2 2 4-4"/>',
+    calendar: '<rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M8 3v4M16 3v4M3.5 9.5h17"/>',
+    file: '<path d="M6 3h8l5 5v12a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M14 3v5h5"/>',
     crop: '<path d="M7 2.5V17h14.5M2.5 7H17v14.5"/>',
     stats: '<path d="M5 20v-7M12 20V4M19 20v-11"/>',
     group: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.4-3.8 3-6 6.500-6s6.100 2.200 6.500 6M16 4.800a3.500 3.500 0 0 1 0 6.400M18 14.500c2 .8 3.200 2.700 3.500 5.500"/>',
@@ -80,13 +86,17 @@ window.TK = {};
   TK.icon = (name) => new Safe(`<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ''}</svg>`);
 
   // --- Rückmeldungen ---
-  let toastTimer;
+  let toastTimer; let toastHide;
   TK.toast = (msg, isError = false) => {
     const t = TK.$('#toast');
     t.textContent = msg;
     t.className = isError ? 'show error' : 'show';
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { t.className = ''; }, isError ? 7000 : 3200);
+    clearTimeout(toastTimer); clearTimeout(toastHide);
+    if (typeof t.showPopover === 'function') { try { t.hidePopover(); } catch {} try { t.showPopover(); } catch {} }
+    toastTimer = setTimeout(() => {
+      t.className = '';
+      if (typeof t.hidePopover === 'function') toastHide = setTimeout(() => { try { t.hidePopover(); } catch {} }, 250);
+    }, isError ? 7000 : 3200);
   };
 
   // Bottom-Sheet. onSubmit bekommt FormData; Rückgabe einer Zeichenkette = Fehlermeldung, Sheet bleibt offen.
@@ -104,15 +114,24 @@ window.TK = {};
       ${submit && h`<button class="btn ${danger ? 'danger' : 'primary'}">${submit}</button>`}</footer></form>`;
     document.body.append(d);
     let result = null;
-    d.addEventListener('click', (e) => { if (e.target === d || e.target.closest('[data-close]')) d.close(); });
+    let busy = false;
+    d.addEventListener('cancel', (e) => { if (busy) e.preventDefault(); });
+    d.addEventListener('keydown', (e) => { if (busy && e.key === 'Escape') e.preventDefault(); }); // ein zweites Esc ließe sich mit cancel nicht aufhalten
+    // Daneben tippen schließt. Wer Text markiert und erst daneben loslässt, soll seine Eingabe behalten.
+    let outside = false;
+    d.addEventListener('pointerdown', (e) => { outside = e.target === d; });
+    d.addEventListener('click', (e) => { if (!busy && ((e.target === d && outside) || e.target.closest('[data-close]'))) d.close(); });
     d.addEventListener('close', () => { d.remove(); resolve(result); if (TK.stale) TK.onSync(); });
     d.firstChild.addEventListener('submit', async (e) => {
       e.preventDefault();
-      const btn = TK.$('footer .btn:last-child', d);
-      btn.disabled = true;
+      if (busy) return;
+      busy = true;
+      const btns = TK.$$('footer .btn, [data-close]', d);
+      btns.forEach((b) => { b.disabled = true; });
       let err = null;
       try { err = onSubmit ? await onSubmit(new FormData(e.target), d) : null; } catch (x) { err = x.message; }
-      btn.disabled = false;
+      busy = false;
+      btns.forEach((b) => { b.disabled = false; });
       if (typeof err === 'string') { TK.$('.form-error', d).textContent = err; return; }
       result = err ?? true;
       d.close();
@@ -140,9 +159,9 @@ window.TK = {};
   };
 
   // --- Dateien ausgeben ---
-  TK.saveFile = async (name, text) => {
+  TK.saveFile = async (name, text, type = 'application/json') => {
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+    a.href = URL.createObjectURL(text instanceof Blob ? text : new Blob([text], { type }));
     a.download = name;
     document.body.append(a);
     a.click();

@@ -121,11 +121,26 @@
           },
           async read(name) {
             const url = (await (await call(rec, at(name))).json())['@microsoft.graph.downloadUrl'];
+            if (!url?.startsWith('https://')) throw new Error('OneDrive hat keinen gültigen Download-Link geliefert.');
             const r = await ask(url); // vorab freigegebene Adresse, ohne Zugangsschlüssel
             if (!r.ok) throw new Error(`OneDrive meldet einen Fehler (${r.status}).`);
             return r.text();
           },
-          write: (name, text) => call(rec, `${at(name)}:/content`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: text }),
+          async write(name, text) {
+            const bytes = new TextEncoder().encode(text);
+            if (bytes.length <= 4 << 20) {
+              await call(rec, `${at(name)}:/content`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: text });
+              return;
+            }
+            const { uploadUrl } = await (await call(rec, `${at(name)}:/createUploadSession`, json({ item: { '@microsoft.graph.conflictBehavior': 'replace' } }))).json();
+            if (!uploadUrl?.startsWith('https://')) throw new Error('OneDrive hat den Upload nicht angenommen.');
+            const CHUNK = 320 * 1024 * 10; // Vielfaches von 320 KB laut Microsoft Graph
+            for (let i = 0; i < bytes.length; i += CHUNK) {
+              const part = bytes.subarray(i, i + CHUNK);
+              const r = await ask(uploadUrl, { method: 'PUT', headers: { 'Content-Range': `bytes ${i}-${i + part.length - 1}/${bytes.length}` }, body: part });
+              if (!r.ok) throw new Error(`OneDrive meldet einen Fehler (${r.status}).`);
+            }
+          },
           remove: (name) => call(rec, at(name), { method: 'DELETE' }, [404]),
         };
       },
@@ -185,7 +200,7 @@
     const p = PROVIDERS[wait.provider];
     const rec = { provider: wait.provider, back: wait.back };
     if (p.implicit) {
-      if (!a.scope?.includes(p.scope)) throw new Error('Ohne den Haken bei Google Drive kann die App nichts sichern.');
+      if (!a.scope?.split(/\s+/).includes(p.scope)) throw new Error('Ohne den Haken bei Google Drive kann die App nichts sichern.');
       take(rec, a);
     } else {
       const r = await ask(p.token, { method: 'POST', body: new URLSearchParams({ grant_type: 'authorization_code', code: a.code || '', client_id: TK.cloudId(wait.provider), redirect_uri: home(), code_verifier: wait.verifier }) });

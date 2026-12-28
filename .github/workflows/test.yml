@@ -2,7 +2,12 @@ name: Test
 
 on:
   push:
+    branches: [main]
   pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -19,11 +24,17 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 22
-      - name: Geänderte App braucht eine neue Versionsnummer
+          cache: npm
+          cache-dependency-path: tests/package-lock.json
+      - name: Geänderte App braucht eine höhere Versionsnummer und vollständiges sw.js
         env:
-          # Vergleich mit main, auf main selbst mit dem Stand vor dem Push
-          BASE: ${{ github.ref == 'refs/heads/main' && github.event.before || 'origin/main' }}
+          # Vergleich mit PR-Basis bzw. auf main mit dem Stand vor dem Push
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
         run: node tests/version-check.js "$BASE"
       - run: npm ci --prefix tests
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('tests/package-lock.json') }}
       - run: npm exec --prefix tests -- playwright install --with-deps --only-shell chromium
       - run: node tests/e2e.js

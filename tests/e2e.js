@@ -77,9 +77,10 @@ if (PART) (async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kodex-'));
   const browser = await chromium.launch();
   const problems = [];
-  const device = async ({ hash = '', ...opts } = {}) => {
+  const device = async ({ hash = '', skew = 0, ...opts } = {}) => { // skew: so viele Minuten geht die Uhr vor
     const c = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, locale: 'de-DE', acceptDownloads: true, ...opts });
     await c.routeWebSocket(/^wss:/, mockRelay);
+    if (skew) await c.addInitScript((ms) => { const D = Date; window.Date = class extends D { constructor(...x) { if (x.length) super(...x); else super(D.now() + ms); } static now() { return D.now() + ms; } }; }, skew * 60000);
     const p = await c.newPage();
     p.on('pageerror', (e) => problems.push(e.message));
     p.on('console', (m) => m.type() === 'error' && problems.push(m.text()));
@@ -300,6 +301,9 @@ if (PART) (async () => {
     await a.fill('#b-pass', 'gurr gurr');
     locked = await download(a, () => a.click('[data-act=b-save]'));
     assert.match(fs.readFileSync(plain, 'utf8'), /Geheimgasse/);
+    // Version 2: Ältere Apps lehnen das Backup ab, statt Impfungen und Dateien still wegzulassen. Gruppendateien bleiben für alle lesbar.
+    for (const f of [plain, locked]) assert.equal(JSON.parse(fs.readFileSync(f, 'utf8').split('\n')[0]).version, 2);
+    assert.deepEqual(await a.evaluate(() => [['backup', 1], ['backup', 2], ['backup', 3], ['gruppe', 1], ['gruppe', 2]].map(([kind, version]) => { try { TK.parseFile(JSON.stringify({ app: 'taubenkodex', kind, version })); return true; } catch { return false; } })), [true, true, false, true, false]);
     assert.doesNotMatch(fs.readFileSync(locked, 'utf8'), /Geheimgasse|Frieda/);
   });
 
@@ -485,7 +489,7 @@ if (PART) (async () => {
 
   await step('Kein seitliches Scrollen bei 360 px', async () => {
     const s = await device({ viewport: { width: 360, height: 740 } });
-    for (const r of ['pflege', 'kodex', 'neu', 'statistik', 'gruppen', 'privatsphaere', 'backup']) { await go(s, r); assert.equal(await s.evaluate(() => document.documentElement.scrollWidth), 360, r); }
+    for (const r of ['pflege', 'medikamente', 'kodex', 'neu', 'statistik', 'gruppen', 'privatsphaere', 'backup']) { await go(s, r); assert.equal(await s.evaluate(() => document.documentElement.scrollWidth), 360, r); }
     await s.context().close();
   });
 
@@ -517,27 +521,54 @@ if (PART) (async () => {
       const mpf = new Uint8Array([0xff, 0xe2, 0x00, 0x08, 0x4d, 0x50, 0x46, 0x00, 0x01, 0x02]);
       const withMpf = new Blob([raw.subarray(0, 2), mpf, raw.subarray(2)], { type: 'image/jpeg' });
       const mpfOut = await TK.cleanPhoto(withMpf, 800);
+      // JFIF APP0 mit eingebetteter 1x1-Vorschau (len=19, Xthumb=1, Ythumb=1 + 3 RGB-Bytes)
+      const jfifThumb = new Uint8Array([0xff, 0xe0, 0x00, 0x13, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x01, 0x01, 0xde, 0xad, 0xbe]);
+      const withJfifThumb = new Blob([raw.subarray(0, 2), jfifThumb, raw.subarray(2)], { type: 'image/jpeg' });
+      const jfifOut = await TK.cleanPhoto(withJfifThumb, 800);
       return {
         fakeNull: fakeOut === null,
         bigMax: Math.max(bigBmp.width, bigBmp.height),
         trailingClean: !(await trailingOut.text()).includes('GEHEIM'),
         mpfStripped: !(await mpfOut.text()).includes('MPF\0'),
+        jfifThumbStripped: jfifOut !== null && jfifOut !== withJfifThumb,
       };
     });
-    assert.deepEqual(imgRes, { fakeNull: true, bigMax: 300, trailingClean: true, mpfStripped: true });
+    assert.deepEqual(imgRes, { fakeNull: true, bigMax: 300, trailingClean: true, mpfStripped: true, jfifThumbStripped: true });
 
-    // 3. Defektes Base64 und defektes Backup-Salt werfen keine rohen Ausnahmen
+    // 3. Defektes Base64, defektes Backup-Salt, unverschlüsselte Fotozeile im geschützten Backup und ungültige Zeilennummern
     const b64Err = await p.evaluate(async () => {
       const badBlob = TK.dataURLToBlob('data:image/jpeg;base64,A');
       let saltErr = '';
       try { await TK.openBackup({ enc: { iterations: 600000, salt: '!' } }, 'pw'); } catch (e) { saltErr = e.message; }
-      return [badBlob, saltErr];
+      const cv = document.createElement('canvas'); cv.width = cv.height = 40; cv.getContext('2d').fillRect(0, 0, 10, 10);
+      const url = cv.toDataURL('image/jpeg');
+      const full = TK.dataURLToBlob(url);
+      const bird = await TK.store.saveBird(TK.cleanBird({ id: 'enc1', nr: 95, name: 'Geschützt' }), { full, thumb: full });
+      const rawText = await (await TK.makeBackup('geheim123')).data.text();
+      const [head] = rawText.split('\n');
+      const plainPhoto = JSON.stringify({ app: 'taubenkodex', kind: 'foto', version: 1, id: bird.photoId, full: url, thumb: url });
+      const tampered = await TK.openBackup(await TK.readFile(new Blob([`${head}\n${plainPhoto}`])), 'geheim123');
+      tampered.birds.find((x) => x.id === 'enc1').updatedAt += 1000;
+      await TK.restoreBackup(tampered, 'merge'); // älteres Foto bleibt, unverschlüsselte Zeile zählt als fehlend
+      const badIdx = await TK.readFile(new Blob([JSON.stringify({ app: 'taubenkodex', kind: 'backup', version: 1, birds: [{ id: 'bi', nr: 96, photoId: 'p1' }], photoFiles: { p1: 'toString' } })]));
+      await TK.restoreBackup(badIdx, 'merge');
+      return [badBlob, saltErr, tampered.missing, badIdx.missing];
     });
-    assert.equal(b64Err[0], null); assert.match(b64Err[1], /beschädigt/);
+    assert.equal(b64Err[0], null); assert.match(b64Err[1], /beschädigt/); assert.deepEqual(b64Err.slice(2), [1, 1]);
 
-    // 4. Ein falsches Datum aus der Zukunft verdrängt die echten Zahlen nicht aus der Zeitreihe
-    const fut = await p.evaluate(() => { const real = [40, 20, 0].map((n) => ({ intakeDate: TK.daysAgo(n), status: 'pflege', tags: [] })); const sum = (l) => { const { series } = TK.stats(l); return [series.reduce((n, s) => n + s.value, 0), series.at(-1).key === TK.today().slice(0, 7)]; }; const late = TK.cleanAnon({ month: '9999-12', status: 'pflege' }); return [sum([...real, late]), sum([late])]; });
-    assert.deepEqual(fut, [[3, true], [0, true]]);
+    // 4. Zukunftsmonate werden von cleanAnon abgelehnt; auch rohe Zukunftsdaten dehnen die Zeitreihe nicht
+    const fut = await p.evaluate(() => {
+      const rejected = TK.cleanAnon({ month: '9999-12', status: 'pflege' }) === null && TK.cleanAnon({ month: '1980-01', status: 'pflege' }) === null;
+      const real = [40, 20, 0].map((n) => ({ intakeDate: TK.daysAgo(n), status: 'pflege', tags: [] }));
+      const late = { intakeDate: '9999-12-01', status: 'pflege', tags: [] };
+      const sum = (l) => { const { series } = TK.stats(l); return [series.reduce((n, s) => n + s.value, 0), series.at(-1).key === TK.today().slice(0, 7)]; };
+      const cleanEdge = [
+        TK.cleanEntry({ at: '2026-12-01T08:00', weight: true }).weight,
+        Number.isFinite(TK.cleanBird({ createdAt: Infinity, updatedAt: Infinity }).updatedAt),
+      ];
+      return { rejected, withReal: sum([...real, late]), onlyLate: sum([late]), cleanEdge };
+    });
+    assert.deepEqual(fut, { rejected: true, withReal: [3, true], onlyLate: [0, true], cleanEdge: [null, true] });
 
     // 5. Relay-Prüfung lehnt 4 ungültige Adressen ab (kein stilles Zurücksetzen auf Standard)
     await p.evaluate(() => TK.foundGroup('RelayTest'));
@@ -547,45 +578,635 @@ if (PART) (async () => {
     await p.waitForSelector('dialog .form-error:has-text("wss://")');
     await sheet(p, 'Abbrechen'); await gone(p);
 
-    // 6. Verstorbene Haustaube: Einzugsdatum im Formular änder- und leerbar
+    // 6. Verstorbene Haustaube: Einzugsdatum vor Aufnahme oder in der Zukunft abgelehnt; leerbar; freie Altersangabe bleibt am Anschlag
     await p.evaluate(async () => {
-      await TK.store.saveBird(TK.cleanBird({ id: 'vh1', nr: 99, name: 'Hanna', status: 'verstorben', intakeDate: TK.daysAgo(10), homeDate: TK.daysAgo(5), deathDate: TK.daysAgo(1) }));
+      await TK.store.saveBird(TK.cleanBird({ id: 'vh1', nr: 99, name: 'Hanna', status: 'verstorben', intakeDate: TK.daysAgo(10), homeDate: TK.daysAgo(5), deathDate: '', ageEst: 'laut Praxis alt' }));
     });
     await go(p, 'bearbeiten-vh1'); assert.equal(await p.locator('#f-vhome').count(), 1);
+    await p.click('[data-age="-1"]'); assert.equal(await p.textContent('#age-out'), 'laut Praxis alt');
+    await p.fill('#f-vhome', await p.evaluate(() => TK.daysAgo(-2))); await p.click('.savebar .btn'); await p.waitForSelector('text=liegt in der Zukunft'); assert.equal(await p.evaluate(() => document.activeElement.id), 'f-vhome');
     await p.fill('#f-vhome', await p.evaluate(() => TK.daysAgo(11))); await p.click('.savebar .btn'); await p.waitForSelector('text=liegt vor der Aufnahme'); assert.equal(await p.evaluate(() => document.activeElement.id), 'f-vhome');
     await p.fill('#f-vhome', ''); await p.click('.savebar .btn'); await p.waitForSelector('.portrait');
     assert.equal(await p.evaluate(() => TK.store.bird('vh1').homeDate), '');
 
-    // 7. Barrierefreiheit: Tooltip verschwindet bei focusout, Diagrammpunkte haben aria-label
+    // 6b. Tagebuch lehnt Gewichte unter 0,1 g ab; laufende Dialog-Aktionen schließen nicht bei Escape; Toast liegt im Top Layer
+    await p.click('[data-act=diary-add]'); await p.fill('#d-weight', '0,01'); await sheet(p, 'Speichern');
+    await p.waitForSelector('dialog .form-error:has-text("Gewicht in Gramm")');
+    await sheet(p, 'Abbrechen'); await gone(p);
+    const uiGuards = await p.evaluate(async () => {
+      let release;
+      const done = TK.sheet({ title: 'Wartet', submit: 'Los', body: TK.h`<p>Test</p>`, onSubmit: () => new Promise((r) => { release = r; }) });
+      const d = document.querySelector('dialog');
+      d.querySelector('form').requestSubmit();
+      await new Promise((r) => setTimeout(r, 20));
+      d.dispatchEvent(new Event('cancel', { cancelable: true }));
+      const stillOpen = d.open;
+      TK.toast('Im Vordergrund');
+      const toastTop = document.querySelector('#toast').matches(':popover-open');
+      release(null);
+      await done;
+      return { stillOpen, toastTop };
+    });
+    assert.deepEqual(uiGuards, { stillOpen: true, toastTop: true });
+
+    // 7. Barrierefreiheit: Tooltip verschwindet bei focusout und Escape, Diagrammpunkte haben aria-label
     await go(p, 'statistik');
     const a11y = await p.evaluate(() => {
       const seg = document.querySelector('.stackbar i');
       seg.focus();
       const shown = !document.querySelector('#tip').hidden;
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      const hiddenAfterEsc = document.querySelector('#tip').hidden;
+      seg.focus();
       seg.blur();
-      return { hasLabel: !!seg.getAttribute('aria-label'), shown, hiddenAfterBlur: document.querySelector('#tip').hidden };
+      return { hasLabel: !!seg.getAttribute('aria-label'), shown, hiddenAfterEsc, hiddenAfterBlur: document.querySelector('#tip').hidden };
     });
-    assert.deepEqual(a11y, { hasLabel: true, shown: true, hiddenAfterBlur: true });
+    assert.deepEqual(a11y, { hasLabel: true, shown: true, hiddenAfterEsc: true, hiddenAfterBlur: true });
 
     // Mit dem Finger bleibt der Wert stehen, auch wenn derselbe Punkt noch einmal angetippt wird
     await p.evaluate(() => TK.store.saveBird(TK.cleanBird({ id: 'tipp', nr: 98, diary: [3, 2, 1].map((n, i) => ({ at: `${TK.daysAgo(n)}T08:00`, weight: 250 + i * 5 })) })));
     await go(p, 'taube-tipp'); await p.locator('.curve').scrollIntoViewIfNeeded(); await p.waitForTimeout(100);
     for (const [i, w] of [[1, '255 g'], [1, '255 g'], [2, '260 g']]) { const q = await p.locator('.hit').nth(i).boundingBox(); await p.touchscreen.tap(q.x + q.width / 2, q.y + q.height / 2); await p.waitForTimeout(100); assert(await p.locator('#tip').isVisible(), w); assert((await p.textContent('#tip')).endsWith(w)); }
 
-    // 8. Rückkehr zur Startseite ohne Hash lädt Daten neu; ?state= wird bei deaktiviertem autoBackup ignoriert
+    // 8. Rückkehr zur Startseite ohne Hash lädt Daten neu; Relays werden auch im Formular geweckt; ?state= wird ignoriert
     const p2 = await device();
     await p2.goto(`${URL_}?state=fremd`); await p2.waitForSelector('.hero');
     assert.equal(await p2.evaluate(() => location.hash), '');
     const reloaded = await p2.evaluate(async () => {
-      let n = 0; const orig = TK.store.reload; TK.store.reload = async (...args) => { n++; return orig(...args); };
+      let n = 0; let retried = 0;
+      const orig = TK.store.reload; TK.store.reload = async (...args) => { n++; return orig(...args); };
+      const origRetry = TK.sync.retryNow; TK.sync.retryNow = () => { retried++; return origRetry(); };
       document.dispatchEvent(new Event('visibilitychange'));
       await new Promise((r) => setTimeout(r, 100));
-      TK.store.reload = orig;
-      return n;
+      location.hash = 'neu';
+      await new Promise((r) => setTimeout(r, 80));
+      document.dispatchEvent(new Event('visibilitychange'));
+      await new Promise((r) => setTimeout(r, 80));
+      TK.store.reload = orig; TK.sync.retryNow = origRetry;
+      return [n, retried];
     });
-    assert(reloaded >= 1);
+    assert.deepEqual(reloaded, [1, 2]);
+    // settleNumbers läuft auch bei Nummer 999999 nicht über 1e6 hinaus
+    const maxNrOk = await p2.evaluate(async () => {
+      await TK.restoreBackup({ birds: [{ id: 'max1', nr: 999999, name: 'A' }, { id: 'max2', nr: 999999, name: 'B' }] }, 'merge');
+      const [a, b] = [TK.store.bird('max1').nr, TK.store.bird('max2').nr];
+      return a > 0 && a < 1e6 && b > 0 && b < 1e6 && a !== b;
+    });
+    assert.equal(maxNrOk, true);
     await p2.context().close();
     await p.context().close();
+  });
+
+  await step('Hexamiten als vorgegebene Erkrankung in Formular und Gruppenstatistik', async () => {
+    const p = await device();
+    await go(p, 'neu');
+    assert(await p.locator('#tag-chips .chip', { hasText: 'Hexamiten' }).isVisible());
+    await p.fill('#f-name', 'Hexa');
+    await p.locator('#tag-chips .chip', { hasText: 'Hexamiten' }).click();
+    await p.click('.savebar .btn');
+    await p.waitForSelector('.portrait');
+    assert.match(await p.textContent('.facts'), /Hexamiten/);
+    const anon = await p.evaluate(() => TK.anonView(TK.state.birds.find((b) => b.name === 'Hexa')));
+    assert.deepEqual(anon.tags, ['Hexamiten']);
+    await p.context().close();
+  });
+
+  await step('Impfpass: Impfungen, Zweitimpfungs-Erinnerung, Filter, Kalender-Export und Privatsphäre', async () => {
+    const p = await device({ viewport: { width: 360, height: 740 } });
+    // Altdatensatz ohne vaccines-Feld und zusätzliche Tauben in verschiedenen Status
+    await p.evaluate(async () => {
+      const pf = await TK.store.saveBird(TK.cleanBird({ id: 'vac-pf', nr: 201, name: 'Impfpflege', status: 'pflege', intakeDate: TK.daysAgo(30) }));
+      const alt = { ...pf }; delete alt.vaccines;
+      await new Promise((ok, no) => { const q = indexedDB.open('taubenkodex'); q.onerror = no; q.onsuccess = () => { const x = q.result.transaction('birds', 'readwrite'); x.objectStore('birds').put(alt); x.oncomplete = () => { q.result.close(); ok(); }; x.onerror = no; }; });
+      await TK.store.saveBird(TK.cleanBird({ id: 'vac-ht', nr: 202, name: 'Impfhaus', status: 'haustaube', intakeDate: TK.daysAgo(60), homeDate: TK.daysAgo(40), vaccines: [{ against: 'PMV', date: TK.daysAgo(16), nextDate: TK.addDays(TK.today(), 5), nextKind: 'zweit', product: 'Colombovac', vet: 'Praxis Nord' }] }));
+      await TK.store.saveBird(TK.cleanBird({ id: 'vac-ent', nr: 203, name: 'EntlassenV', status: 'entlassen', intakeDate: TK.daysAgo(40), releaseDate: TK.daysAgo(10), vaccines: [{ against: 'PMV', date: TK.daysAgo(35), nextDate: TK.daysAgo(5), nextKind: 'zweit' }] }));
+      await TK.store.saveBird(TK.cleanBird({ id: 'vac-tot', nr: 204, name: 'VerstorbenV', status: 'verstorben', intakeDate: TK.daysAgo(40), deathDate: TK.daysAgo(10), vaccines: [{ against: 'Pocken', date: TK.daysAgo(35), nextDate: TK.daysAgo(5), nextKind: 'auffrischung' }] }));
+    });
+    await p.reload();
+    await go(p, 'taube-vac-pf');
+    assert.match(await p.textContent('.vaccines'), /Noch keine Impfung eingetragen/);
+
+    // Validierungen im Impf-Sheet
+    const err = () => p.textContent('dialog .form-error');
+    await p.click('[data-act=vac-add]'); await p.waitForSelector('#v-against');
+    await sheet(p, 'Speichern'); assert.match(await err(), /wogegen geimpft/);
+    await p.locator('[data-vac-pick="PMV"]').click();
+    await p.fill('#v-date', await p.evaluate(() => TK.addDays(TK.today(), 2)));
+    await sheet(p, 'Speichern'); assert.match(await err(), /Zukunft/);
+    const d25 = await p.evaluate(() => TK.daysAgo(25));
+    await p.fill('#v-date', d25);
+    await p.fill('#v-next', await p.evaluate(() => TK.daysAgo(30)));
+    await sheet(p, 'Speichern'); assert.match(await err(), /vor dem Impfdatum/);
+
+    // Schnellwahl Zweitimpfung (+3 Wo.) relativ zu d25 -> vor 4 Tagen (überfällig)
+    await p.locator('[data-vac-next="zweit:21"]').click();
+    assert.equal(await p.inputValue('#v-next'), await p.evaluate((d) => TK.addDays(d, 21), d25));
+    assert.equal(await p.inputValue('#v-nextkind'), 'zweit');
+    await p.fill('#v-product', 'RP Vacc'); await p.fill('#v-batch', 'CH-42'); await p.fill('#v-vet', 'Praxis Süd');
+    await p.fill('#v-notes', '<img src=x onerror="window.vacXss=1"> gut vertragen');
+    await sheet(p, 'Speichern'); await gone(p);
+
+    const vacText = await p.textContent('.vaccines');
+    assert.match(vacText, /Zweitimpfung: PMV[\s\S]*überfällig seit 4 Tagen/);
+    assert.match(vacText, /RP Vacc · Charge CH-42 · Praxis Süd/);
+    assert(vacText.includes('<img src=x'));
+    assert.equal(await p.evaluate(() => window.vacXss), undefined);
+    assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), 360);
+
+    // Kalender-Export (.ics)
+    const icsPath = await download(p, () => p.click('[data-act=vac-ics]'));
+    const ics = fs.readFileSync(icsPath, 'utf8');
+    assert.match(ics, /^BEGIN:VCALENDAR\r\n[\s\S]*BEGIN:VEVENT\r\n[\s\S]*DTSTART;VALUE=DATE:\d{8}\r\n[\s\S]*SUMMARY:Zweitimpfung PMV[\s\S]*Impfpflege[\s\S]*BEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT15H\r\n[\s\S]*END:VCALENDAR\r\n$/);
+
+    // Zeilen höchstens 75 Bytes, kein Zeichen zerteilt; eine Kombi-Impfung erledigt auch die einzelne, umgekehrt nicht
+    const long = await p.evaluate(() => TK.vaccineIcs({ name: `${'🕊️'.repeat(20)}ü`, nr: 7 }, { id: 'l', against: 'PMV', date: TK.today(), nextDate: TK.today(), nextKind: 'zweit', notes: 'ä🕊️'.repeat(150) }));
+    assert(long.split('\r\n').every((l) => Buffer.byteLength(l) <= 75)); assert(long.replace(/\r\n /g, '').includes(`Notizen: ${'ä🕊️'.repeat(150)}`));
+    assert.deepEqual(await p.evaluate(() => { const v = (...l) => TK.openVaccines({ vaccines: l.map((x, i) => ({ id: `${i}`, against: x, date: TK.daysAgo(9 - i), nextDate: i ? '' : TK.today() })) }).length; return [v('PMV', 'PMV + Rota'), v('PMV + Rota', 'pmv'), v('PMV + Rota', 'PMV', 'Rota'), v('PMV', 'Pocken')]; }), [0, 1, 0, 1]);
+
+    // Hinweis auf Startseite und im Kodex: zeigt Pflege- und Haustaube, ignoriert Entlassen/Verstorben
+    await go(p, 'pflege');
+    const note = await p.textContent('.vac-note');
+    assert.match(note, /2 Impfungen stehen an/);
+    assert.match(note, /Impfpflege \(PMV, überfällig\)/);
+    assert.match(note, /Impfhaus \(PMV, in 5 Tagen\)/);
+    assert.doesNotMatch(note, /EntlassenV|VerstorbenV/);
+    assert(await p.locator('.vac-note.warn').isVisible());
+    assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), 360);
+
+    // Filter „Nur mit fälliger Impfung“ im Kodex und Suche nach Impfstoff
+    await go(p, 'kodex');
+    await p.click('#filter-btn');
+    await p.locator('dialog .check', { hasText: 'Nur mit fälliger Impfung' }).click();
+    await sheet(p, 'Anwenden'); await gone(p);
+    assert.equal(await p.locator('.card').count(), 2);
+    assert.match(await p.textContent('#results'), /Impfpflege[\s\S]*Impfhaus|Impfhaus[\s\S]*Impfpflege/);
+    await p.click('[data-act=unfilter][data-key=vacDue]');
+    await p.fill('#q', 'Colombovac');
+    assert.equal(await p.locator('.card').count(), 1);
+    await p.fill('#q', '');
+
+    // Zweitimpfung direkt über „Jetzt eintragen“ dokumentieren -> übernimmt Daten & schlägt Auffrischung +1 Jahr vor; alter Hinweis verschwindet
+    await go(p, 'taube-vac-pf');
+    await p.click('[data-act=vac-followup]'); await p.waitForSelector('#v-against');
+    assert.equal(await p.inputValue('#v-against'), 'PMV');
+    assert.equal(await p.inputValue('#v-product'), 'RP Vacc');
+    assert.equal(await p.inputValue('#v-vet'), 'Praxis Süd');
+    assert.equal(await p.inputValue('#v-nextkind'), 'auffrischung');
+    assert.equal(await p.inputValue('#v-next'), await p.evaluate(() => TK.addYears(TK.today(), 1)));
+    await sheet(p, 'Speichern'); await gone(p);
+    assert.equal(await p.locator('.vac-due.over').count(), 0);
+    assert.match(await p.textContent('.vaccines'), /Auffrischung: PMV/);
+    assert.match(await p.textContent('.vaccines'), /Zweitimpfung vom .* erledigt/);
+
+    // Formular-Speichern lässt Impfpass in Ruhe; Privatsphäre hält ihn lokal; Backup nimmt ihn vollständig mit
+    await go(p, 'bearbeiten-vac-pf'); await p.fill('#f-area', 'Park'); await p.click('.savebar .btn'); await p.waitForSelector('.vaccines');
+    assert.equal(await p.evaluate(() => TK.store.bird('vac-pf').vaccines.length), 2);
+    const leaked = await p.evaluate(() => { const b = TK.store.bird('vac-pf'); const felder = new Proxy({}, { get: () => true }); return JSON.stringify([TK.shareView(b, { level: 'gruppe', ort: 'genau', felder }), TK.anonView(b)]); });
+    assert.doesNotMatch(leaked, /vaccines|RP Vacc|CH-42|Praxis Süd/);
+
+    await go(p, 'backup');
+    const bFile = await download(p, () => p.click('[data-act=b-save]'));
+    assert.match(fs.readFileSync(bFile, 'utf8'), /RP Vacc/);
+    const q = await device();
+    await go(q, 'backup'); await upload(q, () => q.click('[data-act=import]'), bFile);
+    await q.waitForSelector('[name=mode]', { state: 'attached' }); await q.locator('.level', { hasText: 'Alles ersetzen' }).click();
+    await sheet(q, 'Einspielen'); await gone(q);
+    await q.waitForFunction(() => TK.store.bird('vac-pf')?.vaccines.length === 2);
+    await q.context().close();
+
+    // Bearbeiten, Löschen und ungültige Impf-Einträge bereinigen
+    await go(p, 'taube-vac-pf');
+    await p.locator('[data-act=vac-edit]').first().click(); await p.click('#v-del'); await gone(p);
+    assert.equal(await p.evaluate(() => TK.store.bird('vac-pf').vaccines.length), 1);
+    assert.deepEqual(await p.evaluate(() => [{}, null, { against: 'PMV', date: '2026-02-30' }, { against: '', date: '2026-02-01' }].map(TK.cleanVaccine)), [null, null, null, null]);
+    assert.deepEqual(await p.evaluate(() => { const { id, ...x } = TK.cleanVaccine({ against: 'PMV', date: '2026-05-10', nextDate: '2026-05-01', nextKind: 'bogus' }); return x; }), { against: 'PMV', product: '', date: '2026-05-10', nextDate: '', nextKind: '', batch: '', vet: '', notes: '' });
+    await p.context().close();
+  });
+
+  await step('Medikamenten-Checkliste: tägliche Gaben (1×/2×/3×), Tageswechsel, Synchronisation und Privatsphäre', async () => {
+    const p = await device({ viewport: { width: 360, height: 740 } });
+    // Beispiele entfernen und eigene Tauben anlegen (Pflege, Haustaube, Entlassen)
+    await p.evaluate(async () => {
+      await TK.store.removeDemo();
+      await TK.store.saveBird(TK.cleanBird({ id: 'mc-pf', nr: 301, name: 'MedPflege', status: 'pflege', intakeDate: TK.daysAgo(10) }));
+      await TK.store.saveBird(TK.cleanBird({ id: 'mc-ht', nr: 302, name: 'MedHaus', status: 'haustaube', intakeDate: TK.daysAgo(20), homeDate: TK.daysAgo(10), meds: [{ id: 'm-ht', name: 'Augentropfen', dose: '1 Tropfen', times: 1, from: TK.daysAgo(3) }] }));
+      await TK.store.saveBird(TK.cleanBird({ id: 'mc-ent', nr: 303, name: 'MedEntlassen', status: 'entlassen', intakeDate: TK.daysAgo(20), releaseDate: TK.daysAgo(1), meds: [{ id: 'm-ent', name: 'AltMittel', from: TK.daysAgo(5) }] }));
+    });
+    // Auf Steckbrief von MedPflege ein 2× tägliches Mittel eintragen
+    await go(p, 'taube-mc-pf');
+    await p.click('[data-act=med-add]'); await p.waitForSelector('#m-name');
+    await p.fill('#m-name', 'Ronidazol'); await p.fill('#m-dose', '0,5 ml');
+    await p.locator('dialog .segment label', { hasText: '2× täglich' }).click();
+    await p.fill('#m-from', await p.evaluate(() => TK.daysAgo(2)));
+    await sheet(p, 'Speichern'); await gone(p);
+    assert.match(await p.textContent('.facts'), /Ronidazol2× täglichläuft/);
+    assert.equal(await p.locator('[data-act=med-toggle]').count(), 2);
+
+    // Startseite zeigt kompakte Medikamenten-Leiste (0 von 3 Gaben, 2 Tauben offen)
+    await go(p, 'pflege');
+    assert.match(await p.textContent('.todo-bar'), /Medikamente heute[\s\S]*0 von 3 Gaben · 2 Tauben offen/);
+    assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), 360);
+
+    // Checkliste öffnen: Pflege + Haustaube sichtbar, Entlassen ausgeschlossen
+    await p.click('.todo-bar'); await p.waitForFunction(() => document.body.dataset.route === 'medikamente');
+    assert.equal(await p.locator('.med-group').count(), 2);
+    assert.doesNotMatch(await p.textContent('#view'), /MedEntlassen/);
+    assert.match(await p.textContent('.med-summary'), /0 von 3 Gaben[\s\S]*2 Tauben noch offen/);
+    assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), 360);
+
+    // Erste Gabe für MedPflege (Morgens) und einzige Gabe für MedHaus abhaken
+    await p.locator('[data-act=med-toggle][data-bird=mc-pf][data-slot="0"]').click();
+    await p.waitForSelector('[data-act=med-toggle][data-bird=mc-pf][data-slot="0"][aria-pressed=true]');
+    await p.locator('[data-act=med-toggle][data-bird=mc-ht][data-slot="0"]').click();
+    await p.waitForSelector('.med-group.done');
+    assert.match(await p.textContent('.med-summary'), /2 von 3 Gaben[\s\S]*1 Taube noch offen/);
+    // Erledigte Taube rutscht nach unten
+    assert.match(await p.locator('.med-group').first().textContent(), /MedPflege/);
+    assert.match(await p.locator('.med-group').last().textContent(), /MedHaus/);
+
+    // Synchronisation mit dem Steckbrief: Morgens abgehakt, Abends noch offen; dort Abends abhaken -> alles erledigt
+    await p.locator('.med-bird-link', { hasText: 'MedPflege' }).click();
+    await p.waitForSelector('.portrait');
+    assert.equal(await p.locator('[data-act=med-toggle][data-slot="0"]').getAttribute('aria-pressed'), 'true');
+    assert.equal(await p.locator('[data-act=med-toggle][data-slot="2"]').getAttribute('aria-pressed'), 'false');
+    await p.locator('[data-act=med-toggle][data-slot="2"]').click();
+    await p.waitForSelector('[data-act=med-toggle][data-slot="2"][aria-pressed=true]');
+
+    // Bearbeiten des Mittels behält den Abhak-Verlauf bei
+    await p.click('[data-act=med-edit]'); await p.fill('#m-notes', 'Nach dem Fressen'); await sheet(p, 'Speichern'); await gone(p);
+    assert.equal(await p.locator('[data-act=med-toggle][data-slot="0"]').getAttribute('aria-pressed'), 'true');
+    assert.equal(await p.locator('[data-act=med-toggle][data-slot="2"]').getAttribute('aria-pressed'), 'true');
+
+    // Auf Startseite „Alles erledigt“
+    await go(p, 'pflege');
+    assert.match(await p.textContent('.todo-bar.done'), /3 von 3 Gaben · Alles erledigt/);
+
+    // Tageswechsel zu Gestern und zurück zu Heute
+    await go(p, 'medikamente');
+    assert.equal(await p.locator('[data-act=med-day][data-dir="1"]').isDisabled(), true);
+    await p.click('[data-act=med-day][data-dir="-1"]');
+    assert.match(await p.textContent('.med-day-label'), /Gestern/);
+    assert.match(await p.textContent('.med-summary'), /0 von 3 Gaben/);
+    await p.locator('[data-act=med-toggle][data-bird=mc-pf][data-slot="0"]').click();
+    await p.waitForSelector('.med-summary:has-text("1 von 3 Gaben")');
+    await p.click('[data-act=med-day][data-dir="0"]');
+    assert.match(await p.textContent('.med-day-label'), /Heute/);
+    assert.match(await p.textContent('.med-summary'), /3 von 3 Gaben[\s\S]*Alles erledigt/);
+
+    // Ändert sich die Zahl der Gaben, bleibt der Verlauf vollständig und jede Gabe behält ihre Tageszeit
+    const t = await device(); const given = () => t.evaluate(() => TK.store.bird('mc-v').meds[0].given);
+    const old = await t.evaluate(async () => {
+      await TK.store.removeDemo(); const g = [3, 2, 1].flatMap((n) => [0, 1, 2].map((i) => `${TK.daysAgo(n)}:${i}`));
+      await TK.store.saveBird(TK.cleanBird({ id: 'mc-v', nr: 304, name: 'Verlauf', status: 'pflege', intakeDate: TK.daysAgo(5), meds: [{ id: 'm-v', name: 'Schleicht aus', times: 3, from: TK.daysAgo(5), given: g }] })); return g;
+    });
+    const times = async (n) => { await go(t, 'taube-mc-v'); await t.click('[data-act=med-edit]'); await t.locator('dialog .segment label', { hasText: `${n}× täglich` }).click(); await sheet(t, 'Speichern'); await gone(t); };
+    const labels = async () => (await t.locator('[data-act=med-toggle]').allTextContents()).join();
+    const yesterday = async () => { await go(t, 'medikamente'); await t.click('[data-act=med-day][data-dir="-1"]'); await t.waitForSelector('.med-day-label:has-text("Gestern")'); };
+    await times(2); assert.deepEqual(await given(), old); assert.equal(await labels(), 'Morgens,Abends');
+    await t.click('[data-act=med-toggle][data-slot="2"]'); await t.waitForSelector('[data-slot="2"][aria-pressed=true]'); const plus = await given(); assert.equal(plus.length, 10); // heute abends
+    await times(1); assert.deepEqual(await given(), plus); assert.equal(await labels(), 'Morgens,Abends'); // was heute schon abgehakt ist, bleibt sichtbar
+    await yesterday(); assert.equal(await labels(), 'Morgens,Mittags,Abends'); assert.match(await t.textContent('.med-summary'), /3 von 3 Gaben/);
+    await t.click('[data-act=med-toggle][data-slot="1"]'); await t.waitForSelector('.med-summary:has-text("2 von 3 Gaben")'); // auch Altes lässt sich berichtigen, der Plan von damals bleibt
+    await times(3); assert.equal((await given()).length, 9); assert.equal(await labels(), 'Morgens,Mittags,Abends');
+    // Mehr Gaben ab heute: Die Tage davor bleiben erledigt. Ohne Verlauf war die alte Zahl nur ein Tippfehler.
+    assert.deepEqual(await t.evaluate(() => {
+      const m = TK.cleanMed({ name: 'x', times: 1, from: TK.daysAgo(5), given: [`${TK.daysAgo(1)}:0`] }); const n = TK.cleanMed(TK.medReplan(m, { ...m, times: 3 }));
+      const k = { ...m, given: [`${TK.today()}:0`] }; const count = (x, d) => TK.medSlots(x, TK.daysAgo(d)).length;
+      return [count(n, 1), count(n, 0), count(TK.medReplan(n, { ...n, times: 2 }), 1), count(TK.medReplan(k, { ...k, times: 3 }), 1), TK.medReplan(n, { ...n, notes: 'y' }).was.length];
+    }), [1, 3, 1, 3, 1]);
+    // Einmal täglich ohne Verlauf heißt schlicht „Gegeben“; mehrere Jahre Verlauf passen hinein
+    assert.deepEqual(await t.evaluate(() => { const g = Array.from({ length: 1200 }, (_, n) => [0, 1, 2].map((i) => `${TK.daysAgo(n)}:${i}`)).flat(); return [TK.medSlots(TK.cleanMed({ name: 'x' })).map((x) => x.label), TK.cleanMed({ name: 'x', times: 1, given: g }).given.length]; }), [['Gegeben'], 3600]);
+    await t.context().close();
+
+    // Privatsphäre: given wird nicht in shareView geteilt, bleibt aber im Backup erhalten
+    const shared = await p.evaluate(() => { const b = TK.store.bird('mc-pf'); const felder = new Proxy({}, { get: () => true }); return JSON.stringify(TK.shareView(b, { level: 'gruppe', ort: 'genau', felder })); });
+    assert.doesNotMatch(shared, /"given"/);
+    assert.match(shared, /"times":2/);
+
+    await go(p, 'backup');
+    const mFile = await download(p, () => p.click('[data-act=b-save]'));
+    const q = await device();
+    await go(q, 'backup'); await upload(q, () => q.click('[data-act=import]'), mFile);
+    await q.waitForSelector('[name=mode]', { state: 'attached' }); await q.locator('.level', { hasText: 'Alles ersetzen' }).click();
+    await sheet(q, 'Einspielen'); await gone(q);
+    await q.waitForFunction(() => TK.store.bird('mc-pf')?.meds[0]?.given?.length === 3);
+    await q.context().close();
+    await p.context().close();
+  });
+
+  await step('Dateien pro Taube: PDF, Bild ohne EXIF, Text, Vorschau, Download, Suche, Privatsphäre und Backup', async () => {
+    const p = await device({ viewport: { width: 360, height: 740 } });
+    // Altdatensatz ohne files-Feld
+    await p.evaluate(async () => {
+      const b = await TK.store.saveBird(TK.cleanBird({ id: 'doc-1', nr: 401, name: 'Befundtaube', status: 'pflege', intakeDate: TK.daysAgo(5) }));
+      const alt = { ...b }; delete alt.files;
+      await new Promise((ok, no) => { const q = indexedDB.open('taubenkodex'); q.onerror = no; q.onsuccess = () => { const x = q.result.transaction('birds', 'readwrite'); x.objectStore('birds').put(alt); x.oncomplete = () => { q.result.close(); ok(); }; x.onerror = no; }; });
+    });
+    await p.reload();
+    await go(p, 'taube-doc-1');
+    assert.match(await p.textContent('.docs'), /Noch keine Dateien hinterlegt/);
+
+    // Testdateien erzeugen: echtes PDF, gefälschtes PDF, unsicheres HTML, Text mit XSS-Versuch
+    const pdfBytes = Buffer.from('%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n', 'utf8');
+    const pdfFile = path.join(tmp, 'Laborbefund_Kotprobe.pdf');
+    const fakePdf = path.join(tmp, 'kaputt.pdf');
+    const evilHtml = path.join(tmp, 'seite.html');
+    const txtFile = path.join(tmp, 'Rechnung_Notiz.txt');
+    fs.writeFileSync(pdfFile, pdfBytes);
+    fs.writeFileSync(fakePdf, '<html>kein pdf</html>');
+    fs.writeFileSync(evilHtml, '<script>window.docXss=1</script>');
+    fs.writeFileSync(txtFile, 'Tierarzt-Rechnung <img src=x onerror="window.docXss=1"> 42,50 EUR');
+
+    // Ungültige Dateien werden abgewiesen (HTML und gefälschtes PDF)
+    await p.click('[data-act=file-add]'); await p.waitForSelector('#doc-input');
+    await sheet(p, 'Speichern'); assert.match(await p.textContent('dialog .form-error'), /unterstützte Datei/);
+    await p.setInputFiles('#doc-input', evilHtml);
+    assert.match(await p.textContent('#doc-picked'), /nicht unterstützt/);
+    await sheet(p, 'Speichern'); assert.match(await p.textContent('dialog .form-error'), /unterstützte Datei/);
+    await p.setInputFiles('#doc-input', fakePdf);
+    await sheet(p, 'Speichern'); await p.waitForSelector('dialog .form-error:has-text("kein gültiges PDF")');
+
+    // Gültiges PDF hochladen -> Art wird automatisch als Laborbefund erkannt
+    await p.setInputFiles('#doc-input', pdfFile);
+    assert.equal(await p.inputValue('#doc-name'), 'Laborbefund_Kotprobe');
+    assert(await p.locator('dialog [name=kind][value=befund]').isChecked());
+    await p.fill('#doc-notes', 'Hexamiten negativ');
+    await sheet(p, 'Speichern'); await gone(p);
+    assert.match(await p.textContent('.docs'), /Laborbefund_Kotprobe[\s\S]*PDF[\s\S]*Laborbefund[\s\S]*Hexamiten negativ/);
+    assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), 360);
+
+    // JPEG mit EXIF-Standort anhängen -> EXIF wird beim Speichern entfernt; Vorschau im Dialog
+    await p.click('[data-act=file-add]'); await p.waitForSelector('#doc-input');
+    await p.setInputFiles('#doc-input', photo);
+    await p.fill('#doc-name', 'Rechnung Tierklinik');
+    await p.locator('dialog .chip', { hasText: 'Rechnung' }).click();
+    await sheet(p, 'Speichern'); await gone(p);
+    const imgUrl = await p.evaluate(async () => {
+      const f = TK.store.bird('doc-1').files.find((x) => x.name === 'Rechnung Tierklinik');
+      const rec = await TK.store.get('files', f.id);
+      return TK.blobToDataURL(rec.blob);
+    });
+    assertClean(imgUrl, 'Angehängtes Bild');
+    await p.locator('[data-act=file-open]', { hasText: 'Rechnung Tierklinik' }).click();
+    await p.waitForSelector('dialog .doc-img');
+    await sheet(p, 'Schließen'); await gone(p);
+
+    // Textdatei anhängen -> Vorschau maskiert HTML, kein Skript läuft
+    await p.click('[data-act=file-add]'); await p.waitForSelector('#doc-input');
+    await p.setInputFiles('#doc-input', txtFile);
+    assert(await p.locator('dialog [name=kind][value=rechnung]').isChecked());
+    // Eine selbst gewählte Art bleibt, wenn danach noch eine andere Datei gewählt wird
+    await p.locator('dialog .chip', { hasText: 'Arztbrief' }).click(); await p.setInputFiles('#doc-input', pdfFile); await p.setInputFiles('#doc-input', txtFile);
+    assert(await p.locator('dialog [name=kind][value=arztbrief]').isChecked()); await p.locator('dialog .chip', { hasText: 'Rechnung' }).click();
+    await sheet(p, 'Speichern'); await gone(p);
+    await p.locator('[data-act=file-open]', { hasText: 'Rechnung_Notiz' }).click();
+    await p.waitForSelector('dialog .doc-text');
+    assert((await p.textContent('dialog .doc-text')).includes('<img src=x'));
+    assert.equal(await p.evaluate(() => window.docXss), undefined);
+    await sheet(p, 'Schließen'); await gone(p);
+
+    // PDF herunterladen -> Inhalt bytegenau gleich, Endung .pdf ergänzt
+    const dlPath = await download(p, () => p.locator('.doc-item', { hasText: 'Laborbefund_Kotprobe' }).locator('[data-act=file-save]').click());
+    assert(dlPath.endsWith('Laborbefund_Kotprobe.pdf'), dlPath);
+    assert.deepEqual(fs.readFileSync(dlPath), pdfBytes);
+
+    // Bearbeiten und Volltextsuche im Kodex; Bearbeiten-Formular lässt Dateien in Ruhe
+    await p.locator('.doc-item', { hasText: 'Laborbefund_Kotprobe' }).locator('[data-act=file-edit]').click();
+    await p.fill('#doc-name', 'Laborbefund Sammelkot');
+    await sheet(p, 'Speichern'); await gone(p);
+    await go(p, 'bearbeiten-doc-1'); await p.fill('#f-area', 'West'); await p.click('.savebar .btn'); await p.waitForSelector('.docs');
+    assert.equal(await p.evaluate(() => TK.store.bird('doc-1').files.length), 3);
+    await go(p, 'kodex');
+    await p.fill('#q', 'Sammelkot');
+    assert.equal(await p.locator('.card').count(), 1);
+    await p.fill('#q', '');
+
+    // Privatsphäre: Dateien verlassen das Gerät nie über Gruppe/Statistik
+    const leaked = await p.evaluate(() => { const b = TK.store.bird('doc-1'); const felder = new Proxy({}, { get: () => true }); return JSON.stringify([TK.shareView(b, { level: 'gruppe', ort: 'genau', felder }), TK.anonView(b)]); });
+    assert.doesNotMatch(leaked, /files|Sammelkot|Tierklinik|Hexamiten negativ/);
+
+    // Verschlüsseltes Backup -> Dateien im Klartext nicht sichtbar, Wiederherstellung auf zweitem Gerät vollständig
+    await go(p, 'backup');
+    await p.fill('#b-pass', 'geheim-dateien');
+    const encFile = await download(p, () => p.click('[data-act=b-save]'));
+    const encRaw = fs.readFileSync(encFile, 'utf8');
+    assert.doesNotMatch(encRaw, /Sammelkot|Tierarzt-Rechnung|%PDF-1\.4/);
+    const q = await device();
+    await go(q, 'backup'); await upload(q, () => q.click('[data-act=import]'), encFile);
+    await q.fill('#b-unlock', 'geheim-dateien'); await sheet(q, 'Entsperren');
+    await q.waitForSelector('[name=mode]'); await q.locator('.level', { hasText: 'Alles ersetzen' }).click();
+    await sheet(q, 'Einspielen'); await gone(q);
+    await q.waitForFunction(() => TK.store.bird('doc-1')?.files?.length === 3);
+    const restoredPdf = await q.evaluate(async () => {
+      const f = TK.store.bird('doc-1').files.find((x) => x.name === 'Laborbefund Sammelkot');
+      const rec = await TK.store.get('files', f.id);
+      return rec ? await rec.blob.text() : '';
+    });
+    assert.equal(restoredPdf, pdfBytes.toString('utf8'));
+
+    // Sicherheitsprüfung: unverschlüsselte Dateizeile im verschlüsselten Backup wird abgelehnt; unvollständiger Merge löscht lokale Datei nicht
+    const sec = await q.evaluate(async () => {
+      const b = TK.store.bird('doc-1');
+      const f = b.files[0];
+      const before = (await TK.store.get('files', f.id))?.blob.size;
+      const partial = { birds: [{ ...b, updatedAt: Date.now() + 5000 }] };
+      await TK.restoreBackup(partial, 'merge');
+      const after = (await TK.store.get('files', f.id))?.blob.size;
+      const enc = await TK.makeBackup('pass1234');
+      const rawText = await enc.data.text();
+      const peek = await TK.openBackup(await TK.readFile(new Blob([rawText])), 'pass1234');
+      const lines = rawText.split('\n');
+      lines[peek.docFiles[f.id]] = JSON.stringify({ app: 'taubenkodex', kind: 'datei', version: 1, id: f.id, type: 'text/plain', data: TK.toB64(new TextEncoder().encode('klartext')) });
+      const o = await TK.openBackup(await TK.readFile(new Blob([lines.join('\n')])), 'pass1234');
+      await TK.restoreBackup(o, 'replace');
+      return { keptOnMerge: before > 0 && after === before, rejectedPlainInEnc: o.missingFiles === 1 };
+    });
+    assert.deepEqual(sec, { keptOnMerge: true, rejectedPlainInEnc: true });
+
+    // „Alle Daten löschen“ leert auch den files-Store
+    await go(q, 'backup'); await q.click('[data-act=wipe]'); await sheet(q, 'Alles löschen'); await gone(q);
+    assert.equal(await q.evaluate(async () => (await TK.store.all('files')).length), 0);
+    await q.context().close();
+
+    // Einzelne Datei löschen und Taube löschen entfernen zugehörige Blobs aus IndexedDB
+    await go(p, 'taube-doc-1');
+    await p.locator('.doc-item', { hasText: 'Rechnung_Notiz' }).locator('[data-act=file-edit]').click();
+    await p.click('#doc-del'); await gone(p);
+    assert.equal(await p.evaluate(async () => [TK.store.bird('doc-1').files.length, (await TK.store.all('files')).length].join(',')), '2,2');
+    await p.click('[data-act=delete-bird]'); await sheet(p, 'Löschen'); await gone(p);
+    assert.equal(await p.evaluate(async () => (await TK.store.all('files')).length), 0);
+    await p.context().close();
+  });
+
+  await step('Stadtteile: hinterlegte Auswahl neben freier Eingabe sowie Filter in Listen und Statistik', async () => {
+    const p = await device({ viewport: { width: 360, height: 740 } });
+    // Beispiele entfernen und erste Taube mit frei eingegebenem Stadtteil anlegen
+    await p.evaluate(() => TK.store.removeDemo());
+    await go(p, 'neu');
+    assert.equal(await p.locator('#area-chips').count(), 0);
+    await p.fill('#f-name', 'Südtaube');
+    await p.fill('#f-area', 'Südstadt');
+    await p.click('.savebar .btn');
+    await p.waitForSelector('.portrait');
+    assert.deepEqual(await p.evaluate(() => TK.state.settings.areas), ['Südstadt']);
+
+    // Zweite Taube: Südstadt ist direkt als Chip auswählbar (Toggle + Live-Sync); freien zweiten Stadtteil anlegen
+    await go(p, 'neu');
+    assert(await p.locator('#area-chips [data-area-pick="Südstadt"]').isVisible());
+    await p.locator('#area-chips [data-area-pick="Südstadt"]').click();
+    assert.equal(await p.inputValue('#f-area'), 'Südstadt');
+    assert.equal(await p.locator('#area-chips [data-area-pick="Südstadt"]').getAttribute('aria-pressed'), 'true');
+    // Nochmal antippen hebt die Auswahl wieder auf
+    await p.locator('#area-chips [data-area-pick="Südstadt"]').click();
+    assert.equal(await p.inputValue('#f-area'), '');
+    // Freie Eingabe synchronisiert Chip (auch bei anderer Groß-/Kleinschreibung)
+    await p.fill('#f-area', 'südstadt');
+    assert.equal(await p.locator('#area-chips [data-area-pick="Südstadt"]').getAttribute('aria-pressed'), 'true');
+    await p.fill('#f-name', 'Westtaube');
+    await p.fill('#f-area', 'Westend');
+    await p.click('.savebar .btn');
+    await p.waitForSelector('.portrait');
+
+    // Dritte Taube per Chip-Klick demselben Stadtteil zuordnen
+    await go(p, 'neu');
+    await p.fill('#f-name', 'Südtaube 2');
+    await p.locator('#area-chips [data-area-pick="Südstadt"]').click();
+    await p.click('.savebar .btn');
+    await p.waitForSelector('.portrait');
+
+    // Auch nach dem Löschen der einzigen Westend-Taube bleibt „Westend“ für künftige Eingaben hinterlegt
+    const westId = await p.evaluate(() => TK.state.birds.find((b) => b.name === 'Westtaube').id);
+    await go(p, `taube-${westId}`);
+    await p.click('[data-act=delete-bird]'); await sheet(p, 'Löschen'); await gone(p);
+    await go(p, 'neu');
+    assert(await p.locator('#area-chips [data-area-pick="Westend"]').isVisible());
+    assert(await p.locator('#area-chips [data-area-pick="Südstadt"]').isVisible());
+    // Wieder eine Westend-Taube anlegen für die Filter-Tests
+    await p.fill('#f-name', 'Westtaube 2');
+    await p.locator('#area-chips [data-area-pick="Westend"]').click();
+    await p.click('.savebar .btn');
+    await p.waitForSelector('.portrait');
+    // Und eine weitere Taube in einem dritten Stadtteil
+    await p.evaluate(() => TK.store.saveBird(TK.cleanBird({ id: 'area-ost', nr: 505, name: 'Osttaube', status: 'entlassen', intakeDate: TK.daysAgo(8), releaseDate: TK.daysAgo(2), area: 'Ostviertel' })));
+
+    // Filter nach Stadtteil im Kodex (einzeln und mehrfach per ODER) + Entfernen des Filter-Chips
+    await go(p, 'kodex');
+    assert.equal(await p.locator('.card').count(), 4);
+    await p.click('#filter-btn');
+    await p.locator('dialog fieldset:has(> legend:text-is("Stadtteil / Fundort")) .chip', { hasText: 'Südstadt (2)' }).click();
+    await sheet(p, 'Anwenden'); await gone(p);
+    assert.equal(await p.locator('.card').count(), 2);
+    assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), 360);
+    // Zweiten Stadtteil dazu wählen -> ODER-Filter liefert 3 Tauben
+    await p.click('#filter-btn');
+    await p.locator('dialog fieldset:has(> legend:text-is("Stadtteil / Fundort")) .chip', { hasText: 'Ostviertel (1)' }).click();
+    await sheet(p, 'Anwenden'); await gone(p);
+    assert.equal(await p.locator('.card').count(), 3);
+    await p.click('[data-act=unfilter][data-key="area:Südstadt"]');
+    assert.equal(await p.locator('.card').count(), 1);
+    await p.click('[data-act=unfilter][data-key="area:Ostviertel"]');
+    assert.equal(await p.locator('.card').count(), 4);
+
+    // Filter nach Stadtteil auf der Startseite (#pflege)
+    await go(p, 'pflege');
+    assert.equal(await p.locator('.card').count(), 3);
+    await p.click('#filter-btn');
+    await p.locator('dialog fieldset:has(> legend:text-is("Stadtteil / Fundort")) .chip', { hasText: 'Westend (1)' }).click();
+    await sheet(p, 'Anwenden'); await gone(p);
+    assert.equal(await p.locator('.card').count(), 1);
+    await p.click('[data-act=unfilter][data-key="area:Westend"]');
+
+    // Filter nach Stadtteil in der eigenen Statistik (#statistik)
+    await go(p, 'statistik');
+    assert.equal(await p.locator('.kpi b').nth(1).textContent(), '4');
+    await p.selectOption('#s-area', 'Südstadt');
+    assert.equal(await p.locator('.kpi b').nth(1).textContent(), '2');
+    assert.equal(await p.locator('.kpi b').nth(0).textContent(), '2');
+    assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), 360);
+    await p.selectOption('#s-area', 'Ostviertel');
+    assert.equal(await p.locator('.kpi b').nth(0).textContent(), '0');
+    assert.equal(await p.locator('.kpi b').nth(1).textContent(), '1');
+    await p.selectOption('#s-area', '');
+    assert.equal(await p.locator('.kpi b').nth(1).textContent(), '4');
+
+    // Hinterlegte Stadtteile bleiben auch im Backup erhalten
+    await go(p, 'backup');
+    const aFile = await download(p, () => p.click('[data-act=b-save]'));
+    const q = await device();
+    await go(q, 'backup'); await upload(q, () => q.click('[data-act=import]'), aFile);
+    await q.waitForSelector('[name=mode]', { state: 'attached' }); await q.locator('.level', { hasText: 'Alles ersetzen' }).click();
+    await sheet(q, 'Einspielen'); await gone(q);
+    await q.waitForFunction(() => TK.state.settings.areas.includes('Südstadt') && TK.state.settings.areas.includes('Westend'));
+    await q.context().close();
+    await p.context().close();
+  });
+
+  await step('Eingaben gehen nicht verloren: Fenster, zweiter Tab, Obergrenzen und unzugängliche Datenbank', async () => {
+    const p = await device({ viewport: { width: 900, height: 900 }, isMobile: false, hasTouch: false });
+    await p.evaluate(async () => { await TK.store.removeDemo(); await TK.store.saveBird(TK.cleanBird({ id: 'tab', nr: 1, name: 'Tab', status: 'pflege', intakeDate: TK.daysAgo(9), area: 'Westend', meds: [{ id: 'tm', name: 'Mittel', times: 1, from: TK.daysAgo(9) }] })); });
+    // Text markieren und erst neben dem Fenster loslassen schließt es nicht, daneben klicken schon
+    await go(p, 'taube-tab'); await p.click('[data-act=diary-add]'); await p.fill('#d-weight', '285');
+    const r = await p.locator('#d-weight').boundingBox();
+    await p.mouse.move(r.x + 40, r.y + 10); await p.mouse.down(); await p.mouse.move(5, 5, { steps: 4 }); await p.mouse.up();
+    assert.equal(await p.inputValue('#d-weight'), '285');
+    await p.mouse.click(5, 5); await gone(p);
+    // Während gespeichert wird, bleibt das Fenster auch bei mehrfachem Esc offen
+    await p.click('[data-act=diary-add]'); await p.fill('#d-weight', '285');
+    await p.evaluate(() => { const o = TK.store.saveBird; TK.store.saveBird = async (...x) => { TK.store.saveBird = o; await new Promise((ok) => { window.weiter = ok; }); return o(...x); }; });
+    await p.locator('dialog footer .primary').click(); await p.waitForFunction(() => window.weiter);
+    for (let i = 0; i < 3; i++) await p.keyboard.press('Escape');
+    assert.equal(await p.locator('dialog').count(), 1); await p.evaluate(() => window.weiter()); await gone(p);
+    assert.equal(await p.evaluate(() => TK.store.bird('tab').diary.length), 1);
+
+    // Ein offenes Formular überschreibt nicht, was inzwischen in einem zweiten Tab eingetragen wurde
+    const q = await p.context().newPage(); q.on('pageerror', (e) => problems.push(e.message)); await q.goto(URL_); await q.waitForSelector('.hero');
+    await go(p, 'bearbeiten-tab'); await p.fill('#f-notes', 'aus Tab 1');
+    await p.click('#form-meds [data-act=form-med]'); await p.fill('#m-dose', '1 ml'); await sheet(p, 'Speichern'); await gone(p);
+    await q.evaluate(async () => {
+      const b = TK.store.bird('tab'); const d = TK.today();
+      await TK.store.saveBird({ ...b, vaccines: [{ against: 'PMV', date: d }], diary: [...b.diary, { at: `${d}T00:01`, note: 'aus Tab 2' }], meds: [{ ...b.meds[0], given: [`${d}:0`] }, { id: 'tm2', name: 'Zweites', from: d }] });
+      await TK.store.addFile('tab', { name: 'Befund', type: 'text/plain', size: 3 }, new Blob(['abc'], { type: 'text/plain' }));
+      await TK.store.saveSettings({ memberName: 'Aus Tab 2' });
+    });
+    await p.click('.savebar .btn'); await p.waitForSelector('.portrait');
+    assert.deepEqual(await p.evaluate(async () => { const b = TK.store.bird('tab'); return [b.notes, b.vaccines.length, b.files.length, b.diary.length, b.meds.map((m) => `${m.name}|${m.dose}|${m.given.length}`), (await TK.store.all('files')).length]; }), ['aus Tab 1', 1, 1, 2, ['Mittel|1 ml|1', 'Zweites||0'], 1]);
+    await p.evaluate(() => TK.store.saveSettings({ remindDays: 7 }));
+    assert.deepEqual(await p.evaluate(async () => { const s = await TK.store.get('kv', 'settings'); return [s.memberName, s.remindDays]; }), ['Aus Tab 2', 7]);
+    // Abhaken gilt, wie man es sieht: Hat der andere Tab dieselbe Gabe schon abgehakt, bleibt sie abgehakt
+    await go(p, 'taube-tab'); await q.evaluate(async () => { const b = await TK.store.fresh('tab'); await TK.store.saveBird({ ...b, meds: b.meds.map((m) => (m.id === 'tm2' ? { ...m, given: [`${TK.today()}:0`] } : m)) }); });
+    await p.click('[data-act=med-toggle][data-med=tm2]'); await p.waitForSelector('[data-act=med-toggle][data-med=tm2][aria-pressed=true]');
+    // Im anderen Tab gelöscht: Speichern legt die Taube nicht halb wieder an
+    await go(p, 'bearbeiten-tab'); await p.fill('#f-notes', 'zu spät'); await q.evaluate(() => TK.store.deleteBird('tab'));
+    await p.click('.savebar .btn'); await p.waitForSelector('.form-error:has-text("gibt es nicht mehr")');
+    assert.equal(await p.evaluate(async () => (await TK.store.all('birds')).length), 0); await p.evaluate(() => { TK.dirty = false; });
+
+    // Obergrenzen melden sich, statt still etwas wegzuwerfen
+    const full = await q.evaluate(async () => {
+      const files = Array.from({ length: TK.MAX_FILES }, (_, i) => ({ id: `d${i}`, name: `D${i}`, type: 'text/plain', size: 3, date: TK.today() }));
+      await TK.store.saveBird(TK.cleanBird({ id: 'voll', nr: 2, status: 'pflege', files }));
+      const err = (x) => x.then(() => '', (e) => e.message);
+      const one = await err(TK.store.addFile('voll', { name: 'neu', type: 'text/plain', size: 3, date: TK.daysAgo(5) }, new Blob(['abc'], { type: 'text/plain' })));
+      const two = await err(TK.store.saveBird({ ...TK.store.bird('voll'), tags: Array.from({ length: 41 }, (_, i) => `t${i}`) }));
+      return [one, two, TK.store.bird('voll').files.length, (await TK.store.all('files')).length];
+    });
+    assert.match(full[0], /Mehr als 200 Dateien/); assert.match(full[1], /Mehr als 40 Befunde/); assert.deepEqual(full.slice(2), [200, 0]);
+
+    // Berichtigter Stadtteil verschwindet aus den Vorschlägen, ein benutzter oder nur gelöschter nicht
+    assert.deepEqual(await q.evaluate(async () => {
+      const put = async (o) => { await TK.store.saveBird(TK.cleanBird({ ...TK.store.bird(o.id), ...o })); return TK.state.settings.areas.join(); };
+      return [await put({ id: 'o1', nr: 5, area: 'Sudstadt' }), await put({ id: 'o1', area: 'Südstadt' }), await put({ id: 'o2', nr: 6, area: 'südstadt' }), await put({ id: 'o1', area: 'Nord' })];
+    }), ['Westend,Sudstadt', 'Westend,Südstadt', 'Westend,Südstadt', 'Westend,Südstadt,Nord']);
+
+    // Daten einer neueren Version: klare Meldung statt leerer App mit Beispielen; ebenso, wenn eine alte Version noch offen ist
+    await p.close();
+    await q.evaluate(() => new Promise((ok, no) => { const o = indexedDB.open('taubenkodex', 99); o.onsuccess = () => { o.result.close(); ok(); }; o.onerror = no; }));
+    await q.goto(`${URL_}#pflege`); await q.reload(); await q.waitForSelector('text=neueren Version'); assert.equal(await q.locator('.card').count(), 0);
+    await q.evaluate(() => { location.hash = 'neu'; }); await q.waitForTimeout(100); assert.equal(await q.locator('#bird-form').count(), 0);
+    await q.context().close();
+    const c = await browser.newContext({ locale: 'de-DE' }); const old = await c.newPage(); await old.goto(`${URL_}css/style.css`);
+    await old.evaluate(() => new Promise((ok) => { const o = indexedDB.open('taubenkodex', 2); o.onupgradeneeded = () => o.result.createObjectStore('birds', { keyPath: 'id' }); o.onsuccess = () => { window.db = o.result; ok(); }; }));
+    const next = await c.newPage(); await next.goto(URL_); await next.waitForSelector('text=ältere Version der App ist noch offen'); await old.close();
+    await next.click('[data-act=reload]'); await next.waitForSelector('.hero'); await c.close();
   });
 
   } else if (PART === 'cloud') {
@@ -645,14 +1266,29 @@ if (PART) (async () => {
       return { json: { files: [...d.keys()].filter((x) => (x === 'ORDNER') === dirs).map((x) => ({ id: x, name: x })) } };
     }));
     await auth('https://login.microsoftonline.com/common/oauth2/v2.0/authorize*', 'onedrive'); await token('https://login.microsoftonline.com/common/oauth2/v2.0/token', 'onedrive');
+    const sessions = new Map();
     await on('https://graph.microsoft.com/**', need('onedrive', (q, u, d) => {
       if (u.pathname.endsWith('/children')) return { json: { value: [...d.keys()].map((name) => ({ name, file: {} })) } };
       const name = u.pathname.split(':/')[1].replace(/:$/, '');
+      if (q.method() === 'POST' && u.pathname.endsWith(':/createUploadSession')) {
+        const clean = decodeURIComponent(name);
+        sessions.set(clean, []);
+        return { json: { uploadUrl: `https://x.1drv.com/upload/${encodeURIComponent(clean)}` } };
+      }
       if (q.method() === 'PUT') { put(d, decodeURIComponent(name.replace(/:\/content$/, '')), q); return {}; }
       if (q.method() === 'DELETE') { d.delete(name); return { status: 204, body: '' }; }
-      return { json: { '@microsoft.graph.downloadUrl': `https://x.1drv.com/${name}` } };
+      return { json: { '@microsoft.graph.downloadUrl': name === 'bad-url.json' ? 'http://evil.example/x' : `https://x.1drv.com/${name}` } };
     }));
-    await on('https://x.1drv.com/**', (q, u) => { assert(!q.headers().authorization); return { body: disks.onedrive.get(u.pathname.slice(1)) }; });
+    await on('https://x.1drv.com/**', (q, u) => {
+      assert(!q.headers().authorization);
+      if (q.method() === 'PUT' && u.pathname.startsWith('/upload/')) {
+        const clean = decodeURIComponent(u.pathname.slice(8));
+        sessions.get(clean).push(q.postDataBuffer());
+        disks.onedrive.set(clean, Buffer.concat(sessions.get(clean)).toString());
+        return { status: 201, json: {} };
+      }
+      return { body: disks.onedrive.get(u.pathname.slice(1)) };
+    });
     return p;
   };
   const connect = async (p, who, pass) => {
@@ -718,10 +1354,23 @@ if (PART) (async () => {
   for (const who of ['google', 'onedrive']) await step(`${who}: sichern ohne Passwort und zurückholen`, async () => {
     await connect(a, who, ''); assert.equal(names(disks[who]).length, 2);
     await a.evaluate(() => TK.auto.run(true)); assert.equal(names(disks[who]).length, 2); // überschreibt statt zu verdoppeln
-    await a.evaluate(async () => { const x = TK.state.birds.find((y) => y.photoId); await TK.store.deleteBird(x); });
+    await a.evaluate(async () => { const x = TK.state.birds.find((y) => y.photoId); await TK.store.deleteBird(x.id); });
     await go(a, 'backup'); await a.click('[data-act=cloud-restore]'); await a.waitForSelector('#c-version', { state: 'attached' }); await sheet(a, 'Weiter');
     await a.waitForSelector('[name=mode]', { state: 'attached' }); await sheet(a, 'Einspielen'); await a.waitForSelector('#toast.show:has-text("übernommen")');
     assert(await a.evaluate(() => TK.state.birds.some((y) => y.photoId)));
+    if (who === 'onedrive') {
+      const bigRes = await a.evaluate(async () => {
+        const rec = await TK.store.get('kv', 'auto');
+        const c = TK.openCloud(rec);
+        const big = 'x'.repeat((4 << 20) + 100);
+        await c.write('taubenkodex-big.json', big);
+        let badErr = '';
+        try { await c.read('bad-url.json'); } catch (e) { badErr = e.message; }
+        return [(await c.read('taubenkodex-big.json')).length, badErr];
+      });
+      assert.equal(bigRes[0], (4 << 20) + 100);
+      assert.match(bigRes[1], /gültigen Download-Link/);
+    }
     if (who === 'google') { valid.google.clear(); await a.evaluate(() => TK.auto.run(true).catch(() => {})); assert.equal(await a.evaluate(() => TK.state.auto.need), true); await go(a, 'pflege'); await go(a, 'backup'); await a.click('[data-act=cloud-again]'); await a.waitForSelector('#toast.show:has-text("alles gesichert")'); }
     await a.click('[data-act=cloud-off]'); await sheet(a, 'Beenden'); await gone(a);
   });
@@ -917,6 +1566,163 @@ if (PART) (async () => {
     await h.evaluate(() => { const n = Date.now.bind(Date); Date.now = () => n() - 45 * 60000; }); await act2(f, { t: 'name', n: 'Uhren 2' }); await wait(h, () => TK.state.groups[0].name === 'Uhren 2');
     assert.deepEqual(await f.evaluate((g) => { const [ev] = TK.ownEvents(TK.state.groups[0]); const n = Date.now; const at = ev.created_at * 1000; const out = [-50, -70].map((min) => { Date.now = () => at + min * 60000; return !!TK.cleanEventRow({ gid: g, ev }); }); Date.now = n; return out; }, g2), [true, false]);
     for (const p of [f, h, m, x]) await p.context().close();
+  });
+  await step('Beitritt und Zahlen kommen auch bei falsch gehender Uhr sofort an', async () => {
+    const f = await device(); const g2 = await f.evaluate(async () => { await TK.foundGroup('Zeit'); return TK.state.groups[0].id; }); const code = await f.evaluate(() => TK.inviteCode(TK.state.groups[0]));
+    await wait(f, () => TK.sync.status().online === 4); // Leitung hat die App schon offen, wenn die Anfrage kommt
+    await Promise.all([-55, 55].map(async (skew) => {
+      const p = await device({ hash: `#beitritt-${code}`, skew }); assert.equal(await p.evaluate((t) => Math.round((Date.now() - t) / 60000), Date.now()), skew);
+      await p.fill('#g-me', `Uhr ${skew}`); await p.click('#join-form .btn'); await p.waitForSelector('text=Deine Anfrage ist unterwegs'); const k = await pk(p);
+      const soon = (q, fn, arg, what) => q.waitForFunction(fn, arg, { timeout: 10000 }).catch(() => { throw new Error(`Uhr ${skew} Minuten: ${what}`); });
+      await soon(f, ([g, y]) => TK.state.asks[g]?.some((z) => z.pk === y), [g2, k], 'Anfrage kommt nicht an');
+      await f.evaluate(([g, m]) => TK.groupAct(g, { t: 'aufnahme', m, n: 'neu' }), [g2, k]); await soon(p, () => TK.state.groups[0].status === 'aktiv', null, 'Aufnahme kommt nicht an');
+      await p.evaluate(async () => { await TK.store.saveSettings({ privacy: TK.cleanPrivacy({ level: 'statistik' }) }); await TK.store.saveBird(TK.cleanBird({ nr: 1, name: 'Eins' })); });
+      await soon(f, (y) => TK.state.packages.some((z) => z.senderId === y && z.anon.length === 1), k, 'Zahlen kommen nicht an');
+      await p.context().close();
+    }));
+    await f.context().close();
+  });
+  await step('Ausschluss/Wiederaufnahme bei schiefer Uhr, ungültige Schlüssel, kaputte Tags, d-Tag-Spam und Schlüssel-Erhalt', async () => {
+    const f = await device(); const g2 = await f.evaluate(async () => { await TK.foundGroup('Protokoll'); return TK.state.groups[0].id; }); const code = await f.evaluate(() => TK.inviteCode(TK.state.groups[0]));
+    const act2 = (p, body) => p.evaluate(([i, x]) => TK.groupAct(i, x), [g2, body]);
+    const fileOf = async (p, k) => { const o = JSON.parse((await p.evaluate(() => TK.groupFile(TK.state.groups[0]))).text); const ev = o.events.find((e) => e.pubkey === k && e.content.startsWith('{')); return ev && { o: { ...o, events: [ev] }, k: JSON.parse(ev.content).k }; };
+    // 1. Ungültiger secp256k1-Schlüssel wird abgelehnt (blockiert packState nicht); kaputtes tags:[null] stürzt receive nicht ab
+    const badPkErr = await f.evaluate(async (g) => {
+      let msg = ''; try { await TK.groupAct(g, { t: 'aufnahme', m: `${'0'.repeat(63)}5`, n: 'Kaputt' }); } catch (e) { msg = e.message; }
+      const r = await TK.receive(g, [{ tags: [null] }, { tags: [['d', '0'.repeat(40)], null] }]);
+      return [msg, r.any];
+    }, g2);
+    assert.match(badPkErr[0], /geht nicht mehr/); assert.equal(badPkErr[1], false);
+
+    // 2. Beitrittsanfragen mit fremdem d-Tag werden ignoriert (kein Duplikat-Spam)
+    const spamOk = await f.evaluate(async (g) => {
+      const grp = TK.state.groups[0];
+      const askT = TK.groupTopics(grp)[1];
+      const sk = TK.newSecret(); const pkS = TK.publicKey(sk);
+      const mk = (d) => {
+        const at = Math.floor(Date.now() / 1000);
+        const e = { pubkey: pkS, created_at: at, kind: 30078, tags: [['d', d], ['t', askT]], content: 'x' };
+        e.id = noble.bytesToHex(noble.sha256(new TextEncoder().encode(JSON.stringify([0, e.pubkey, e.created_at, e.kind, e.tags, e.content]))));
+        e.sig = noble.bytesToHex(noble.schnorr.sign(noble.hexToBytes(e.id), noble.hexToBytes(sk)));
+        return e;
+      };
+      const before = (await TK.store.all('events')).length;
+      await TK.receive(g, [mk('a'.repeat(40)), mk('b'.repeat(40))]);
+      return (await TK.store.all('events')).length - before;
+    }, g2);
+    assert.equal(spamOk, 0);
+
+    // 3. Ausschluss durch nachgehende Admin-Uhr (-45m) wirkt sofort; Wiederaufnahme durch nachgehende Uhr (-20m) nach vorgehender (+25m) wirkt sofort, und alte Liste mit späterer Uhrzeit schließt nicht erneut aus
+    const [h, m] = await Promise.all([
+      device({ hash: `#beitritt-${code}`, skew: -45 }),
+      device({ hash: `#beitritt-${code}` }),
+    ]);
+    for (const [p, n] of [[h, 'H'], [m, 'M']]) { await p.fill('#g-me', n); await p.click('#join-form .btn'); await p.waitForSelector('text=Deine Anfrage ist unterwegs'); }
+    const [kh, km, kf] = await Promise.all([pk(h), pk(m), pk(f)]);
+    for (const [k, n] of [[kh, 'H'], [km, 'M']]) { await wait(f, ([g, y]) => TK.state.asks[g]?.some((z) => z.pk === y), [g2, k]); await act2(f, { t: 'aufnahme', m: k, n }); }
+    await act2(f, { t: 'admin', m: kh });
+    for (const p of [h, m]) await wait(p, () => TK.state.groups[0].status === 'aktiv' && TK.groupState(TK.state.groups[0]).admins.length === 2);
+    // H (Uhr -45m) schließt M aus, obwohl F (Uhr 0) gerade erst die Liste geschrieben hat
+    await act2(h, { t: 'ausschluss', m: km });
+    await wait(m, () => TK.state.groups[0].status === 'draussen');
+    await wait(f, (k) => !TK.groupState(TK.state.groups[0]).members.has(k), km);
+    // Zweiter Durchlauf: F nimmt M wieder auf, H (+25m) schließt M erneut aus, F (-20m) nimmt M wieder auf
+    await act2(f, { t: 'aufnahme', m: km, n: 'M' });
+    for (const p of [h, m]) await wait(p, (k) => TK.state.groups[0].status === 'aktiv' && TK.groupState(TK.state.groups[0]).members.has(k), km);
+    await h.evaluate(() => { const D = Date; const base = D.now(); Date.now = () => base + 70 * 60000; }); // H jetzt +25m
+    await f.evaluate(() => { const D = Date; const base = D.now(); Date.now = () => base - 20 * 60000; }); // F jetzt -20m
+    await act2(h, { t: 'ausschluss', m: km });
+    await wait(m, () => TK.state.groups[0].status === 'draussen');
+    await wait(f, (k) => !TK.groupState(TK.state.groups[0]).members.has(k), km);
+    const hOldList = await fileOf(h, kh); // trägt H's vorgehende Uhr (+25m)
+    await m.evaluate((g) => TK.updateGroup(g, { auto: false }), g2);
+    await act2(f, { t: 'aufnahme', m: km, n: 'M' }); // F's Liste trägt -20m (< outAt von M!)
+    const fNewList = await fileOf(f, kf);
+    await m.evaluate((o) => TK.importGroupFile(o), fNewList.o);
+    assert.equal(await m.evaluate(() => TK.state.groups[0].status), 'aktiv');
+    await m.evaluate((o) => TK.importGroupFile(o), hOldList.o);
+    assert.equal(await m.evaluate(() => TK.state.groups[0].status), 'aktiv');
+    await wait(h, (k) => TK.groupState(TK.state.groups[0]).members.has(k), km);
+
+    // 4. Schlüssel aus unterlegenem Zweig übersteht Neuladen; declined leert sich nach Schlüsselwechsel; kein unnötiges Doppel-REQ
+    await f.evaluate((g) => TK.updateGroup(g, { auto: false }), g2);
+    await h.evaluate((g) => TK.updateGroup(g, { auto: false }), g2);
+    const dummyPk = await f.evaluate(() => TK.publicKey(TK.newSecret()));
+    await f.evaluate(([g, k]) => TK.declineAsk(g, k), [g2, dummyPk]);
+    assert.equal(await f.evaluate(() => TK.state.groups[0].declined.length), 1);
+    await act2(f, { t: 'name', n: 'Chef-Zweig' });
+    await act2(h, { t: 'ausschluss', m: km }); // H erzeugt neuen Schlüssel K_H auf unterlegenem Zweig
+    const hFork = await fileOf(h, kh);
+    await f.evaluate((o) => TK.importGroupFile(o), hFork.o);
+    await f.evaluate(() => TK.loadGroups());
+    assert.equal(await f.evaluate((k) => !!TK.state.groups[0].keys[k], hFork.k), true); // Schlüssel nach Reload erhalten
+    await act2(f, { t: 'ausschluss', m: km }); // Schlüsselwechsel leert declined
+    assert.equal(await f.evaluate(() => TK.state.groups[0].declined.length), 0);
+
+    // 5. Normale Verbindung (< 50 Ereignisse) sendet genau ein REQ je Relay (kein doppelter 24h-Abruf)
+    const r0 = [...relays.values()][0];
+    const reqBefore = r0.log.filter((x) => x.startsWith('["REQ"')).length;
+    const solo = await device();
+    await solo.evaluate(() => TK.foundGroup('Einzel'));
+    await wait(solo, () => TK.sync.status().online === 4);
+    await solo.waitForTimeout(400);
+    const reqAfter = r0.log.filter((x) => x.startsWith('["REQ"')).length;
+    assert.equal(reqAfter - reqBefore, 1);
+
+    for (const p of [f, h, m, solo]) await p.context().close();
+  });
+  await step('Gleichzeitige Schritte zweier Admins sperren kein neues Mitglied dauerhaft aus, echte Ausschlüsse bleiben', async () => {
+    const f = await device(); const g2 = await f.evaluate(async () => { await TK.foundGroup('Zweige'); return TK.state.groups[0].id; });
+    const act2 = (p, body) => p.evaluate(([i, x]) => TK.groupAct(i, x), [g2, body]);
+    const auto = (p, on) => p.evaluate(([g, x]) => TK.updateGroup(g, { auto: x }), [g2, on]);
+    const status = (p) => p.evaluate(() => TK.state.groups[0].status);
+    const give = (p, o) => p.evaluate((x) => TK.importGroupFile(x), o);
+    const listOf = async (p) => { const k = await pk(p); const o = JSON.parse((await p.evaluate(() => TK.groupFile(TK.state.groups[0]))).text); return { ...o, events: o.events.filter((e) => e.pubkey === k && /^(\{|liste\.)/.test(e.content)) }; };
+    const join2 = async (n) => {
+      const p = await device({ hash: `#beitritt-${await f.evaluate(() => TK.inviteCode(TK.state.groups[0]))}` }); await p.fill('#g-me', n); await p.click('#join-form .btn'); const k = await pk(p);
+      await wait(f, ([g, y]) => TK.state.asks[g]?.some((z) => z.pk === y), [g2, k]); await act2(f, { t: 'aufnahme', m: k, n }); await wait(p, () => TK.state.groups[0].status === 'aktiv'); return p;
+    };
+    const h = await join2('H'); const x = await join2('X'); const kx = await pk(x); await act2(f, { t: 'admin', m: await pk(h) }); await wait(h, () => TK.canManage(TK.state.groups[0]));
+    // Beide tragen X aus, ohne voneinander zu wissen. H's Zweig unterliegt und kennt die danach Aufgenommenen nicht.
+    await auto(h, false); await act2(h, { t: 'ausschluss', m: kx }); const stale = await listOf(h); await act2(f, { t: 'ausschluss', m: kx });
+    const n = await join2('N'); const o = await join2('O'); await wait(n, (k) => TK.groupState(TK.state.groups[0]).members.has(k), await pk(o)); for (const p of [f, n, o]) await auto(p, false);
+    const ahead = (p, min) => p.evaluate((ms) => { const D = Date.now.bind(Date); Date.now = () => D() + ms; }, min * 60000);
+    // O kennt den gemeinsamen Stand schon, bevor H's alte Liste eintrifft: H's eigene neue Liste hebt den Verdacht auf
+    await give(n, stale); assert.equal(await status(n), 'draussen');
+    await give(h, await listOf(f)); const merged = await listOf(h); await give(f, merged); await give(o, await listOf(f)); assert.equal(await status(o), 'aktiv');
+    await give(o, stale); assert.equal(await status(o), 'draussen'); await give(o, merged); assert.equal(await status(o), 'aktiv');
+    await o.evaluate(() => TK.loadGroups()); assert.equal(await status(o), 'aktiv'); // auch nach dem Neuladen
+    // Echter Ausschluss: Eine ältere Liste, die O noch nennt, holt O nicht zurück, auch wenn F's Uhr 25 Minuten vorgeht
+    await ahead(f, 25); await act2(f, { t: 'name', n: 'Zweige 2' }); const late = await listOf(f); await give(h, late);
+    await act2(h, { t: 'ausschluss', m: await pk(o) }); await give(o, await listOf(h)); assert.equal(await status(o), 'draussen');
+    await give(o, late); assert.equal(await status(o), 'draussen');
+    // N hört von H nie wieder etwas, aber die Gruppe geht mit N weiter: Eine Liste, die sicher jünger ist, genügt
+    await give(n, late); assert.equal(await status(n), 'draussen');
+    await ahead(f, 45); await ahead(n, 70); await act2(f, { t: 'name', n: 'Zweige 3' }); await give(n, await listOf(f)); assert.equal(await status(n), 'aktiv');
+    for (const p of [f, h, x, n, o]) await p.context().close();
+  });
+  await step('Ausgeschlossen heißt auf jedem Gerät ausgeschlossen, auch nach gleichzeitigen Schritten', async () => {
+    const f = await device(); const g2 = await f.evaluate(async () => { await TK.foundGroup('Ende'); return TK.state.groups[0].id; });
+    const act2 = (p, body) => p.evaluate(([i, x]) => TK.groupAct(i, x), [g2, body]);
+    const auto = (p, on) => p.evaluate(([g, x]) => TK.updateGroup(g, { auto: x }), [g2, on]);
+    const status = (p) => p.evaluate(() => TK.state.groups[0].status);
+    const pass = async (from, to) => { const k = await pk(from); const o = JSON.parse((await from.evaluate(() => TK.groupFile(TK.state.groups[0]))).text); await to.evaluate((x) => TK.importGroupFile(x), { ...o, events: o.events.filter((e) => e.pubkey === k && /^(\{|liste\.)/.test(e.content)) }); };
+    const ask = async (n) => { const p = await device({ hash: `#beitritt-${await f.evaluate(() => TK.inviteCode(TK.state.groups[0]))}` }); await p.fill('#g-me', n); await p.click('#join-form .btn'); await wait(f, (y) => Object.values(TK.state.asks)[0]?.some((z) => z.pk === y), await pk(p)); return p; };
+    const join2 = async (n) => { const p = await ask(n); await act2(f, { t: 'aufnahme', m: await pk(p), n }); await wait(p, () => TK.state.groups[0].status === 'aktiv'); return p; };
+    const h = await join2('H'); const z = await join2('Z'); await act2(f, { t: 'admin', m: await pk(h) }); await wait(h, () => TK.canManage(TK.state.groups[0]));
+    // H nimmt E auf, während die Gründung H die Rechte entzieht: Die Aufnahme gilt nicht, und E erfährt das
+    const e = await ask('E'); await wait(h, (y) => Object.values(TK.state.asks)[0]?.some((x) => x.pk === y), await pk(e)); for (const p of [h, e]) await auto(p, false);
+    await act2(f, { t: 'kein-admin', m: await pk(h) }); await act2(h, { t: 'aufnahme', m: await pk(e), n: 'E' });
+    await pass(h, e); assert.equal(await status(e), 'aktiv'); await pass(f, e); assert.equal(await status(e), 'draussen');
+    await e.evaluate(() => TK.loadGroups()); assert.equal(await status(e), 'draussen');
+    // Nimmt die Gründung E danach selbst auf, ist E wieder dabei
+    await pass(f, h); assert.equal(await h.evaluate(() => TK.canManage(TK.state.groups[0])), false);
+    await act2(f, { t: 'aufnahme', m: await pk(e), n: 'E' }); await pass(f, e); assert.equal(await status(e), 'aktiv');
+    // H ist wieder Admin, wird ausgeschlossen und arbeitet offline weiter. Die eigene, viel jüngere Liste verdeckt den Ausschluss nicht.
+    await act2(f, { t: 'admin', m: await pk(h) }); await pass(f, h); await act2(f, { t: 'ausschluss', m: await pk(h) });
+    await h.evaluate(() => { const D = Date.now.bind(Date); Date.now = () => D() + 90 * 60000; }); await act2(h, { t: 'ausschluss', m: await pk(z) });
+    await pass(f, h); assert.equal(await status(h), 'draussen');
+    for (const p of [f, h, z, e]) await p.context().close();
   });
   } else {
   const b = await device();

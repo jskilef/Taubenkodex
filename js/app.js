@@ -2,11 +2,11 @@
 {
   const { $ } = TK;
   const S = TK.state;
-  const NAV = { pflege: 'pflege', kodex: 'kodex', taube: '', bearbeiten: '', neu: 'neu', statistik: 'statistik', gruppen: 'gruppen', beitritt: 'gruppen', gast: 'gruppen', privatsphaere: 'gruppen', backup: 'gruppen' };
-  const TITLE = { kodex: 'Kodex', beitritt: 'Einladung', neu: 'Neue Taube', statistik: 'Statistik', gruppen: 'Gruppen', privatsphaere: 'Privatsphäre', backup: 'Backup' };
+  const NAV = { pflege: 'pflege', medikamente: 'pflege', kodex: 'kodex', taube: '', bearbeiten: '', neu: 'neu', statistik: 'statistik', gruppen: 'gruppen', beitritt: 'gruppen', gast: 'gruppen', privatsphaere: 'gruppen', backup: 'gruppen' };
+  const TITLE = { kodex: 'Kodex', medikamente: 'Medikamente', beitritt: 'Einladung', neu: 'Neue Taube', statistik: 'Statistik', gruppen: 'Gruppen', privatsphaere: 'Privatsphäre', backup: 'Backup' };
   let route = '';
   let drawn = 0;
-  const listScroll = { pflege: 0, kodex: 0 };
+  const listScroll = { pflege: 0, kodex: 0, medikamente: 0 };
 
   const parse = () => {
     const r = location.hash.slice(1);
@@ -17,7 +17,12 @@
     return [NAV[r] ? r : 'pflege']; // Startseite
   };
 
+  let broken = null; // Die Datenbank ließ sich nicht öffnen: Jede Ansicht zeigt nur den Grund.
   TK.render = () => {
+    if (broken) {
+      $('#view').innerHTML = TK.h`<div class="wrap empty"><h2>Deine Tauben lassen sich gerade nicht laden</h2><p>${broken.message}</p>${!broken.unusable && TK.h`<p>Bitte andere Tabs mit dem Taubenkodex schließen und neu laden.</p>`}<button class="btn primary" data-act="reload">Neu laden</button></div>`;
+      return null;
+    }
     TK.onLeave?.();
     TK.onLeave = null;
     const tip = $('#tip');
@@ -70,12 +75,17 @@
     if (replace) location.replace(`#${r}`); else location.hash = r;
   };
 
+  let asking = false;
   addEventListener('hashchange', async () => {
     if (location.hash === route) return;
     if (TK.dirty) {
       const to = location.hash;
       history.pushState(null, '', route || '#pflege');
-      if (!await TK.confirm('Änderungen verwerfen?', 'Deine Eingaben sind noch nicht gespeichert.', 'Verwerfen')) return;
+      if (asking) return;
+      asking = true;
+      const ok = await TK.confirm('Änderungen verwerfen?', 'Deine Eingaben sind noch nicht gespeichert.', 'Verwerfen');
+      asking = false;
+      if (!ok) return;
       TK.dirty = false;
       if (to === location.hash) arrive(); else location.replace(to || '#pflege');
       return;
@@ -86,19 +96,22 @@
   addEventListener('beforeunload', (e) => { if (TK.dirty) e.preventDefault(); });
   addEventListener('scroll', () => { const r = document.body.dataset.route; if (r in listScroll) listScroll[r] = scrollY; }, { passive: true });
 
+  TK.actions.reload = () => location.reload();
   document.addEventListener('click', async (e) => {
     const el = e.target.closest('[data-act]');
     if (!el) return;
     try { await TK.actions[el.dataset.act]?.(el); } catch (x) { console.error(x); TK.toast(x.message, true); }
   });
 
-  // Zweiter Tab oder Rückkehr zur App: Stand neu einlesen, außer mitten in einer Eingabe.
+  // Zweiter Tab oder Rückkehr zur App: Relays immer wecken, Stand neu einlesen außer mitten in einer Eingabe.
+  const EDIT_ROUTES = ['neu', 'bearbeiten', 'backup', 'beitritt', 'privatsphaere'];
   document.addEventListener('visibilitychange', async () => {
-    if (document.visibilityState !== 'visible' || !drawn || $('dialog') || ['neu', 'bearbeiten', 'backup', 'beitritt', 'privatsphaere'].includes(parse()[0])) return;
+    if (document.visibilityState !== 'visible' || !drawn) return;
     TK.sync.retryNow();
+    if ($('dialog') || EDIT_ROUTES.includes(parse()[0])) return;
     await TK.store.reload();
     await TK.loadGroups();
-    if (document.activeElement?.id !== 'q') TK.render();
+    if (!$('dialog') && !EDIT_ROUTES.includes(parse()[0]) && document.activeElement?.id !== 'q') TK.render();
   });
 
   (async () => {
@@ -112,8 +125,9 @@
       if (failed) TK.toast(failed.message, true);
       if (back) TK.afterLogin();
     } catch (e) {
-      console.error(e);
-      $('#view').innerHTML = TK.h`<div class="wrap empty"><h2>Die Datenbank lässt sich nicht öffnen</h2><p>${e.message}</p><p>Bitte andere Tabs mit dem Taubenkodex schließen und neu laden.</p></div>`;
+      console.warn('Start nicht möglich', e);
+      broken = e;
+      TK.render();
     }
     if ('serviceWorker' in navigator && location.protocol.startsWith('http') && self === top) {
       // Diese Seite ist fertig geladen: Eine neue Version darf übernehmen und gilt ab dem nächsten Öffnen.

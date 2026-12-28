@@ -4,8 +4,8 @@
   const S = TK.state;
   TK.views = {};
   TK.actions = {};
-  const EMPTY = { q: '', status: '', age: '', tags: [], from: '', to: '', sort: 'neu' };
-  const filters = { pflege: { ...EMPTY, tags: [] }, kodex: { ...EMPTY, tags: [] } };
+  const EMPTY = { q: '', status: '', age: '', tags: [], areas: [], from: '', to: '', vacDue: false, sort: 'neu' };
+  const filters = { pflege: { ...EMPTY, tags: [], areas: [] }, kodex: { ...EMPTY, tags: [], areas: [] } };
   let f = filters.pflege;
   TK.home = 'pflege'; // zuletzt gezeigte Liste, Ziel der Zurück-Knöpfe
   const pool = () => (TK.home === 'pflege' ? S.birds.filter((b) => b.status === 'pflege') : S.birds);
@@ -27,7 +27,8 @@
     </div></a>`;
 
   const active = () => [
-    f.age && ['age', TK.AGES[f.age]], ...f.tags.map((t) => [`tag:${t}`, t]),
+    f.age && ['age', TK.AGES[f.age]], ...f.areas.map((a) => [`area:${a}`, a]), ...f.tags.map((t) => [`tag:${t}`, t]),
+    f.vacDue && ['vacDue', 'Impfung fällig'],
     f.from && ['from', `ab ${TK.fmt(f.from)}`], f.to && ['to', `bis ${TK.fmt(f.to)}`],
   ].filter(Boolean);
 
@@ -46,6 +47,8 @@
     $('#filter-btn').classList.toggle('on', act.length > 0);
   };
 
+  const dueLink = ({ bird, v, left }) => h`<a href="#taube-${bird.id}">${TK.birdName(bird)} (${v.against}, ${left < 0 ? 'überfällig' : left === 0 ? 'heute' : left === 1 ? 'morgen' : `in ${TK.sinceDays(left)}`})</a>`;
+
   const view = (home) => (el) => {
     TK.home = home;
     f = filters[home];
@@ -56,6 +59,10 @@
     const stuck = auto && auto.pending && (auto.need || auto.error) && Date.now() - auto.last > 20 * 36e5;
     const due = !auto && real > 0 && remindDays > 0 && Date.now() - lastBackup > remindDays * 864e5;
     const treated = pool().filter((b) => b.meds.some(TK.medActive)).length;
+    const check = home === 'pflege' ? TK.medChecklist(S.birds) : null;
+    const openBirds = check ? check.items.filter((x) => !x.complete).length : 0;
+    const vacDue = TK.dueVaccines(S.birds);
+    const anyOver = vacDue.some((x) => x.overdue || x.left === 0);
     el.innerHTML = h`<header class="hero"><div class="wrap">
         <div class="brand"><span class="lens" aria-hidden="true"></span><div><h1>${home === 'pflege' ? 'Taubenkodex' : 'Gesamter Kodex'}</h1>
           ${home === 'pflege' && h`<p>${n('pflege') === 1 ? '1 Taube' : `${n('pflege')} Tauben`} in Pflege${treated > 0 && `, ${treated} mit laufender Behandlung`}</p>`}</div></div>
@@ -66,6 +73,8 @@
       <div class="wrap">
         <div class="searchbar"><label class="search">${icon('search')}<span class="sr">Suche</span><input id="q" type="search" placeholder="Name, Nummer, Ort, Befund" value="${f.q}" autocomplete="off"></label>
           <button class="round" id="filter-btn" data-act="filter" aria-label="Filter und Sortierung">${icon('filter')}</button></div>
+        ${check && check.total > 0 && h`<a class="todo-bar ${openBirds === 0 && 'done'}" href="#medikamente">${icon('pill')}<span><b>Medikamente heute</b><small>${check.done} von ${check.total} ${check.total === 1 ? 'Gabe' : 'Gaben'} · ${openBirds === 0 ? 'Alles erledigt' : openBirds === 1 ? '1 Taube offen' : `${openBirds} Tauben offen`}</small></span>${icon('next')}</a>`}
+        ${vacDue.length > 0 && h`<p class="note vac-note ${anyOver && 'warn'}">${icon('shield')}<span><b>${vacDue.length === 1 ? '1 Impfung steht an' : `${vacDue.length} Impfungen stehen an`}:</b> ${vacDue.slice(0, 4).map((x, i) => h`${i > 0 && ', '}${dueLink(x)}`)}${vacDue.length > 4 && ` und ${vacDue.length - 4} weitere`}</span></p>`}
         ${!S.persistent && h`<p class="note warn">Dieser Browser erlaubt gerade keine dauerhafte Speicherung. Deine Einträge gehen beim Schließen verloren. Bitte den privaten Modus verlassen oder ein Backup sichern.</p>`}
         ${stuck && h`<p class="note">${auto.need ? `${TK.PROVIDERS[auto.provider].label} braucht kurz deine Bestätigung, damit das Backup weiterläuft.` : `Das automatische Backup hängt: ${auto.error}`} ${auto.need ? h`<button class="link" data-act="cloud-again">Jetzt bestätigen</button>` : h`<a href="#backup">Ansehen</a>`}</p>`}
         ${due && h`<p class="note">${lastBackup ? `Letztes Backup: ${TK.fmtTime(lastBackup)}.` : 'Deine Daten liegen nur auf diesem Gerät und sind noch nicht gesichert.'} <a href="#backup">Jetzt sichern</a></p>`}
@@ -80,10 +89,13 @@
 
   Object.assign(TK.actions, {
     status: (b) => { f.status = b.dataset.key; results(); },
-    'reset-filter': () => { Object.assign(f, EMPTY, { tags: [] }); TK.render(); },
+    'reset-filter': () => { Object.assign(f, EMPTY, { tags: [], areas: [] }); TK.render(); },
     unfilter: (b) => {
       const k = b.dataset.key;
-      if (k.startsWith('tag:')) f.tags = f.tags.filter((t) => t !== k.slice(4)); else f[k] = '';
+      if (k.startsWith('tag:')) f.tags = f.tags.filter((t) => t !== k.slice(4));
+      else if (k.startsWith('area:')) f.areas = f.areas.filter((a) => a.toLowerCase() !== k.slice(5).toLowerCase());
+      else if (k === 'vacDue') f.vacDue = false;
+      else f[k] = '';
       results();
     },
     'remove-demo': async () => {
@@ -93,13 +105,18 @@
       TK.render();
     },
     filter: () => {
+      const cur = pool();
       const used = new Map();
-      pool().forEach((b) => b.tags.forEach((t) => used.set(t, (used.get(t) || 0) + 1)));
+      cur.forEach((b) => b.tags.forEach((t) => used.set(t, (used.get(t) || 0) + 1)));
+      const areas = TK.knownAreas(cur, f.areas);
+      const selAreas = new Set(f.areas.map((a) => a.toLowerCase()));
       const y = TK.today().slice(0, 4);
       TK.sheet({
         title: 'Filter und Sortierung', submit: 'Anwenden',
         body: h`<label class="field">Sortieren nach<select id="f-sort" name="sort">${[['neu', 'Neueste Aufnahme'], ['nr', 'Nummer'], ['name', 'Name'], ['dauer', 'Längste Pflegedauer']].map(([k, l]) => h`<option value="${k}" ${f.sort === k && TK.raw('selected')}>${l}</option>`)}</select></label>
           <label class="field">Alter<select id="f-age" name="age"><option value="">Alle Altersstufen</option>${Object.entries(TK.AGES).map(([k, l]) => h`<option value="${k}" ${f.age === k && TK.raw('selected')}>${l}</option>`)}</select></label>
+          <label class="check"><input type="checkbox" name="vacDue" ${f.vacDue && TK.raw('checked')}>Nur mit fälliger Impfung</label>
+          ${areas.length > 0 && h`<fieldset><legend>Stadtteil / Fundort</legend><div class="chips">${areas.map((a) => h`<label class="chip"><input type="checkbox" name="areas" value="${a.name}" ${selAreas.has(a.name.toLowerCase()) && TK.raw('checked')}>${a.name} (${a.n})</label>`)}</div></fieldset>`}
           ${used.size > 0 && h`<fieldset><legend>Erkrankungen und Befunde</legend><div class="chips">${[...used].sort((a, b) => b[1] - a[1]).map(([t, c]) => h`<label class="chip"><input type="checkbox" name="tags" value="${t}" ${f.tags.includes(t) && TK.raw('checked')}>${t} (${c})</label>`)}</div></fieldset>`}
           <fieldset><legend>Aufgenommen im Zeitraum</legend><div class="chips">${[['30 Tage', TK.daysAgo(30), ''], ['Dieses Jahr', `${y}-01-01`, ''], ['Letztes Jahr', `${y - 1}-01-01`, `${y - 1}-12-31`], ['Beliebig', '', '']].map(([l, a, b]) => h`<button type="button" class="chip" data-from="${a}" data-to="${b}">${l}</button>`)}</div>
           <div class="pair"><label class="field">Von<input type="date" id="f-from" name="from" value="${f.from}"></label><label class="field">Bis<input type="date" id="f-to" name="to" value="${f.to}"></label></div></fieldset>`,
@@ -110,7 +127,7 @@
         onSubmit: (fd) => {
           const from = fd.get('from'); const to = fd.get('to');
           if (from && to && from > to) return 'Das Enddatum liegt vor dem Startdatum.';
-          Object.assign(f, { sort: fd.get('sort'), age: fd.get('age'), tags: fd.getAll('tags'), from, to });
+          Object.assign(f, { sort: fd.get('sort'), age: fd.get('age'), vacDue: fd.has('vacDue'), areas: fd.getAll('areas'), tags: fd.getAll('tags'), from, to });
           results();
         },
       });

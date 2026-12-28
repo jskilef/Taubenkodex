@@ -41,6 +41,7 @@
     const birds = S.birds; // Stand von jetzt; spätere Änderungen lösen einen neuen Lauf aus
     const there = new Set(await cloud.list());
     const photoFiles = {};
+    const docFiles = {};
     for (const id of new Set(birds.map((b) => b.photoId).filter(Boolean))) {
       const name = `taubenkodex-${device()}-foto-${id}-${rec.lock?.id || 'offen'}.json`;
       if (!there.has(name)) {
@@ -50,22 +51,32 @@
       }
       photoFiles[id] = name;
     }
+    for (const id of new Set(birds.flatMap((b) => (b.files || []).map((f) => f.id)))) {
+      const name = `taubenkodex-${device()}-datei-${id}-${rec.lock?.id || 'offen'}.json`;
+      if (!there.has(name)) {
+        const d = await TK.store.get('files', id);
+        if (!d?.blob) continue;
+        await cloud.write(name, await TK.docText(d, rec.lock));
+      }
+      docFiles[id] = name;
+    }
     const today = TK.today();
-    await cloud.write(`taubenkodex-${device()}-${today}.json`, await TK.dataText({ birds, photoFiles }, rec.lock));
+    const parts = { birds, photoFiles, ...(Object.keys(docFiles).length && { docFiles }) };
+    await cloud.write(`taubenkodex-${device()}-${today}.json`, await TK.dataText(parts, rec.lock));
     Object.assign(rec, { print: mark, last: Date.now(), need: false, error: '' });
     await save(rec);
     await TK.store.saveSettings({ lastBackup: rec.last });
 
-    // Aufräumen, nur eigene Dateien dieses Geräts. Fotos erst, wenn kein behaltener Stand sie mehr braucht.
+    // Aufräumen, nur eigene Dateien dieses Geräts. Fotos und Anhänge erst, wenn kein behaltener Stand sie mehr braucht.
     try {
       const mine = [...there].filter((n) => n.startsWith(`taubenkodex-${device()}-`));
       const dates = [...mine.map((n) => DATA.exec(n)?.[2]).filter(Boolean), today];
       const keep = TK.keepDates(dates);
       for (const n of mine) { const d = DATA.exec(n)?.[2]; if (d && !keep.has(d)) await cloud.remove(n); }
       const oldest = [...keep].sort()[0];
-      const used = new Set(Object.values(photoFiles));
+      const used = new Set([...Object.values(photoFiles), ...Object.values(docFiles)]);
       const gone = {};
-      for (const n of mine.filter((x) => x.includes('-foto-') && !used.has(x))) {
+      for (const n of mine.filter((x) => (x.includes('-foto-') || x.includes('-datei-')) && !used.has(x))) {
         const since = rec.gone?.[n] || today;
         if (since < oldest) await cloud.remove(n); else gone[n] = since;
       }
@@ -99,10 +110,12 @@
 
   let timer;
   const soon = (ms = 8000) => { if (!S.auto?.ready) return; clearTimeout(timer); timer = setTimeout(() => run().catch((e) => console.warn(e)), ms); };
-  TK.onStore = () => soon();
-  addEventListener('online', () => soon(1000));
-  document.addEventListener('visibilitychange', () => soon(document.visibilityState === 'hidden' ? 0 : 1500));
-  setInterval(() => soon(0), 10 * 60000);
+  if (TK.FEATURES.autoBackup) {
+    TK.onStore = () => soon();
+    addEventListener('online', () => soon(1000));
+    document.addEventListener('visibilitychange', () => soon(document.visibilityState === 'hidden' ? 0 : 1500));
+    setInterval(() => soon(0), 10 * 60000);
+  }
 
   const fresh = async (rec) => {
     const old = await load();
@@ -133,6 +146,7 @@
     },
     async protect(pass) {
       const rec = await load();
+      if (!rec) return;
       const lock = pass && typeof pass === 'object' ? pass : pass ? await TK.makeLock(pass) : null;
       Object.assign(rec, { lock, ready: true, print: '' });
       await TK.store.write([['kv', 'put', rec]]);

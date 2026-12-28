@@ -29,6 +29,9 @@ Die Startseite „In Pflege“ zeigt nur die Tauben, die gerade da sind. Der „
 | `js/cloud.js` | Anmeldung und Dateizugriff bei Dropbox, Google Drive, OneDrive, Ordner |
 | `js/autobackup.js` | Automatisches Backup: wann, was, wie lange |
 | `js/view-diary.js` | Tagebuch einer Taube mit Gewichtskurve |
+| `js/view-vaccines.js` | Impfpass mit Erinnerungen für Zweitimpfung/Auffrischung und Kalender-Export |
+| `js/view-meds.js` | Tägliche Medikamenten-Checkliste und Gaben-Schalter |
+| `js/view-files.js` | Hinterlegte Dateien pro Taube (PDFs, Bilder ohne Metadaten, Text) |
 | `js/images.js` | Fotos zuschneiden und verkleinern, gezeichnete Platzhalter |
 | `js/view-*.js`, `js/app.js` | Ansichten und Navigation |
 | `sw.js`, `manifest.webmanifest` | Installation und Offline-Modus |
@@ -54,7 +57,7 @@ Eine Gruppe sieht zusammengezählte Zahlen: Aufnahmen, Belegung, Befunde, Ausgä
 - Es gibt keinen zentralen Server. Zwischenspeicher sind mehrere unabhängige öffentliche [Nostr](https://github.com/nostr-protocol/nips)-Relays (voreingestellt in `js/relay.js`, pro Gruppe änderbar, auch ein eigenes ist möglich). Fällt eines aus, übernehmen die anderen. Jedes Gerät hält eine vollständige Kopie und füllt Lücken wieder auf.
 - Inhalte sind mit AES-256-GCM verschlüsselt und signiert (BIP-340). Relays sehen IP-Adresse, Zeitpunkt, Anzahl und Größe der Einträge und einen zufälligen Geräteschlüssel, aber keine Namen, Orte oder Tauben.
 - Zurückgezogenes wird auf den Relays durch einen leeren Eintrag ersetzt, und alles trägt ein Ablaufdatum von 90 Tagen. Öffentliche Relays sind nicht verpflichtet, sich daran zu halten.
-- Die Mitgliederliste ist eine Kette signierter Schritte. Handeln zwei Admins gleichzeitig, setzt sich der ranghöhere Zweig durch, und das Gerät der anderen Person wiederholt ihre Schritte darauf. Nach etwa 100 Aufnahmen und Ausschlüssen stößt die Liste an die Nachrichtengröße der Relays. Dann hilft eine neue Gruppe.
+- Die Mitgliederliste ist eine Kette signierter Schritte. Handeln zwei Admins gleichzeitig, setzt sich der ranghöhere Zweig durch, und das Gerät der anderen Person wiederholt ihre Schritte darauf. Lange Listen werden automatisch auf mehrere Relay-Nachrichten aufgeteilt (bis zu 5.000 Schritte).
 - Ein Gerät entspricht einem Mitglied. Wer Handy und Tablet nutzt, tritt mit beiden bei. Dasselbe Backup nicht auf zwei Geräten gleichzeitig weiterverwenden.
 - Der Abgleich läuft, solange die App geöffnet ist.
 - Ohne Relays geht es auch: per Gruppendatei oder über einen gemeinsamen Cloud-Ordner („Weitere Einstellungen“ in der Gruppe).
@@ -63,7 +66,7 @@ Eine Gruppe sieht zusammengezählte Zahlen: Aufnahmen, Belegung, Befunde, Ausgä
 ## Privatsphäre
 
 - Jede Taube folgt dem Profil-Standard oder einer eigenen Einstellung: *nur für mich* oder *Zahlen für die Gruppenstatistik*. Voreingestellt ist *nur für mich*. Beim Gründen und Beitreten fragt die App einmal nach.
-- Das Tagebuch (Gewicht, Fütterung, Kot, Zustand) bleibt immer auf dem Gerät und in eigenen Backups.
+- Tagebuch (Gewicht, Fütterung, Kot, Zustand), Impfpass, hinterlegte Dateien und abgehakte Medikamentengaben bleiben immer auf dem Gerät und in eigenen Backups.
 - Freitexte und selbst angelegte Tags werden nie übertragen, eigene Tags zählen als „Sonstiges“. Die Vorschau im Steckbrief zeigt genau, was von einer Taube in die Statistik eingeht.
 - Fotos verlieren beim Hinzufügen alle Metadaten (EXIF mit Standort, Zeitpunkt und Gerät), noch bevor sie gespeichert werden. Dasselbe gilt für Fotos aus eingespielten Backups. Das Original in der Galerie bleibt unverändert.
 - „Alle Daten löschen“ fragt bei Gruppen nach: *Austreten* zieht die eigenen Zahlen auch bei den anderen zurück. *Mitglied bleiben* ist für den Umzug per Backup gedacht, weil altes und neues Gerät denselben Schlüssel haben.

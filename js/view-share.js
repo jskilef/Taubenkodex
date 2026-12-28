@@ -127,13 +127,17 @@
       <p class="hint">Hast du die App schon auf dem Startbildschirm? Dann öffne sie dort und füge den Link unter Gruppen bei „Einladung annehmen“ ein. Auf dem iPhone haben Browser und installierte App getrennte Speicher.</p></form>`;
     $('#join-form').addEventListener('submit', async (e) => {
       e.preventDefault();
+      const btn = $('#join-form .btn');
+      if (btn.disabled) return;
+      btn.disabled = true;
       const err = await joinWith(g, new FormData(e.target)).catch((x) => x.message);
-      if (err) { $('#join-form .form-error').textContent = err; return; }
+      if (err) { btn.disabled = false; $('#join-form .form-error').textContent = err; return; }
       TK.go('gruppen', true);
     });
   };
 
   // Nimmt Gruppendateien und Backups an, egal von welcher Stelle aus.
+  let restoring = false;
   TK.importFile = async (file) => {
     const o = await TK.readFile(file);
     if (o.kind === 'gruppe') {
@@ -145,6 +149,7 @@
     await openBackup(o);
   };
   const openBackup = async (o) => {
+    if (restoring) { TK.toast('Ein Backup wird gerade schon eingespielt.'); return null; }
     let data = o;
     const lock = o.enc && await TK.auto.lock();
     if (lock?.salt === o.enc?.salt && lock) data = await TK.openBackup(o, lock); // eigenes Backup: Schlüssel ist schon da
@@ -167,13 +172,21 @@
       onSubmit: (fd) => { mode = fd.get('mode'); },
     });
     if (!ok) return null;
-    TK.toast('Backup wird eingespielt, bitte die App offen lassen');
-    const done = await TK.restoreBackup(data, mode);
-    if (data.missing) TK.toast(`Übernommen, aber ${data.missing === 1 ? 'ein Foto fehlt' : `${data.missing} Fotos fehlen`}. ${TK.FEATURES.autoBackup ? 'Bei automatischen Backups liegen Fotos einzeln daneben.' : 'Vielleicht wurde die Datei nur teilweise übertragen.'}`, true);
-    else TK.toast(done ? `${done === 1 ? '1 Taube' : `${done} Tauben`} übernommen${data.renumbered ? `, ${data.renumbered} mit neuer Nummer, weil die alte schon vergeben war` : ''}` : 'Alles war schon auf dem neuesten Stand');
-    TK.render();
-    const lid = Object.values(data.photoFiles || {}).map((f) => /-foto-.+-([0-9a-f]{8})\.json$/.exec(String(f))?.[1]).find(Boolean);
-    return { mode, lock: o.enc && data.key ? { id: lid || TK.uuid().slice(0, 8), key: data.key, salt: o.enc.salt, iterations: Number(o.enc.iterations) } : null };
+    restoring = true;
+    try {
+      TK.toast('Backup wird eingespielt, bitte die App offen lassen');
+      const done = await TK.restoreBackup(data, mode);
+      if (data.missing || data.missingFiles) {
+        const parts = [
+          data.missing && (data.missing === 1 ? 'ein Foto fehlt' : `${data.missing} Fotos fehlen`),
+          data.missingFiles && (data.missingFiles === 1 ? 'eine Datei fehlt' : `${data.missingFiles} Dateien fehlen`),
+        ].filter(Boolean).join(' und ');
+        TK.toast(`Übernommen, aber ${parts}. ${TK.FEATURES.autoBackup ? 'Bei automatischen Backups liegen Fotos und Dateien einzeln daneben.' : 'Vielleicht wurde die Datei nur teilweise übertragen.'}`, true);
+      } else TK.toast(done ? `${done === 1 ? '1 Taube' : `${done} Tauben`} übernommen${data.renumbered ? `, ${data.renumbered} mit neuer Nummer, weil die alte schon vergeben war` : ''}` : 'Alles war schon auf dem neuesten Stand');
+      TK.render();
+      const lid = [...Object.values(data.photoFiles || {}), ...Object.values(data.docFiles || {})].map((f) => /-(?:foto|datei)-.+-([0-9a-f]{8})\.json$/.exec(String(f))?.[1]).find(Boolean);
+      return { mode, lock: o.enc && data.key ? { id: lid || TK.uuid().slice(0, 8), key: data.key, salt: o.enc.salt, iterations: Number(o.enc.iterations) } : null };
+    } finally { restoring = false; }
   };
 
   const onlyAdmin = (g) => { const st = TK.groupState(g); return st?.admins.length === 1 && st.admins[0] === S.me && st.members.size > 1; };
@@ -208,7 +221,7 @@
         onSubmit: async (fd) => { const err = await joinWith(TK.readInvite(fd.get('code')), fd); if (err) return err; },
       })) TK.render();
     },
-    invite: (el) => { invite(group(el)); },
+    invite: (el) => { const g = group(el); if (g) invite(g); },
     'copy-invite': async () => {
       const t = $('#invite');
       try { await navigator.clipboard.writeText(t.value); TK.toast('Einladung kopiert'); } catch { t.select(); TK.toast('Bitte den markierten Text von Hand kopieren'); }
@@ -216,25 +229,26 @@
     'share-invite': () => run(() => navigator.share({ title: 'Einladung in den Taubenkodex', text: `Komm in unsere Gruppe im Taubenkodex: ${$('#invite').value}` })),
     accept: (el) => run(async () => {
       const g = group(el);
-      const a = S.asks[g.id]?.find((x) => x.pk === el.dataset.pk);
+      const a = g && S.asks[g.id]?.find((x) => x.pk === el.dataset.pk);
       if (!a) { TK.render(); return; }
       await TK.groupAct(g.id, { t: 'aufnahme', m: a.pk, n: a.name });
       TK.toast(`${a.name} ist jetzt dabei`);
       TK.render();
     }),
-    decline: (el) => run(async () => { await TK.declineAsk(group(el).id, el.dataset.pk); TK.render(); }),
-    claim: (el) => run(async () => { await TK.claimGroup(group(el).id); TK.toast('Jetzt zählen die Tauben auf diesem Gerät'); TK.render(); }),
-    'demo-member': (el) => run(async () => { await TK.demoMember(group(el).id); TK.render(); }),
+    decline: (el) => run(async () => { const g = group(el); if (!g) return; await TK.declineAsk(g.id, el.dataset.pk); TK.render(); }),
+    claim: (el) => run(async () => { const g = group(el); if (!g) return; await TK.claimGroup(g.id); TK.toast('Jetzt zählen die Tauben auf diesem Gerät'); TK.render(); }),
+    'demo-member': (el) => run(async () => { const g = group(el); if (!g) return; await TK.demoMember(g.id); TK.render(); }),
     'rename-group': async (el) => {
       const g = group(el);
+      if (!g) return;
       if (await TK.sheet({
         title: 'Gruppe umbenennen', submit: 'Speichern', body: h`<label class="field">Name<input id="g-rename" name="name" maxlength="60" value="${g.name}"></label>`,
         onSubmit: async (fd) => { const n = TK.str(fd.get('name'), 60); if (!n) return 'Bitte einen Namen angeben.'; await TK.groupAct(g.id, { t: 'name', n }); },
       })) TK.render();
     },
     member: async (el) => {
-      const g = group(el); const { pk } = el.dataset;
-      const st = TK.groupState(g);
+      const g = group(el); if (!g) return; const { pk } = el.dataset;
+      const st = TK.groupState(g); if (!st?.members.has(pk)) { TK.render(); return; }
       const name = S.packages.find((p) => p.groupId === g.id && p.senderId === pk)?.senderName || st.members.get(pk);
       const isAdmin = st.admins.includes(pk);
       const mayRemove = !isAdmin || st.admins.indexOf(S.me) < st.admins.indexOf(pk);
@@ -255,14 +269,17 @@
     },
     leave: async (el) => {
       const g = group(el);
-      if (!await TK.confirm(`„${g.name}“ verlassen?`, `${onlyAdmin(g) ? 'Du bist die einzige Admin-Person. Ohne dich kann niemand mehr aufnehmen oder ausschließen, ernenne besser vorher jemanden. ' : ''}Deine Zahlen werden aus der Gruppenstatistik zurückgezogen. Deine eigenen Tauben bleiben hier erhalten.`, 'Verlassen')) return;
+      if (!g) return;
+      const manual = !g.auto ? 'Der automatische Abgleich ist aus; die anderen erfahren hierdurch nicht von deinem Austritt. ' : '';
+      if (!await TK.confirm(`„${g.name}“ verlassen?`, `${onlyAdmin(g) ? 'Du bist die einzige Admin-Person. Ohne dich kann niemand mehr aufnehmen oder ausschließen, ernenne besser vorher jemanden. ' : ''}${manual}Deine Zahlen werden aus der Gruppenstatistik zurückgezogen. Deine eigenen Tauben bleiben hier erhalten.`, 'Verlassen')) return;
       if (!await withdraw(g) && g.auto && !await TK.confirm('Keine Verbindung', 'Die anderen können gerade nicht informiert werden. Deine Zahlen bleiben dann bei ihnen in der Statistik.', 'Trotzdem verlassen')) return;
       await TK.dropGroup(g.id);
       TK.render();
     },
-    forget: async (el) => { await TK.dropGroup(group(el).id); TK.render(); },
+    forget: async (el) => { const g = group(el); if (!g) return; await TK.dropGroup(g.id); TK.render(); },
     relays: async (el) => {
       const g = group(el);
+      if (!g) return;
       if (await TK.sheet({
         title: 'Server für den Abgleich', submit: 'Speichern',
         body: h`<label class="field">Eine Adresse pro Zeile<textarea id="g-relays" name="relays" class="code" rows="5">${g.relays.join('\n')}</textarea></label><p class="hint">Alle in der Gruppe brauchen mindestens eine gemeinsame Adresse. Neue Einladungen enthalten deine Liste. Leer lassen für die Voreinstellung.</p>`,
@@ -274,11 +291,13 @@
       })) TK.render();
     },
     'send-file': (el) => run(async () => {
-      const f = await TK.groupFile(group(el));
+      const g = group(el); if (!g) return;
+      const f = await TK.groupFile(g);
       if (TK.canShareFiles()) await TK.shareFile(f.name, f.text); else { await TK.saveFile(f.name, f.text); TK.toast('Gruppendatei gespeichert'); }
     }),
     'sync-folder': (el) => run(async () => {
-      const r = await TK.syncGroupFolder(group(el));
+      const g = group(el); if (!g) return;
+      const r = await TK.syncGroupFolder(g);
       TK.toast(`Mit „${r.dir}“ abgeglichen, ${r.fresh ? 'es gab Neues' : 'nichts Neues'}`);
       TK.render();
     }),
@@ -379,7 +398,7 @@
       <section class="panel"><h2>Wiederherstellen</h2><p>Liest Backups und Gruppendateien. Vor dem Einspielen siehst du, was drin ist.</p><div class="btns">${S.auto && h`<button class="btn" data-act="cloud-restore">${icon('cloud')}Aus ${S.auto.provider === 'ordner' ? 'dem Ordner' : label()} holen</button>`}<button class="btn" data-act="import">${icon('up')}Datei auswählen</button></div></section>
       <section class="panel"><h2>${S.auto?.ready ? 'Speicher' : 'Erinnerung und Speicher'}</h2>${!S.auto?.ready && h`<label class="field">An Backups erinnern<select id="b-remind">${[[7, 'Jede Woche'], [14, 'Alle zwei Wochen'], [30, 'Jeden Monat'], [0, 'Nicht erinnern']].map(([v, l]) => h`<option value="${v}" ${v === remindDays && TK.raw('selected')}>${l}</option>`)}</select></label>`}
         <p class="hint">${est?.usage != null && `Belegt: ${TK.bytes(est.usage)}. `}${kept ? 'Der Browser behält die Daten dauerhaft.' : 'Bei knappem Speicher könnte der Browser Daten aufräumen. Als installierte App ist das unwahrscheinlicher.'}</p></section>
-      <section class="panel"><h2>Alles löschen</h2><p>Entfernt sämtliche Tauben, Fotos, Gruppen und Einstellungen von diesem Gerät.</p><button class="btn quiet danger-text" data-act="wipe">${icon('trash')}Alle Daten löschen</button></section>`);
+      <section class="panel"><h2>Alles löschen</h2><p>Entfernt sämtliche Tauben, Fotos, Dateien, Gruppen und Einstellungen von diesem Gerät.</p><button class="btn quiet danger-text" data-act="wipe">${icon('trash')}Alle Daten löschen</button></section>`);
     $('#b-remind')?.addEventListener('change', (e) => run(async () => { await TK.store.saveSettings({ remindDays: Number(e.target.value) }); TK.toast('Gespeichert'); }));
   };
   const busy = (fn) => (el) => run(async () => { el.disabled = true; try { await fn(el); } finally { el.disabled = false; } });
@@ -415,7 +434,7 @@
         if (missed.length && !await TK.confirm('Keine Verbindung', `${missed.join(', ')} lässt sich gerade nicht erreichen. Deine Zahlen bleiben dann bei den anderen in der Statistik.`, 'Trotzdem löschen')) { TK.render(); return; }
       }
       for (const g of [...S.groups]) await TK.dropGroup(g.id);
-      await TK.store.write(['birds', 'photos', 'groups', 'events', 'kv'].map((s) => [s, 'clear']));
+      await TK.store.write(['birds', 'photos', 'files', 'groups', 'events', 'kv'].map((s) => [s, 'clear']));
       TK.clearGroupCaches();
       await TK.auto.disconnect();
       S.settings = null;

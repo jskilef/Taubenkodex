@@ -2,7 +2,7 @@
 {
   const { h, $, raw } = TK;
   const S = TK.state;
-  const f = { scope: '', year: '', month: '' };
+  const f = { scope: '', year: '', month: '', area: '' };
   const sel = (a, b) => a === b && raw('selected');
   const birdsFor = (scope) => {
     if (!scope) return S.birds;
@@ -47,11 +47,14 @@
       <h3>Ausgänge und Situationen</h3>${outcome(s)}${s.tags.length > 0 && h`<h3>Was die Tauben haben</h3>${bars(s)}`}
       <button class="btn small" data-act="group-stats">${TK.icon('stats')}Ausführliche Statistik</button>`;
   };
-  TK.actions['group-stats'] = (el) => { f.scope = el.closest('[data-group]').dataset.group; f.year = f.month = ''; TK.go('statistik'); };
+  TK.actions['group-stats'] = (el) => { f.scope = el.closest('[data-group]').dataset.group; f.year = f.month = f.area = ''; TK.go('statistik'); };
 
   TK.views.statistik = (el) => {
     if (f.scope && !S.groups.some((g) => g.id === f.scope && g.status === 'aktiv')) f.scope = '';
+    if (f.scope) f.area = '';
     const birds = birdsFor(f.scope);
+    const areas = !f.scope ? TK.knownAreas(birds) : [];
+    if (f.area && !areas.some((a) => a.name.toLowerCase() === f.area.toLowerCase())) f.area = '';
     const years = [...new Set(birds.map((b) => b.intakeDate.slice(0, 4)))].sort().reverse();
     if (f.year && !years.includes(f.year)) f.year = f.month = '';
     const s = TK.stats(birds, f);
@@ -59,11 +62,12 @@
     el.innerHTML = h`<div class="wrap stats"><h1>Statistik</h1>
       <div class="filters">
         ${S.groups.some((g) => g.status === 'aktiv') && h`<label class="field">Daten<select id="s-scope" data-f="scope"><option value="">Meine Tauben</option>${S.groups.filter((g) => g.status === 'aktiv').map((g) => h`<option value="${g.id}" ${sel(f.scope, g.id)}>Gruppe ${g.name}</option>`)}</select></label>`}
+        ${areas.length > 0 && h`<label class="field">Stadtteil<select id="s-area" data-f="area"><option value="">Alle Stadtteile</option>${areas.map((a) => h`<option value="${a.name}" ${sel(f.area.toLowerCase(), a.name.toLowerCase())}>${a.name} (${a.n})</option>`)}</select></label>`}
         <label class="field">Jahr<select id="s-year" data-f="year"><option value="">Alle Jahre</option>${years.map((y) => h`<option ${sel(f.year, y)}>${y}</option>`)}</select></label>
         <label class="field">Monat<select id="s-month" data-f="month" ${!f.year && raw('disabled')}><option value="">Ganzes Jahr</option>${TK.MONTHS.map((m, i) => { const v = String(i + 1).padStart(2, '0'); return h`<option value="${v}" ${sel(f.month, v)}>${m}</option>`; })}</select></label></div>
       <div class="kpis">
         <div class="kpi main"><span>Aktuell in Pflege</span><b>${s.inCare}</b><small>${s.avgCurrent == null ? 'Alle Plätze frei' : `im Schnitt seit ${TK.sinceDays(s.avgCurrent)}`}</small></div>
-        <div class="kpi"><span>Aufgenommen</span><b>${s.total}</b><small>${period}</small></div>
+        <div class="kpi"><span>Aufgenommen</span><b>${s.total}</b><small>${f.area ? `${period} · ${f.area}` : period}</small></div>
         <div class="kpi"><span>Mittlere Pflegedauer</span><b>${s.avgDays == null ? '–' : TK.num(s.avgDays)}${s.avgDays != null && h`<em>Tage</em>`}</b><small>${s.avgReleased == null ? 'Bis Entlassung oder Tod' : `bis zur Entlassung ${TK.num(s.avgReleased)} Tage`}</small></div></div>
       ${s.total ? h`<div class="charts">
         <section class="panel wide"><h2>Ausgänge und Situationen</h2>${outcome(s)}${table(['Status', 'Situation', 'Tauben', 'Anteil'], s.outcomes.flatMap((o) => o.parts.filter((p) => p.n).map((p) => [TK.STATUS[o.status].label, p.label, p.n, pct(p.n / s.total)])))}</section>
@@ -95,5 +99,6 @@
   document.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') hide(); });
   document.addEventListener('focusin', show);
   document.addEventListener('focusout', hide);
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hide(); });
   document.addEventListener('scroll', hide, { passive: true });
 }

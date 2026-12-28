@@ -6,6 +6,23 @@ Versionen folgen dem Schema `HAUPT.NEBEN.FEHLER`:
 - **NEBEN** (0.9.0 → 0.10.0): neue oder geänderte Funktionen
 - **HAUPT** (→ 1.0.0): erste Fassung, die im Pflegealltag auf echten Handys erprobt ist; danach nur bei großen Umbrüchen
 
+## 0.12.0 (28.12.2026)
+
+- Impfpass für jede Taube: Impfungen mit Impfstoff, Charge, Tierarztpraxis und optionaler Erinnerung für Zweitimpfung oder Auffrischung eintragen. Fällige oder überfällige Termine erscheinen auf der Startseite und im Kodex (für Tauben in Pflege und Haustauben), lassen sich filtern und als Kalendertermin (`.ics`) speichern. Der Impfpass bleibt auf dem Gerät und im eigenen Backup.
+- Medikamenten-Checkliste: Übersicht aller Tauben, die an einem Tag Medikamente brauchen, mit Abhaken je Gabe (`1×`, `2×` oder `3×` täglich) und Tageswechsel. Gaben lassen sich direkt in der Checkliste oder im Steckbrief abhaken; der Abhak-Verlauf bleibt auf dem Gerät und im eigenen Backup, auch wenn sich die Zahl der Gaben ändert.
+- Dateien pro Taube: PDFs (z. B. Laborbefunde, Rechnungen, Arztbriefe), abfotografierte Unterlagen (ohne EXIF-Metadaten) und Textdateien direkt an der Taube hinterlegen, ansehen, herunterladen und durchsuchen. Dateien bleiben ausschließlich auf dem Gerät und kommen (auf Wunsch verschlüsselt) mit ins eigene Backup.
+- Standorte & Stadtteile: Einmal eingegebene Stadtteile werden automatisch hinterlegt und lassen sich im Formular neben der freien Eingabe direkt als Auswahl antippen. Startseite, Kodex und eigene Statistik lassen sich gezielt nach Stadtteil filtern.
+- Neue vorgegebene Erkrankung „Hexamiten“ für Befunde und Gruppenstatistik.
+- Gruppen: Handeln zwei Admins gleichzeitig, sperrt das kein neues Mitglied mehr dauerhaft aus. Wer ausgeschlossen wurde oder dessen Aufnahme nicht gilt, sieht das jetzt immer; bisher blieb die Gruppe auf solchen Geräten manchmal dauerhaft als aktiv stehen.
+- Eingaben gehen nicht mehr verloren: Ein Fenster schließt sich nicht mehr, wenn man Text markiert und daneben loslässt oder während des Speicherns Esc drückt. Ist die App in zwei Tabs offen, überschreibt keiner mehr, was im anderen eingetragen wurde. An Obergrenzen (z. B. 200 Dateien je Taube) erscheint eine Meldung.
+- Backups dieser Version lassen sich nur ab 0.12.0 einspielen; ältere Versionen bitten um ein Update, statt Impfungen und Dateien still wegzulassen. Backups älterer Versionen funktionieren weiter. Sind die Daten schon mit einer neueren Version geöffnet worden, sagt die App das, statt leer mit Beispielen zu starten.
+
+## 0.11.2 (28.12.2026)
+
+- Gruppen & Abgleich: Beitrittsanfragen, Aufnahmen, Ausschlüsse, Wiederaufnahmen und Zahlen kommen jetzt auch bei bis zu einer Stunde Uhrzeit-Abweichung zuverlässig und sofort an. Bekannte Ereignisse werden beim Verbinden nicht mehr doppelt geladen oder erneut geprüft; ungültige Schlüssel, fehlerhafte Tag-Felder und mehrfache Beitrittsanfragen mit fremden Kennungen werden abgewiesen; neue Gruppenschlüssel, Zeitpunkte und bereinigte Ereignisse bleiben nach dem Neuladen erhalten, und nach einem Schlüsselwechsel gelten alte Ablehnungen nicht mehr dauerhaft.
+- Backup, Daten & Fotos: Verschlüsselte Backups akzeptieren keine unverschlüsselten Fotozeilen mehr und prüfen Zeilennummern streng; beim vollständigen Wiederherstellen werden auch Zwischenspeicher und alte Ordner-Verknüpfungen geleert; fehlerhafte Zukunftsmonate in Gruppenstatistiken sowie unplausible Zeitstempel, Gewichte unter 0,1 g, künftige Haustauben-Einzugsdaten und JFIF-Vorschaubilder in Fotos werden abgewiesen.
+- Bedienung & Leistung: Rückmeldungen erscheinen auch über geöffneten Dialogen; laufende Dialog-Aktionen und Foto-Verarbeitung brechen bei Navigation oder Abbruch nicht mehr unkontrolliert ab; alte freie Altersangaben bleiben am Regler-Anschlag erhalten; Diagramm-Tooltips schließen mit Escape; Fotos laden beim Start in einer Transaktion und in voller Größe erst bei Bedarf.
+
 ## 0.11.1 (28.12.2026)
 
 - Gruppen & Privatsphäre: Eingehende Statistik-Einträge werden immer vollständig geprüft, auch wenn sie bereits als geprüft markiert sind. Nachrichten mit einem Zeitstempel mehr als eine Stunde in der Zukunft werden abgelehnt und blockieren die Ausschluss-Erkennung nicht mehr, und gleichzeitige Umbenennungen durch nachrangige Admins überschreiben ranghöhere nicht mehr. Beim Löschen aller Daten werden auch Zwischenspeicher im Arbeitsspeicher geleert.
