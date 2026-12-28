@@ -121,19 +121,20 @@
       if (!TK.taskActive(t, byId)) continue;
       const list = [...TK.overdueOccurrences(t, day), ...TK.taskOccurrences(t, day, day)];
       for (const [k, l] of Object.entries(t.log)) if (l.s === 'erledigt' && l.on === day && (l.to || k) !== day) list.push(TK.taskOccurrence(t, k)); // nachgeholt oder vorgezogen
-      for (const o of list) own.items.push({ key: `${t.id}:${o.key}`, bird: byId.get(t.birdId) || null, o, state: o.state || 'offen', late: !o.state && o.date < day ? TK.days(o.date, day) : 0 });
+      for (const o of list) own.items.push({ key: `${t.id}:${o.key}`, bird: byId.get(t.birdId) || null, o, state: o.state || 'offen', late: !o.state && o.date < day ? TK.days(o.date, day) : 0, early: o.state === 'erledigt' && o.on < day });
     }
     own.items.sort((a, b) => TK.byTaskTime(a.o, b.o));
 
     for (const g of [weigh, vaccines, own]) {
       for (const x of g.items) {
-        if (x.state === 'erledigt') g.done++; else if (x.state === 'ausgelassen') g.skipped++; else if (x.late > 0) g.late++; else g.open++;
+        if (x.early) g.early = (g.early || 0) + 1; // schon an einem früheren Tag erledigt und dort gezählt
+        else if (x.state === 'erledigt') g.done++; else if (x.state === 'ausgelassen') g.skipped++; else if (x.late > 0) g.late++; else g.open++;
       }
     }
     const groups = { meds, weigh, vaccines, tasks: own };
     const sum = (k) => Object.values(groups).reduce((n, g) => n + g[k], 0);
     const done = sum('done');
-    return { groups, done, total: done + sum('open'), overdue: sum('late'), skipped: sum('skipped') };
+    return { groups, done, total: done + sum('open'), overdue: sum('late'), skipped: sum('skipped'), early: own.early || 0 };
   };
 
   // --- Braucht Aufmerksamkeit: reine Hinweise auf vorhandene Einträge, keine Bewertung ---

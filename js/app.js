@@ -48,7 +48,7 @@
 
   // Nach einer kleinen Änderung: Auf der Startseite erneuert sich nur, was sich geändert hat, sonst die Ansicht. Fokus und Stelle auf
   // dem Bildschirm bleiben. el: das benutzte Bedienelement, denn auf dem iPhone bekommt ein angetippter Knopf keinen Fokus.
-  const marker = (el) => (el?.dataset?.act ? JSON.stringify(Object.entries(el.dataset).filter(([k]) => k !== 'to')) : '');
+  const marker = (el) => (el?.dataset?.act ? JSON.stringify(Object.entries(el.dataset).filter(([k]) => k !== 'to' && k !== 'mark')) : '');
   const find = (m) => m && TK.$$('#view [data-act]').find((x) => marker(x) === m);
   let opener = ''; // zuletzt in der Ansicht benutzt, dorthin geht der Fokus nach einem Fenster zurück
   TK.refresh = async (el) => {
@@ -140,7 +140,13 @@
     if (newDay) TK.toast(`Ein neuer Tag hat begonnen. Abgehakt wird jetzt für heute, den ${TK.fmt(TK.today())}.`);
   };
   // Bleibt die App über Mitternacht offen, zeigt sie danach den neuen Tag
-  setInterval(() => { if (drawn && !broken && document.visibilityState === 'visible' && drawnDay !== TK.today() && free()) redraw(); }, 5000);
+  // Hinweise wie „Seit 24 Stunden kein Eintrag“ hängen an der Uhrzeit: Die Übersicht rechnet deshalb jede Minute nach
+  let minute = TK.now();
+  setInterval(() => {
+    if (!drawn || broken || document.visibilityState !== 'visible' || !free()) return;
+    if (drawnDay !== TK.today()) redraw(); else if (minute !== TK.now()) TK.updateDash();
+    minute = TK.now();
+  }, 5000);
 
   (async () => {
     try {

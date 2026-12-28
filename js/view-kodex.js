@@ -79,7 +79,8 @@
         ${stuck && h`<p class="note">${auto.need ? `${TK.PROVIDERS[auto.provider].label} braucht kurz deine Bestätigung, damit das Backup weiterläuft.` : `Das automatische Backup hängt: ${auto.error}`} ${auto.need ? h`<button class="link" data-act="cloud-again">Jetzt bestätigen</button>` : h`<a href="#backup">Ansehen</a>`}</p>`}
         ${due && h`<p class="note">${lastBackup ? `Letztes Backup: ${TK.fmtTime(lastBackup)}.` : 'Deine Daten liegen nur auf diesem Gerät und sind noch nicht gesichert.'} <a href="#backup">Jetzt sichern</a></p>`}
         ${S.birds.some((b) => b.demo) && h`<p class="note">Zum Ausprobieren sind Beispieltauben angelegt. <button class="link" data-act="remove-demo">Beispiele entfernen</button></p>`}
-        <p id="count" class="count" aria-live="polite"></p><div id="results"></div></div>`;
+        <p id="count" class="count" aria-live="polite"></p><div id="results"></div>
+        ${home === 'pflege' && !dash && h`<div class="btns dash-extra">${TK.addTaskButton()}</div>`}</div>`;
     $('#q').addEventListener('input', (e) => { f.q = e.target.value; results(); });
     results();
     shownHead = headline();
@@ -106,16 +107,26 @@
     'remove-demo': async () => {
       await TK.store.reload();
       const used = TK.store.usedDemos();
+      const shown = { birds: new Map(S.birds.map((b) => [b.id, b.updatedAt])), tasks: new Set(S.tasks.map((t) => t.id)) };
+      const extras = (b) => {
+        const n = S.tasks.filter((t) => t.birdId === b.id).length;
+        const l = [b.files.length > 0 && (b.files.length === 1 ? '1 Datei' : `${b.files.length} Dateien`), n > 0 && (n === 1 ? '1 Aufgabe' : `${n} Aufgaben`)].filter(Boolean);
+        return l.length > 0 && ` (${l.join(', ')})`;
+      };
       let keep = [];
       if (!await TK.sheet({
         title: 'Beispieltauben entfernen?', submit: 'Entfernen', danger: true,
         body: h`<p>Die mitgelieferten Beispiele werden gelöscht. Deine eigenen Tauben bleiben.</p>
           ${used.length > 0 && h`<fieldset><legend>Hier hast du selbst etwas eingetragen</legend>
-            ${used.map((b) => h`<label class="check"><input type="checkbox" name="keep" value="${b.id}" checked>${TK.birdName(b)} behalten${b.files.length > 0 && ` (${b.files.length === 1 ? '1 Datei' : `${b.files.length} Dateien`})`}</label>`)}
-            <p class="hint">Behaltene werden zu eigenen Tauben, die nur du siehst. Ohne Häkchen wird die Taube mit deinen Ergänzungen gelöscht.</p></fieldset>`}`,
+            ${used.map((b) => h`<label class="check"><input type="checkbox" name="keep" value="${b.id}" checked>${TK.birdName(b)} behalten${extras(b)}</label>`)}
+            <p class="hint">Behaltene werden zu eigenen Tauben, die nur du siehst. Ohne Häkchen wird die Taube mit deinen Ergänzungen und Aufgaben gelöscht.</p></fieldset>`}`,
         onSubmit: (fd) => { keep = fd.getAll('keep'); },
       })) return;
-      await TK.store.removeDemo(keep);
+      try { await TK.store.removeDemo(keep, shown); } catch (e) {
+        if (!e.clash) throw e;
+        TK.toast('Bei den Beispielen wurde gerade noch etwas eingetragen. Bitte noch einmal prüfen.', true); // nichts gelöscht, neu fragen
+        return TK.actions['remove-demo']();
+      }
       TK.toast('Beispiele entfernt');
       TK.render();
     },

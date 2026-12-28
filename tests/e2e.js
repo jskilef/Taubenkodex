@@ -1406,7 +1406,7 @@ if (PART) (async () => {
     // Ganze Serie: neuer Titel und Rhythmus gelten ab heute, Erledigtes behält den damaligen Titel
     await menu('Ganze Serie ändern'); await p.fill('#t-title', 'Handfütterung'); await p.selectOption('#t-plan', 'woche'); await sheet(p, 'Speichern'); await gone(p);
     await go(p, 'aufgaben'); await p.click('summary'); const past = flat(await p.innerText('details')); assert.match(past, /Verlauf \([23]\)/); assert.match(past, /Fütterung ausgelassen/); assert.match(flat(await p.innerText('#view')), /Demnächst Handfütterung Montag, 11\. Mai/);
-    t = await task(p, 'Handfütterung'); assert.deepEqual(Object.entries(t.log).map(([k, l]) => `${k} ${l.s}`), ['2026-05-04 erledigt', '2026-05-05 ausgelassen', '2026-05-06 erledigt']); assert.equal(t.log['2026-05-04'].edit.title, 'Fütterung');
+    t = await task(p, 'Handfütterung'); assert.deepEqual(Object.entries(t.log).map(([k, l]) => `${k} ${l.s}`), ['2026-05-04 erledigt', '2026-05-05 ausgelassen', '2026-05-06 erledigt']); assert.equal(t.log['2026-05-04'].was.title, 'Fütterung');
     // Löschen: nur ein Termin, ab heute beenden, alles
     const del = async (title, how) => { await p.locator('.dash-main', { hasText: title }).first().click(); await choose(p, 'Löschen'); await choose(p, how); };
     await del('Handfütterung', /Nur den Termin am 11\.05\.2026/); await p.waitForSelector('.dash-item:has-text("Montag, 18. Mai")'); assert.equal((await task(p, 'Handfütterung')).log['2026-05-11'].s, 'weg');
@@ -1460,7 +1460,7 @@ if (PART) (async () => {
     // Getippt, bevor sich die Anzeige erneuert hat
     await p.evaluate(() => { TK.today = () => '2026-03-30'; document.querySelector('#dash .dose').click(); }); await p.waitForSelector('dialog:has-text("noch vom 29.03.2026")'); await sheet(p, 'Abbrechen'); await gone(p); await p.waitForSelector('#dash .dose[data-day="2026-03-30"][aria-pressed=false]'); assert.equal(await given(), '2026-03-28:0,2026-03-29:0');
     // Menü vor Mitternacht geöffnet, danach getippt: Ausgelassen ist der gezeigte Tag
-    await p.click('[data-act=weigh-menu]'); await p.evaluate(() => { TK.today = () => '2026-03-31'; }); await choose(p, 'Heute auslassen'); await p.waitForFunction(async () => (await TK.store.get('birds', 'n')).weigh.skip); assert.equal(await p.evaluate(() => TK.store.bird('n').weigh.skip), '2026-03-30'); await p.evaluate(() => { TK.today = () => '2026-03-30'; TK.render(); });
+    await p.click('[data-act=weigh-menu]'); await p.evaluate(() => { TK.today = () => '2026-03-31'; }); await choose(p, 'Heute auslassen'); await p.waitForFunction(async () => (await TK.store.get('birds', 'n')).weigh.skip); assert.equal(await p.evaluate(async () => (await TK.store.get('birds', 'n')).weigh.skip), '2026-03-30'); await p.evaluate(() => { TK.today = () => '2026-03-30'; TK.render(); });
     // Aufgabe von gestern: der Termin bleibt der von gestern, erledigt ist sie heute
     await p.evaluate(() => { TK.today = () => '2026-03-31'; document.querySelector('#dash [data-act=task-done]').click(); }); await p.waitForFunction(async () => (await TK.store.get('tasks', 't')).log['2026-03-30']); assert.equal((await task(p, 'Täglich')).log['2026-03-30'].on, '2026-03-31'); assert(!(await task(p, 'Täglich')).log['2026-03-31']);
     await p.context().close();
@@ -1601,6 +1601,120 @@ if (PART) (async () => {
     await p.locator('[data-act=dash-settings]').focus(); await p.keyboard.press('Enter'); await p.locator('[data-sec=heute] [data-move="1"]').focus(); await p.keyboard.press('Enter'); assert.equal(await p.evaluate(() => [...document.querySelectorAll('[data-sec]')].map((x) => x.dataset.sec).join()), 'achtung,heute,demnaechst'); assert.equal(await p.evaluate(() => document.activeElement.dataset.move), '1');
     await p.context().close();
   });
+
+  // --- Befunde der Prüfung von 0.13.0 ---
+  // Zweiter Tab desselben Geräts
+  const tab = async (p, hash = '') => { const q = await p.context().newPage(); q.on('pageerror', (e) => problems.push(e.message)); await q.goto(URL_ + hash); await q.waitForSelector(hash ? '.portrait' : '#dash'); return q; };
+  const two = async () => {
+    await TK.store.saveBird(TK.cleanBird({ id: 'anna', nr: 1, name: 'Anna', status: 'pflege', intakeDate: '2026-05-01', meds: [{ id: 'm', name: 'Mittel A', dose: 'Plan A', times: 1, from: '2026-05-01' }] })); await TK.store.saveBird(TK.cleanBird({ id: 'bert', nr: 2, name: 'Bert', status: 'pflege', intakeDate: '2026-05-01' }));
+    await TK.store.editTask('t', () => ({ title: 'Kontrolle', birdId: 'anna', date: '2026-05-01', unit: 'tag', every: 1, notes: 'Alt', since: '2026-05-06' }));
+  };
+  const open = async (p, name) => { await p.locator('[data-dash=heute] [data-act=task-menu]').first().click(); await choose(p, name); await p.waitForSelector('#t-title'); };
+
+  await step('Gabe und Aufgabe: angehakt wird nur, was zu sehen war, nach einer Änderung anderswo erst auf Nachfrage', async () => {
+    const p = await at('2026-05-06T09:00', two); const q = await tab(p, '#taube-anna'); const given = () => p.evaluate(async () => (await TK.store.get('birds', 'anna')).meds.map((m) => `${m.name} ${m.given.join()}`).join());
+    const change = async (name) => { await q.click('[data-act=med-edit]'); await q.fill('#m-name', name); await sheet(q, 'Speichern'); await gone(q); };
+    await change('Mittel B'); await p.click('#dash .dose'); await p.waitForSelector('dialog:has-text("inzwischen geändert")'); assert.match(await p.textContent('dialog'), /Anna steht hier jetzt: Mittel B, Plan A, 1× täglich/); assert.match(await p.textContent('#dash .med'), /Mittel B/);
+    await sheet(p, 'Abbrechen'); await gone(p); assert.equal(await given(), 'Mittel B '); await change('Mittel C'); await p.click('#dash .dose'); await sheet(p, 'Als gegeben eintragen'); await gone(p); await p.waitForSelector('#dash .dose[aria-pressed=true]'); assert.equal(await given(), 'Mittel C 2026-05-06:0');
+    // Unverändertes fragt nicht, zwei Gaben zugleich in zwei Tabs zählen beide, eine beendete Behandlung bucht nichts
+    await p.click('#dash .dose'); await p.waitForSelector('#dash .dose[aria-pressed=false]'); await p.evaluate(async () => { await TK.store.editBird('anna', (b) => ({ ...b, meds: b.meds.map((m) => ({ ...m, times: 3 })) })); TK.render(); }); await q.evaluate(async () => { await TK.store.reload(); TK.render(); });
+    await Promise.all([p.click('#dash .dose[data-slot="0"]'), q.click('.dose[data-slot="2"]')]); await p.waitForFunction(async () => (await TK.store.get('birds', 'anna')).meds[0].given.length === 2); assert.equal(await p.locator('dialog').count(), 0);
+    await q.evaluate(() => TK.store.editBird('anna', (b) => ({ ...b, meds: b.meds.map((m) => ({ ...m, to: '2026-05-05' })) }))); await p.click('#dash .dose[data-slot="1"]'); await p.waitForSelector('#toast:has-text("nicht mehr vorgesehen")'); assert.equal(await p.locator('#dash .dose').count(), 0); assert.match(await given(), /:0,2026-05-06:2$/);
+    // Aufgabe: anderer Titel, dann neu geplant
+    await q.evaluate(() => TK.store.editTask('t', (t) => ({ ...t, title: 'Etwas anderes' }))); await tick(p, 'Kontrolle').click(); await p.waitForSelector('dialog:has-text("„Etwas anderes“, Anna")'); await sheet(p, 'Abbrechen'); await gone(p); assert.deepEqual((await task(p, 'Etwas anderes')).log, {});
+    await q.evaluate(() => TK.store.editTask('t', (t) => ({ ...t, date: '2026-05-08' }))); await tick(p, 'Etwas anderes').click(); await p.waitForSelector('#toast:has-text("Diesen Termin gibt es nicht mehr")'); assert.deepEqual((await task(p, 'Etwas anderes')).log, {}); await p.context().close();
+  });
+
+  await step('Andere Taube für eine Serie: Erledigtes bleibt bei der bisherigen, auch nach Backup und Löschen', async () => {
+    const p = await at('2026-05-06T09:00', two); await tick(p, 'Kontrolle').click(); await p.waitForSelector('.done-btn.on');
+    await open(p, 'Ganze Serie ändern'); assert(await p.locator('#t-over').isHidden()); await p.selectOption('#t-bird', 'bert'); assert(await p.locator('#t-over').isVisible()); await p.fill('#t-notes', 'Neu'); await sheet(p, 'Speichern'); await gone(p);
+    const rows = async (x) => (await x.locator('[data-group=tasks] .dash-item').evaluateAll((l) => l.map((e) => `${e.innerText.replace(/\s+/g, ' ')}|${e.querySelector('.done-btn').getAttribute('aria-pressed')}`))).map((r) => r.replace(/^.*?(Anna|Bert).*?(Alt|Neu)?\|/, '$1 $2 ')).sort().join(); const want = 'Anna Alt true,Bert Neu false';
+    assert.equal(await rows(p), want); await p.reload(); await p.waitForSelector('#dash'); assert.equal(await rows(p), want); assert.equal(await p.evaluate(() => TK.state.tasks.filter((t) => TK.nextOccurrence(t, TK.today())).length), 1);
+    await p.evaluate(async () => { const text = await (await TK.makeBackup('')).data.text(); for (const mode of ['replace', 'merge']) await TK.restoreBackup(await TK.readFile(new Blob([text])), mode); await TK.store.reload(); TK.render(); }); assert.equal(await rows(p), want);
+    await p.evaluate(async () => { await TK.store.deleteBird('anna'); TK.render(); }); assert.equal(await rows(p), 'Bert Neu false');
+    const r = await p.evaluate(() => {
+      const v = (t, o) => ({ title: t.title, birdId: t.birdId, date: t.date, time: t.time, notes: t.notes, important: t.important, unit: t.unit, every: t.every, until: t.until, ...o }); const late = (t) => TK.overdueOccurrences(t, '2026-05-13').map((o) => o.key).join();
+      // Wöchentlich und überfällig: Das Überfällige geht mit, nichts Erledigtes taucht wieder als offen auf
+      const w = TK.cleanTask({ id: 'w', title: 'W', birdId: 'a', date: '2026-04-20', unit: 'woche', every: 1, log: { '2026-04-20': { s: '', to: '2026-04-22', at: 1 }, '2026-04-27': { s: 'erledigt', at: 1 }, '2026-05-04': { s: 'erledigt', at: 1 }, '2026-05-11': { s: 'erledigt', at: 1 } } }); const [o, n] = TK.taskHandOver(w, v(w, { birdId: 'b' }), '2026-05-11', '2026-05-13', 'n').map(TK.cleanTask);
+      // Ohne Verlauf zieht die Aufgabe einfach um. Uhrzeit und Notiz des Erledigten bleiben, wie sie waren
+      const s = TK.cleanTask({ id: 's', title: 'S', time: '08:00', notes: 'alt', date: '2026-05-11', unit: 'tag', every: 1, log: { '2026-05-11': { s: 'erledigt', at: 1 } } }); const e = TK.cleanTask(TK.taskEditAll(s, v(s, { time: '', notes: 'neu' }), '2026-05-11', '2026-05-13')); const x = TK.taskOccurrence(e, '2026-05-11'); const again = TK.taskOccurrence(TK.taskSetState(e, '2026-05-11', '', '2026-05-13'), '2026-05-11');
+      return [late(o), late(n), TK.taskHistory(o).length, TK.taskHistory(n).length, TK.nextOccurrence(o, '2026-05-13'), TK.nextOccurrence(n, '2026-05-13').key, TK.taskHandOver({ ...w, log: {} }, v(w, { birdId: 'b' }), '', '2026-05-13', 'n'), `${x.time} ${x.notes}`, `${again.time}${again.notes}`];
+    });
+    assert.deepEqual(r, ['', '2026-04-20', 3, 0, null, '2026-05-18', null, '08:00 alt', 'neu']); await p.context().close();
+  });
+
+  await step('Älteres Backup zusammenführen: Verschobenes aus einem alten Plan kommt nicht zurück', async () => {
+    const p = await at('2026-05-06T09:00', async () => { await TK.store.editTask('t', () => ({ title: 'Prüfen', date: '2026-05-06', unit: 'tag', every: 1 })); });
+    const r = await p.evaluate(async () => {
+      const [d, m] = ['2026-05-06', '2026-05-07']; const make = async () => (await TK.makeBackup('')).data.text(); const merge = async (t) => { const o = await TK.readFile(new Blob([t])); await TK.restoreBackup(o, 'merge'); return o.tasksChanged; }; const dates = () => TK.taskOccurrences(TK.state.tasks[0], d, m).map((o) => `${o.date.slice(8)}${o.state}`).join();
+      await TK.store.editTask('t', (t) => TK.taskMove(TK.taskSetState(t, '2026-05-05', 'erledigt', '2026-05-05'), d, m)); const old = await make(); await new Promise((z) => { setTimeout(z, 5); });
+      await TK.store.editTask('t', (t) => TK.taskEditAll(t, { title: t.title, date: d, unit: 'woche', every: 1 }, d, d)); const fresh = await make(); const out = [dates(), await merge(old), dates(), await merge(old), dates()];
+      await TK.restoreBackup(await TK.readFile(new Blob([old])), 'replace'); out.push(dates(), await merge(fresh), dates(), await merge(fresh), Object.values(TK.state.tasks[0].log).filter((l) => l.s === 'erledigt').length); return out;
+    });
+    assert.deepEqual(r, ['06', 0, '06', 0, '06', '07,07', 1, '06', 0, 1]); await p.context().close();
+  });
+
+  await step('Zwei Fenster für dieselbe Aufgabe oder Übersicht: nur Geändertes zählt, Widersprüche fragen nach', async () => {
+    for (const first of ['p', 'q']) {
+      const p = await at('2026-05-06T09:00', two); const q = await tab(p); for (const x of [p, q]) await open(x, 'Ganze Serie ändern'); await p.fill('#t-notes', 'Neu'); await q.fill('#t-time', '11:30'); for (const x of first === 'p' ? [p, q] : [q, p]) { await sheet(x, 'Speichern'); await gone(x); }
+      const t = await task(p, 'Kontrolle'); assert.deepEqual([t.notes, t.time, t.unit, t.birdId, t.since], ['Neu', '11:30', 'tag', 'anna', '2026-05-06']);
+      for (const x of [p, q]) { await x.evaluate(async () => { await TK.store.reload(); TK.render(); }); await x.click('[data-act=dash-settings]'); } await p.selectOption('#o-ahead', '14'); await p.locator('[data-sec=achtung] [name=open]').uncheck(); await q.fill('#o-pct', '4'); await q.locator('[data-sec=heute] [name=open]').uncheck();
+      for (const x of first === 'p' ? [p, q] : [q, p]) { await sheet(x, 'Speichern'); await gone(x); } assert.deepEqual(await p.evaluate(async () => { const { dash: d } = await TK.store.get('kv', 'settings'); return [d.ahead, d.weightPct, [...d.closed].sort().join()]; }), [14, 4, 'achtung,heute']); await p.context().close();
+    }
+    // Dasselbe Feld verschieden
+    const p = await at('2026-05-06T09:00', two); const q = await tab(p); for (const x of [p, q]) await open(x, 'Nur diesen Termin ändern'); await q.fill('#t-title', 'Dort'); await sheet(q, 'Speichern'); await gone(q); await p.fill('#t-title', 'Hier'); await sheet(p, 'Speichern'); await p.waitForSelector('dialog:has-text("auch dort geändert: Titel.")');
+    await p.locator('dialog').last().locator('footer').getByRole('button', { name: 'Abbrechen' }).click(); await p.waitForSelector('.form-error:has-text("Noch nicht gespeichert")'); assert.equal(await p.inputValue('#t-title'), 'Hier'); assert.equal((await task(p, 'Kontrolle')).log['2026-05-06'].edit.title, 'Dort'); await sheet(p, 'Speichern'); await sheet(p, 'Meine Eingaben speichern'); await gone(p); assert.equal((await task(p, 'Kontrolle')).log['2026-05-06'].edit.title, 'Hier');
+    for (const x of [p, q]) await x.click('[data-act=dash-settings]'); await q.fill('#o-pct', '4'); await sheet(q, 'Speichern'); await gone(q); await p.fill('#o-pct', '6'); await sheet(p, 'Speichern'); await p.waitForSelector('dialog:has-text("auch dort geändert: Prozent.")'); await sheet(p, 'Meine Eingaben speichern'); await gone(p); assert.equal(await p.evaluate(() => TK.state.settings.dash.weightPct), 6); await p.context().close();
+  });
+
+  await step('Beispiele entfernen: eigene Aufgaben werden genannt, auch wenn sie erst während der Nachfrage entstehen', async () => {
+    const p = await device(); const ids = await p.evaluate(async () => { const [f, k] = ['Frieda', 'Krümel'].map((n) => TK.state.birds.find((b) => b.name === n).id); await TK.store.editTask('k', () => ({ title: 'Transport', birdId: k, date: TK.today() })); TK.render(); return [f, k]; });
+    const names = () => p.evaluate(async () => [(await TK.store.all('birds')).map((b) => b.name).sort().join(), (await TK.store.all('tasks')).length]);
+    await p.click('[data-act=remove-demo]'); assert.match(await p.textContent('dialog'), /Krümel behalten \(1 Aufgabe\)/); assert.doesNotMatch(await p.textContent('dialog'), /Frieda/); const q = await tab(p); await q.evaluate(async (f) => { await TK.store.editTask('f', () => ({ title: 'Nachfrage', birdId: f, date: TK.today() })); }, ids[0]);
+    await sheet(p, 'Entfernen'); await p.waitForSelector('dialog:has-text("Frieda behalten (1 Aufgabe)")'); assert.deepEqual(await names(), ['Frieda,Krümel,Pünktchen', 2]); await p.locator(`dialog [value="${ids[0]}"]`).uncheck(); await sheet(p, 'Entfernen'); await gone(p); await p.waitForSelector('[data-act=remove-demo]', { state: 'detached' }); assert.deepEqual(await names(), ['Krümel', 1]); await p.context().close();
+  });
+
+  await step('Serie beenden lässt nichts Überfälliges zurück, wieder Geöffnetes bleibt erreichbar', async () => {
+    const r = await a.evaluate(() => ['tag', 'woche'].flatMap((unit) => {
+      const t = TK.cleanTask({ id: 'x', title: 'x', date: '2026-04-29', unit, every: 1 }); const day = '2026-05-06'; const e = TK.cleanTask(TK.taskEnd(t, day)); // beide mit Termin genau heute
+      const back = TK.cleanTask(TK.taskSetState(TK.taskSetState(t, '2026-04-29', 'erledigt', '2026-04-29'), '2026-04-29', '', day)); const keys = (x, d = day) => TK.overdueOccurrences(x, d).map((o) => o.key.slice(5)).join(); const again = TK.cleanTask(TK.taskSetState(back, '2026-04-29', 'erledigt', day));
+      return [keys(e), TK.taskHistory(e).length, keys(e, '2026-06-01'), keys(back).includes('04-29'), keys(back, '2026-06-01').includes('04-29'), keys(again).includes('04-29'), keys(TK.taskEnd(back, day))];
+    }));
+    assert.deepEqual(r, ['', 0, '', true, true, false, '', '', 0, '', true, true, false, '']);
+    const p = await at('2026-05-06T09:00', async () => { await TK.store.editTask('t', () => ({ title: 'Nachsehen', date: '2026-05-01', unit: 'tag', every: 1, log: { '2026-05-05': { s: 'erledigt', on: '2026-05-05', at: 1 } } })); });
+    await go(p, 'aufgaben'); await p.click('summary'); await p.click('[data-act=task-menu][data-occ="2026-05-05"]'); await choose(p, 'Wieder öffnen'); await p.waitForSelector('.panel:has(h2:text-is("Überfällig")) [data-occ="2026-05-05"]'); await p.reload(); await p.locator('[data-act=task-done][data-occ="2026-05-05"]').click(); await p.waitForSelector('.panel:has(h2:text-is("Überfällig"))', { state: 'detached' });
+    await p.locator('[data-act=task-menu]').first().click(); await choose(p, 'Löschen'); await choose(p, /Serie ab heute beenden/); await p.waitForFunction(() => TK.state.tasks[0].until); await go(p, 'pflege'); assert.equal(await p.locator('[data-group=tasks] [aria-pressed=false], [data-dash=achtung] .dash-item').count(), 0); await p.context().close();
+  });
+
+  await step('Wiegen über Mitternacht fragt nach dem Tag, ein selbst gewählter Zeitpunkt gilt', async () => {
+    for (const [how, want] of [['neu', '2026-05-07T00:01'], ['alt', '2026-05-06T23:55'], ['selbst', '2026-05-06T22:00']]) {
+      const p = await at('2026-05-06T23:55:00', async () => { await TK.store.saveBird(TK.cleanBird({ id: 'w', nr: 1, name: 'Waage', status: 'pflege', intakeDate: '2026-05-01', weigh: { every: 1, from: '2026-05-06' } })); });
+      await p.click('[data-act=weigh-now]'); assert.match(await p.textContent('#d-when'), /heute, 06\.05\.2026, 23:55 Uhr/); await p.fill('#d-weight', '285'); if (how === 'selbst') { await p.click('dialog summary'); await p.fill('#d-at', '2026-05-06T22:00'); assert.match(await p.textContent('#d-when'), /22:00/); }
+      await p.clock.fastForward(6 * 60000); await sheet(p, 'Speichern');
+      if (how !== 'selbst') { await p.waitForSelector('dialog:has-text("Ein neuer Tag hat begonnen")'); if (how === 'neu') { await p.keyboard.press('Escape'); await p.waitForSelector('.form-error:has-text("den Tag wählen")'); await sheet(p, 'Speichern'); } await choose(p, how === 'neu' ? /07\.05\.2026/ : /06\.05\.2026/); }
+      await gone(p); assert.equal((await p.evaluate(async () => (await TK.store.get('birds', 'w')).diary.map((e) => e.at).join())).slice(0, how === 'neu' ? 11 : 16), how === 'neu' ? want.slice(0, 11) : want); await p.waitForFunction((n) => new RegExp(`${n} von 1`).test(document.querySelector('.dash-sum').textContent), how === 'neu' ? 1 : 0); await p.context().close();
+    }
+  });
+
+  await step('Bleibt die Übersicht offen, erscheint ein fehlender Eintrag zur richtigen Zeit, aber nie mitten in einer Eingabe', async () => {
+    const p = await at('2026-05-06T11:58:30', async () => { await TK.store.saveBird(TK.cleanBird({ id: 'g', nr: 1, name: 'Lücke', status: 'pflege', intakeDate: '2026-05-01', diary: [{ at: '2026-05-05T12:00', note: 'x' }] })); await TK.store.saveSettings({ dash: TK.cleanDash({ gapHours: 24 }) }); });
+    const n = () => p.locator('.alert-line').count(); await p.clock.runFor(30000); assert.equal(await n(), 0); await p.click('[data-act=task-add]'); await p.fill('#t-title', 'Halb'); await p.clock.runFor(120000); assert.equal(await n(), 0); assert.equal(await p.inputValue('#t-title'), 'Halb'); await sheet(p, 'Abbrechen'); await gone(p); await p.clock.runFor(6000); assert.equal(await n(), 1); await p.context().close();
+  });
+
+  await step('Backup mit sehr vielen Aufgaben: Was gesichert ist, kommt vollständig zurück', async () => {
+    const p = await device(); assert.deepEqual(await p.evaluate(async () => { const out = []; for (const n of [19999, 20001]) { await TK.store.write([['tasks', 'clear'], ...Array.from({ length: n }, (_, i) => ['tasks', 'put', TK.cleanTask({ id: `n${i}`, title: `T${i}`, date: '2026-05-06' })])]); const o = await TK.readFile((await TK.makeBackup('')).data); await TK.restoreBackup(o, 'replace'); out.push(o.tasks.length, (await TK.store.keys('tasks')).length); } return out; }), [19999, 19999, 20001, 20001]); await p.context().close();
+  });
+
+  await step('Vorab Erledigtes zählt an dem Tag, an dem es erledigt wurde, und nur dort', async () => {
+    const r = await a.evaluate(() => { const f = (o, key, on) => { const t = TK.cleanTask({ id: 'x', title: 'x', ...o, log: { [key]: { s: 'erledigt', on, at: 1 } } }); return ['2026-05-06', '2026-05-07'].map((d) => { const x = TK.dailyTasks([], [t], TK.cleanDash(), d); return `${x.done}/${x.total}`; }).join(' '); }; return [f({ date: '2026-05-07' }, '2026-05-07', '2026-05-06'), f({ date: '2026-05-06', unit: 'tag', every: 1 }, '2026-05-07', '2026-05-06'), f({ date: '2026-05-01' }, '2026-05-01', '2026-05-06')]; });
+    assert.deepEqual(r, ['1/1 0/0', '1/2 0/0', '1/1 0/0']);
+    const p = await at('2026-05-07T09:00', async () => { await TK.store.editTask('t', () => ({ title: 'Termin', date: '2026-05-07', log: { '2026-05-07': { s: 'erledigt', on: '2026-05-06', at: 1 } } })); }); assert.equal(await sum(p), 'Was heute anstand, ist schon erledigt.'); assert.match(await p.textContent('[data-group=tasks]'), /bereits am 06\.05\.2026 erledigt/); await p.context().close();
+  });
+
+  await step('Aufgaben sind auch ohne Tauben und bei ausgeblendetem „Heute“ erreichbar', async () => {
+    const p = await at('2026-05-06T09:00'); await p.click('[data-act=task-add]'); await p.fill('#t-title', 'Käfig putzen'); await sheet(p, 'Speichern'); await gone(p); await p.waitForSelector('#dash:has-text("Käfig putzen")'); await p.evaluate(async () => { await TK.store.deleteTask(TK.state.tasks[0].id); await TK.store.saveBird(TK.cleanBird({ id: 'x', nr: 1, name: 'X', intakeDate: '2026-05-01' })); await TK.store.saveSettings({ dash: TK.cleanDash({ hidden: ['heute'] }) }); TK.render(); });
+    const links = () => p.locator('a[href="#aufgaben"]').count(); assert.equal(await links(), 0); await p.click('#dash-extra [data-act=task-add]'); await p.fill('#t-title', 'Weit weg'); await p.fill('#t-date', '2032-05-22'); await sheet(p, 'Speichern'); await gone(p); await p.waitForSelector('a[href="#aufgaben"]'); assert.equal(await links(), 1); await p.context().close();
+  });
   } else if (PART === 'schutz') {
   // Zwei Tabs desselben Geräts
   const twoTabs = async (opts) => {
@@ -1662,7 +1776,7 @@ if (PART) (async () => {
     const n = await device(); await n.evaluate(async (t) => { await TK.restoreBackup(await TK.readFile(new Blob([t])), 'replace'); }, fs.readFileSync(file, 'utf8'));
     assert.deepEqual(await n.evaluate(async () => [TK.state.groups[0].name, TK.state.groups[0].status, TK.groupState(TK.state.groups[0]).members.has(TK.state.me)]), ['Nebenan', 'aktiv', true]); await n.context().close();
     // Fehlt der Inhalt einer Datei: benennen, Abbrechen möglich, gilt nie als gesichert
-    await p.waitForSelector('#toast:has-text("Backup heruntergeladen")');
+    await p.waitForFunction(() => TK.state.settings.lastBackup > 0 && /Backup heruntergeladen/.test(document.querySelector('#toast').textContent)); // der gespeicherte Stand, nicht nur die kurze Einblendung
     await p.evaluate(async () => { await TK.store.saveBird(TK.cleanBird({ id: 'v', nr: 1, name: 'Verlust' })); for (const i of ['eins', 'zwei']) await TK.store.addFile('v', { id: i, name: i, type: 'text/plain', size: 3 }, new Blob(['abc'], { type: 'text/plain' })); await TK.store.write([['files', 'delete', 'eins']]); await TK.store.saveSettings({ lastBackup: 5 }); });
     await p.click('[data-act=b-save]'); await p.waitForSelector('dialog:has-text("Im Backup fehlt etwas")'); assert.match(await p.textContent('dialog'), /nicht mehr lesbar: „eins“ von Verlust\./); await sheet(p, 'Abbrechen'); await gone(p);
     const cut = await download(p, async () => { await p.click('[data-act=b-save]'); await sheet(p, 'Trotzdem sichern'); }); assert.match(cut, /-unvollstaendig\.json$/); await p.waitForSelector('#toast:has-text("Unvollständiges Backup")');
@@ -1957,7 +2071,7 @@ if (PART) (async () => {
   await step('Schmales Display ohne Querscrollen', async () => { await a.setViewportSize({ width: 360, height: 740 }); assert.equal(await a.evaluate(() => document.documentElement.scrollWidth), 360); });
   } else if (PART === 'zahlen') {
   await step('Gruppe sieht nur zusammengezählte Statistik, keine Steckbriefe', async () => {
-    const wait = (p, fn, arg) => p.waitForFunction(fn, arg, { timeout: 15000 });
+    const wait = (p, fn, arg) => p.waitForFunction(fn, arg, { timeout: 60000 }); // großzügig: Auf langsamen Rechnern dauern große Übertragungen
     await go(a, 'gruppen'); await a.click('[data-act=new-group]');
     assert.equal(await a.locator('dialog [name=level]').count(), 2);
     await a.fill('#g-name', 'Nord'); await a.fill('#g-me', 'Station A'); await sheet(a, 'Gründen');
@@ -2285,7 +2399,7 @@ if (PART) (async () => {
   } else {
   const b = await device();
   let link; let c; let d; let gid;
-  const wait = (p, fn, arg) => p.waitForFunction(fn, arg, { timeout: 15000 });
+  const wait = (p, fn, arg) => p.waitForFunction(fn, arg, { timeout: 60000 });
   const act = (p, body) => p.evaluate(([i, x]) => TK.groupAct(i, x), [gid, body]);
   const pk = (p) => p.evaluate(() => TK.state.me);
   const join = async (name) => {

@@ -269,17 +269,24 @@
     }),
     // Legt eine Aufgabe an oder ändert sie. make(aktueller Stand oder undefined) → neuer Stand. Lesen und Schreiben sind ein Vorgang:
     // Zwei Tabs oder schnelles Tippen überschreiben sich nicht.
-    async editTask(id, make) {
-      let task = null;
+    // Ein Paar [bisherige, neue] teilt die Aufgabe: Beide werden zusammen gespeichert oder keine (siehe TK.taskHandOver).
+    async editTask(id, make, newId = TK.uuid()) {
+      let task = null; let second = null;
       const known = new Set((await keys('birds')));
       await write([['tasks', 'update', id, (old) => {
-        const n = make(old && TK.cleanTask(old));
-        if (!n) return undefined;
-        task = TK.cleanTask({ ...n, id, updatedAt: later(old) });
-        if (!task) throw new Error('Bitte Titel und Datum angeben.');
-        if (task.birdId && task.birdId !== old?.birdId && !known.has(task.birdId)) throw new Error('Diese Taube gibt es nicht mehr.');
+        const made = make(old && TK.cleanTask(old));
+        if (!made) return undefined;
+        const [n, other] = Array.isArray(made) ? made : [made];
+        const ready = (t, tid) => {
+          const c = TK.cleanTask({ ...t, id: tid, updatedAt: later(old) });
+          if (!c) throw new Error('Bitte Titel und Datum angeben.');
+          if (c.birdId && c.birdId !== old?.birdId && !known.has(c.birdId)) throw new Error('Diese Taube gibt es nicht mehr.');
+          return c;
+        };
+        if (other) second = ready(other, newId);
+        task = ready(n, id);
         return task;
-      }]]);
+      }], ['tasks', 'update', newId, () => second || undefined]]);
       await store.reload();
       return task;
     },
@@ -301,13 +308,17 @@
     }),
     deleteBird: (id) => change(id, (b) => [remove(b)]),
     // Beispiele, an denen selbst etwas geändert oder ergänzt wurde
-    usedDemos: () => S.birds.filter((b) => b.demo && b.updatedAt !== b.createdAt).sort((a, b) => a.nr - b.nr),
+    usedDemos: () => S.birds.filter((b) => b.demo && (b.updatedAt !== b.createdAt || S.tasks.some((t) => t.birdId === b.id))).sort((a, b) => a.nr - b.nr),
     // keep: Beispieltauben, die als eigene, private Einträge bleiben
-    async removeDemo(keep = []) {
+    // shown: Stand, zu dem gefragt wurde { birds: ID → updatedAt, tasks: IDs }. Kam seither etwas dazu, wird nichts gelöscht
+    async removeDemo(keep = [], shown = null) {
       await store.reload();
       const demos = S.birds.filter((b) => b.demo);
+      const newer = () => Object.assign(new Error('Bei den Beispielen wurde gerade noch etwas eingetragen.'), { clash: true });
+      if (shown && demos.some((b) => shown.birds.get(b.id) !== b.updatedAt)) throw newer();
+      const gone = (b) => remove(b).map((op) => (shown && op[1] === 'purge' ? [op[0], op[1], (t) => { if (op[2](t) && !shown.tasks.has(t.id)) throw newer(); return op[2](t); }] : op));
       await write(demos.flatMap((b) => (keep.includes(b.id)
-        ? [['birds', 'put', TK.cleanBird({ ...b, demo: false, privacy: { ...TK.cleanPrivacy(b.privacy), level: 'privat' }, updatedAt: later(b) })]] : remove(b))),
+        ? [['birds', 'put', TK.cleanBird({ ...b, demo: false, privacy: { ...TK.cleanPrivacy(b.privacy), level: 'privat' }, updatedAt: later(b) })]] : gone(b))),
       new Map(demos.map((b) => [b.id, b.updatedAt])));
       await store.reload();
       changed();

@@ -6,6 +6,22 @@ Versionen folgen dem Schema `HAUPT.NEBEN.FEHLER`:
 - **NEBEN** (0.9.0 → 0.10.0): neue oder geänderte Funktionen
 - **HAUPT** (→ 1.0.0): erste Fassung, die im Pflegealltag auf echten Handys erprobt ist; danach nur bei großen Umbrüchen
 
+## 0.13.1 (28.12.2026)
+
+Testfassung (Beta). Behebt zwölf Befunde einer Prüfung von 0.13.0, jeder mit Test.
+
+- **Gaben und Aufgaben abhaken:** Wurde das Mittel oder die Aufgabe inzwischen in einem anderen Tab geändert, zählt das Häkchen nicht mehr ungefragt für den neuen Eintrag. Die App zeigt, was jetzt dort steht, und fragt nach.
+- **Andere Taube für eine Aufgabe:** Erledigtes bleibt bei der bisherigen Taube, für die neue beginnt die Aufgabe neu. Auch Uhrzeit und Notizen von Erledigtem ändern sich nicht mehr nachträglich.
+- **Älteres Backup zusammenführen:** Verschobene Termine aus einem alten Plan kommen nicht mehr zurück.
+- **Zwei offene Fenster:** Aufgaben und Einstellungen der Übersicht speichern nur, was dort geändert wurde. Bei Widersprüchen fragt die App nach.
+- **Beispiele entfernen:** Eigene Aufgaben an Beispieltauben werden genannt und nicht mehr still mitgelöscht.
+- **Serie beenden** hinterlässt keinen überfälligen Termin mehr. Wieder geöffnete Termine bleiben erreichbar, bis sie geklärt sind.
+- **Wiegen über Mitternacht:** Das Fenster zeigt den Zeitpunkt und fragt nach dem Tag, wenn beim Speichern ein neuer begonnen hat.
+- Hinweise auf fehlende Einträge erscheinen auch, wenn die Übersicht offen bleibt.
+- Backups mit mehr als 20.000 Aufgaben kommen vollständig zurück.
+- Vorab Erledigtes zählt nur an dem Tag, an dem es erledigt wurde.
+- Aufgaben lassen sich auch ohne Tauben und bei ausgeblendetem „Heute“ anlegen.
+
 ## 0.13.0 (28.12.2026)
 
 Testfassung (Beta). Vor dem Ausprobieren bitte ein Backup sichern: Sind die Daten einmal mit 0.13.0 geöffnet, lassen sie sich mit 0.12 nicht mehr öffnen.

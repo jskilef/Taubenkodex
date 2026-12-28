@@ -61,11 +61,11 @@ Die Übersicht speichert nichts doppelt. Gaben, Gewichte und Impfungen liest sie
 
 | Ort | Inhalt |
 |---|---|
-| Bereich `tasks` | Aufgaben: `title`, `birdId`, `date`, `time`, `notes`, `important`, Wiederholung (`unit` = `tag`, `woche`, `monat` oder leer, `every`, `until`), `since` (ab wann der jetzige Plan gilt) und `log` |
+| Bereich `tasks` | Aufgaben: `title`, `birdId`, `date`, `time`, `notes`, `important`, Wiederholung (`unit` = `tag`, `woche`, `monat` oder leer, `every`, `until`), `since` (ab wann der jetzige Plan gilt), `planAt` (wann Beginn oder Abstand zuletzt geändert wurden) und `log` |
 | `bird.weigh` | Wiege-Erinnerung: `every` (Tage), `from`, `skip` (ausgelassener Tag), `laterOn`/`laterTo` (verschoben am/auf), sonst `null` |
 | `settings.dash` | Einstellungen der Übersicht und ausgeblendete Hinweise |
 
-`log` hält je Termin fest, was geschehen ist, unter dem ursprünglich geplanten Tag: `s` (`erledigt`, `ausgelassen`, `weg` oder leer), `on` (Tag der Erledigung), `to` (verschoben auf), `edit` (Abweichungen nur für diesen Termin), `at` (Zeitpunkt der Änderung). Deshalb bleibt der Verlauf, wenn sich der Plan ändert. Gerechnet wird mit Kalendertagen, nicht mit Stunden: Zeitumstellung und Schaltjahre verschieben nichts, monatlich am 31. heißt in kürzeren Monaten am letzten Tag.
+`log` hält je Termin fest, was geschehen ist, unter dem ursprünglich geplanten Tag: `s` (`erledigt`, `ausgelassen`, `weg` oder leer), `on` (Tag der Erledigung), `to` (verschoben auf), `edit` (Abweichungen nur für diesen Termin), `was` (Angaben beim Abhaken, falls die Serie seither geändert wurde), `re` (ausdrücklich wieder geöffnet), `at` (Zeitpunkt der Änderung). Deshalb bleibt der Verlauf, wenn sich der Plan ändert. Übernimmt eine andere Taube eine Aufgabe mit Verlauf, entsteht eine neue Aufgabe: Erledigtes bleibt bei der bisherigen Taube. Gerechnet wird mit Kalendertagen, nicht mit Stunden: Zeitumstellung und Schaltjahre verschieben nichts, monatlich am 31. heißt in kürzeren Monaten am letzten Tag.
 
 **Umstieg:** Beim ersten Öffnen mit 0.13.0 wird die Datenbank von Version 3 auf 4 gehoben. Dabei kommt nur der leere Bereich `tasks` dazu, vorhandene Einträge werden nicht umgeschrieben. Fehlt `weigh` oder `dash`, gelten die Vorgaben. Zurück zu 0.12 geht es im selben Browser danach nicht mehr.
 
@@ -109,7 +109,7 @@ Download oder Teilen-Menü, eine Datei mit allen Daten samt Fotos, auf Wunsch mi
 
 Aufbau: erste Zeile die Daten, danach je Zeile ein Foto, jede Zeile für sich JSON. Dateien bis 0.9.0 (alles in einer Zeile) liest die App weiter.
 
-Seit 0.13.0 gilt Format 3, mit Aufgaben, Wiege-Erinnerungen und Einstellungen der Übersicht. Ältere Apps lehnen es ab, statt etwas davon still wegzulassen. Backups in Format 1 und 2 lassen sich weiter einspielen: Beim Zusammenführen bleiben die Aufgaben auf dem Gerät, beim Ersetzen verschwinden sie wie alles andere. Beim Zusammenführen zweier Stände derselben Aufgabe zählt je Termin die spätere Änderung. Einstellungen kommen nur beim Ersetzen mit.
+Seit 0.13.0 gilt Format 3, mit Aufgaben, Wiege-Erinnerungen und Einstellungen der Übersicht. Ältere Apps lehnen es ab, statt etwas davon still wegzulassen. Backups in Format 1 und 2 lassen sich weiter einspielen: Beim Zusammenführen bleiben die Aufgaben auf dem Gerät, beim Ersetzen verschwinden sie wie alles andere. Beim Zusammenführen zweier Stände derselben Aufgabe zählt je Termin die spätere Änderung. Verschobenes aus einem Stand mit älterem Plan bleibt dabei weg. Einstellungen kommen nur beim Ersetzen mit.
 
 ### Zurückgestellt: automatisches Backup
 
@@ -150,7 +150,7 @@ npm exec --prefix tests playwright install chromium      # einmalig
 node tests/e2e.js
 ```
 
-Sieben Teile laufen gleichzeitig (`allein`, `heute`, `schutz`, `cloud`, `zahlen`, `stoerung`, `gruppen`), einzeln per Argument. Die Version von [Playwright](https://playwright.dev/) steht fest in `tests/package.json`. Auf GitHub laufen die Tests bei jedem Push und Pull Request (`.github/workflows/test.yml`), dort wird auch geprüft, ob eine geänderte App eine neue Versionsnummer hat.
+Sieben Teile laufen gleichzeitig (`allein`, `heute`, `schutz`, `cloud`, `zahlen`, `stoerung`, `gruppen`), einzeln per Argument. Die Version von [Playwright](https://playwright.dev/) steht fest in `tests/package.json`. Auf GitHub laufen die Tests bei jedem Push auf `main` und `beta` und bei jedem Pull Request (`.github/workflows/test.yml`), dort wird auch geprüft, ob eine geänderte App eine neue Versionsnummer hat.
 
 ## Version
 

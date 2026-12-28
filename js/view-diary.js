@@ -71,12 +71,14 @@
   // Auswahl als Chips; „Keine Angabe“ macht eine Wahl wieder rückgängig
   const pick = (title, name, set, val) => h`<fieldset><legend>${title}</legend><div class="chips">${[...Object.entries(set), ['', 'Keine Angabe']].map(([k, l]) => h`<label class="chip"><input type="radio" name="${name}" value="${k}" ${checked(val === k)}>${l}</label>`)}</div></fieldset>`;
   const { now } = TK;
+  const when = (at) => `${day(at) === TK.today() ? 'heute, ' : ''}${TK.fmt(day(at))}, ${at.slice(11, 16)} Uhr`;
   // quick: von der Startseite aus nur das Gewicht, alles andere zum Ausklappen
   const entrySheet = async (bird, old, quick = false) => {
     const e = old || { at: now(), weight: null, feeding: '', food: '', droppings: [], condition: '', note: '' };
     const last = bird.diary.filter((x) => x.weight != null && x !== old).at(-1);
     const foods = [...new Set(S.birds.flatMap((b) => b.diary.map((x) => x.food)).filter(Boolean))].slice(-30);
     let remove = false;
+    let chosen = !!old; // Zeitpunkt selbst gewählt? Dann gilt er, auch über Mitternacht
     const save = async (list, text) => {
       // Frisch lesen: Während das Fenster offen war, kann sich die Taube geändert haben
       const b = await TK.store.fresh(bird.id);
@@ -86,7 +88,7 @@
     await TK.sheet({
       title: quick ? `${TK.birdName(bird)} wiegen` : old ? 'Eintrag bearbeiten' : 'Tagebuch: neuer Eintrag', submit: 'Speichern',
       body: h`<label class="field">Gewicht in Gramm<input id="d-weight" name="weight" inputmode="decimal" autocomplete="off" maxlength="10" value="${e.weight == null ? '' : TK.num(e.weight, 1).replace(/\./g, '')}" placeholder="${last ? `zuletzt ${TK.num(last.weight, 1)}` : 'z. B. 285'}"></label>
-        ${quick && h`<p class="hint">${last ? `Zuletzt ${grams(last.weight)} am ${TK.fmt(day(last.at))}` : 'Noch kein Gewicht eingetragen'}</p>`}
+        ${quick && h`<p class="hint">${last ? `Zuletzt ${grams(last.weight)} am ${TK.fmt(day(last.at))}` : 'Noch kein Gewicht eingetragen'}. Gespeichert wird für <b id="d-when">${when(e.at)}</b>.</p>`}
         ${quick ? raw('<details><summary>Weitere Angaben</summary><div class="more">') : ''}
         ${pick('Fütterung', 'feeding', TK.FEEDING, e.feeding)}
         <label class="field">Was und wie viel<input id="d-food" name="food" maxlength="200" autocomplete="off" value="${e.food}" list="d-foods" placeholder="z. B. 15 ml Aufzuchtbrei"></label><datalist id="d-foods">${foods.map((x) => h`<option value="${x}">`)}</datalist>
@@ -97,6 +99,7 @@
         ${old && h`<button type="button" class="btn quiet danger-text" id="d-del">${icon('trash')}Eintrag löschen</button>`}`,
       onOpen: (d) => {
         if (quick) $('#d-weight', d).focus();
+        $('#d-at', d).addEventListener('input', (x) => { chosen = true; if (quick && x.target.value) $('#d-when', d).textContent = when(x.target.value); });
         $('#d-del', d)?.addEventListener('click', () => { remove = true; $('form', d).requestSubmit(); });
       },
       onSubmit: async (fd) => {
@@ -108,6 +111,13 @@
         if (!n) return 'Bitte Datum und Uhrzeit angeben.';
         if (n.at > now()) return 'Der Zeitpunkt liegt in der Zukunft.';
         if (n.weight == null && !n.feeding && !n.food && !n.droppings.length && !n.condition && !n.note) return 'Bitte mindestens eine Angabe machen.';
+        // Vor Mitternacht geöffnet, danach gespeichert: Welcher Tag gemeint ist, weiß nur, wer gewogen hat
+        if (!chosen && day(n.at) !== TK.today()) {
+          const at = now();
+          const pick = await TK.choose({ title: 'Ein neuer Tag hat begonnen', body: h`<p>Für wann soll der Eintrag gelten?</p>`, options: [['new', when(at), 'calendar'], ['old', when(n.at), 'calendar']] });
+          if (!pick) return 'Noch nicht gespeichert. Bitte den Tag wählen.';
+          if (pick === 'new') n.at = at;
+        }
         await save((l) => [...l.filter((x) => x.id !== n.id), n], old ? 'Eintrag gespeichert' : 'Ins Tagebuch eingetragen');
       },
     });

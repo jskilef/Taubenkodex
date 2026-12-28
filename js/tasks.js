@@ -1,7 +1,8 @@
 // Eigene Aufgaben: Datenmodell, Wiederholungen und Termine (ohne DOM, ohne Speicher).
 // Gespeichert wird nur die Regel und was mit einzelnen Terminen geschehen ist. Die Termine selbst werden immer ausgerechnet.
 //   log[Termin] = { s: '' offen | 'erledigt' | 'ausgelassen' | 'weg', on: Kalendertag der Erledigung, to: verschoben auf,
-//                   edit: Abweichungen nur für diesen Termin, at: Zeitpunkt der letzten Änderung }
+//                   edit: Abweichungen nur für diesen Termin, was: Angaben beim Abhaken, falls die Serie seither geändert wurde,
+//                   re: ausdrücklich wieder geöffnet, at: Zeitpunkt der letzten Änderung }
 // Schlüssel ist immer der ursprünglich geplante Tag. So bleibt der Verlauf richtig, wenn sich der Plan ändert.
 {
   const { str } = TK;
@@ -29,7 +30,8 @@
     return Object.fromEntries(rows.sort((a, b) => a[0].localeCompare(b[0])).slice(-MAX_LOG).map(([k, v]) => {
       const s = STATES.includes(v.s) ? v.s : '';
       const edit = cleanEdit(v.edit);
-      return [k, { s, on: s === 'erledigt' ? date(v.on) || k : '', to: date(v.to), ...(edit && { edit }), at: stamp(v.at) }];
+      const was = s ? cleanEdit(v.was) : null;
+      return [k, { s, on: s === 'erledigt' ? date(v.on) || k : '', to: date(v.to), ...(edit && { edit }), ...(was && { was }), ...(!s && v.re === true && { re: true }), at: stamp(v.at) }];
     }));
   };
   // Einziger Weg, auf dem Aufgaben in die App kommen. Ohne Titel oder Datum: null
@@ -46,6 +48,7 @@
       unit, every: unit ? (every >= 1 && every <= 365 ? every : 1) : 0,
       until: unit ? until : '',
       since: unit ? date(t.since) : '', // ab hier gilt der aktuelle Plan; davor zählt nur, was wirklich geschehen ist
+      planAt: stamp(t.planAt), // wann Beginn oder Abstand zuletzt geändert wurden: Verschobenes gehört immer zu einem bestimmten Plan
       log: cleanLog(t.log),
       createdAt: stamp(t.createdAt) || Date.now(), updatedAt: stamp(t.updatedAt) || Date.now(),
     };
@@ -78,7 +81,7 @@
     const p = n < 0 ? '' : nth(t, n);
     return p >= start(t) ? p : '';
   };
-  const planned = (t, key) => lastPlan(t, key) === key;
+  const planned = (t, key) => lastPlan(t, key) === key || t.log[key]?.re === true; // wieder Geöffnetes bleibt erreichbar, bis es geklärt ist
   const plan = (t, from, to) => {
     const a = from > start(t) ? from : start(t);
     const b = t.until && t.until < to ? t.until : to;
@@ -96,7 +99,7 @@
 
   const occurrence = (t, key) => {
     const l = t.log[key];
-    const e = l?.edit || {};
+    const e = { ...(l?.s && l.was), ...l?.edit };
     return {
       task: t, key, date: l?.to || key, moved: !!l?.to && l.to !== key, state: l?.s || '', on: l?.on || '',
       title: e.title || t.title, time: e.time ?? t.time, notes: e.notes ?? t.notes, important: e.important ?? t.important,
@@ -116,12 +119,12 @@
   };
   TK.taskOccurrence = (t, key) => (t && (t.log[key]?.s || planned(t, key)) ? occurrence(t, key) : null);
   // Offen und vor day fällig. Bei Serien höchstens der letzte Termin, und nur bis der nächste an der Reihe ist:
-  // Eine Fütterung von gestern lässt sich nicht nachholen. Ausdrücklich Verschobenes bleibt stehen.
+  // Eine Fütterung von gestern lässt sich nicht nachholen. Ausdrücklich Verschobenes und wieder Geöffnetes bleibt stehen.
   TK.overdueOccurrences = (t, day) => {
     const out = [];
     const p = lastPlan(t, day);
     if (p && p < day && !t.log[p]?.s && !t.log[p]?.to) out.push(occurrence(t, p));
-    for (const [k, l] of Object.entries(t.log)) if (!l.s && l.to && l.to < day && planned(t, k)) out.push(occurrence(t, k));
+    for (const [k, l] of Object.entries(t.log)) if (!l.s && (l.to || (l.re && k !== p)) && (l.to || k) < day && planned(t, k)) out.push(occurrence(t, k));
     return out.sort(byTime);
   };
   // Nächster offener Termin nach day. Gesucht wird so weit, wie einzeln Erledigtes und Verschobenes reichen kann.
@@ -151,9 +154,20 @@
     return t.until ? `${text} bis ${TK.fmt(t.until)}` : text;
   };
 
+  // Woran man erkennt, ob ein Termin noch der ist, der angezeigt wurde
+  TK.taskMark = (t, key) => {
+    const o = TK.taskOccurrence(t, key);
+    return o && o.state !== 'weg' ? TK.mark([o.title, t.birdId, o.date, o.time, o.notes]) : '';
+  };
+
   // --- Änderungen: jeweils alter Stand hinein, neuer heraus. Laufen in der Datenbank in einem Vorgang (store.editTask). ---
   const setLog = (t, key, patch) => ({ ...t, log: { ...t.log, [key]: { s: '', on: '', to: '', ...t.log[key], ...patch, at: Math.max(Date.now(), (t.log[key]?.at || 0) + 1) } } });
-  TK.taskSetState = (t, key, s, day) => setLog(t, key, { s, on: s === 'erledigt' ? day : '' });
+  TK.taskSetState = (t, key, s, day) => {
+    const n = setLog(t, key, { s, on: s === 'erledigt' ? day : '' });
+    const l = n.log[key];
+    if (!s) { delete l.was; if (t.log[key]?.s && (l.to || key) < day) l.re = true; } else delete l.re;
+    return n;
+  };
   TK.taskMove = (t, key, to) => setLog(t, key, { s: '', on: '', to: to === key ? '' : to });
   // Nur dieser Termin: gespeichert wird, was von der Serie abweicht
   TK.taskEditOne = (t, key, v) => {
@@ -163,7 +177,9 @@
     if (!Object.keys(edit).length) delete n.log[key].edit;
     return n;
   };
-  // Ganze Serie (oder einmalige Aufgabe). Ändert sich der Plan, gilt der neue ab heute; was erledigt ist, bleibt samt damaligem Titel.
+  // Ganze Serie (oder einmalige Aufgabe). Ändert sich der Plan, gilt der neue ab heute; was erledigt ist, bleibt samt damaligen Angaben.
+  const DETAILS = ['title', 'time', 'notes', 'important'];
+  const done = (l) => l.s === 'erledigt' || l.s === 'ausgelassen';
   TK.taskEditAll = (t, v, key, today) => {
     if (!t.unit && !v.unit) {
       const { date: d, ...rest } = v;
@@ -172,22 +188,41 @@
       return d === (t.log[t.date]?.to || t.date) ? n : TK.taskMove(n, t.date, d);
     }
     const replan = ['date', 'unit', 'every'].some((k) => v[k] !== t[k]);
-    const log = Object.fromEntries(Object.entries(t.log).filter(([, l]) => l.s || !replan)
-      .map(([k, l]) => [k, l.s && v.title !== t.title && !l.edit?.title ? { ...l, edit: { ...l.edit, title: t.title } } : l]));
-    return { ...t, ...v, log, since: v.unit && replan ? today : t.since };
+    const now = Date.now();
+    const before = Object.fromEntries(DETAILS.filter((k) => v[k] !== undefined && v[k] !== t[k]).map((k) => [k, t[k]]));
+    // Offenes aus dem alten Plan wird mit Zeitstempel zurückgesetzt, nicht gelöscht: Sonst brächte ein älteres Backup es zurück
+    const log = Object.fromEntries(Object.entries(t.log).map(([k, l]) => [k, l.s ? { ...l, was: { ...before, ...l.was } }
+      : replan ? { s: '', on: '', to: '', at: Math.max(now, l.at + 1) } : l]));
+    return { ...t, ...v, log, since: v.unit && replan ? today : t.since, planAt: replan ? Math.max(now, (t.planAt || 0) + 1) : t.planAt };
+  };
+  // Eine andere Taube übernimmt: Was für die bisherige erledigt oder ausgelassen ist, bleibt bei ihr und zählt nie für die neue.
+  // Rückgabe: [bisherige Aufgabe, neue Aufgabe], oder null, wenn es noch keinen Verlauf gibt und die Aufgabe einfach umziehen kann.
+  TK.taskHandOver = (t, v, key, today, id) => {
+    if (v.birdId === t.birdId || !Object.values(t.log).some(done)) return null;
+    const n = TK.taskEditAll({ ...t, birdId: v.birdId }, v, key, today);
+    const replan = n.planAt !== t.planAt;
+    const late = replan ? '' : TK.overdueOccurrences(t, today).map((o) => o.key).sort()[0] || '';
+    const log = {};
+    for (const [k, { was: _, ...l }] of Object.entries(n.log)) {
+      if (done(l)) { if (late && k >= late && k < today) log[k] = { ...l, s: 'weg', on: '' }; } else if (l.s ? k >= today : !replan) log[k] = l;
+    }
+    const next = { ...n, id, log, since: n.unit ? late || today : '', planAt: 0, createdAt: Date.now() };
+    return [t.unit ? TK.taskEnd(t, today) : t, next];
   };
   // Beendet eine Serie vor day. Was noch offen war, wird nicht als überfällig nachgetragen.
   TK.taskEnd = (t, day) => {
     let n = { ...t, until: TK.addDays(day, -1) };
-    for (const o of TK.overdueOccurrences(t, day)) n = setLog(n, o.key, { s: 'weg' });
-    for (const [k, l] of Object.entries(t.log)) if (!l.s && l.to) n = setLog(n, k, { s: 'weg' });
+    for (const [k, l] of Object.entries(t.log)) if (!l.s && (l.to || l.re)) n = setLog(n, k, { s: 'weg' });
+    for (const o of TK.overdueOccurrences(n, day)) n = setLog(n, o.key, { s: 'weg' }); // nach dem Kürzen: Jetzt ist der letzte Termin ein anderer
     return n;
   };
   // Zwei Stände derselben Aufgabe: Die Angaben kommen vom neueren, je Termin zählt die spätere Änderung. Kein Häkchen geht verloren.
+  // Verschobenes und Geändertes aus dem älteren Stand zählt nur, wenn beide denselben Plan haben.
   TK.mergeTask = (a, b) => {
     if (!a || !b) return a || b;
     const [older, newer] = a.updatedAt > b.updatedAt ? [b, a] : [a, b];
-    const log = { ...older.log };
+    const same = (older.planAt || 0) === (newer.planAt || 0);
+    const log = Object.fromEntries(Object.entries(older.log).filter(([, l]) => l.s || same));
     for (const [k, l] of Object.entries(newer.log)) if (!log[k] || l.at >= log[k].at) log[k] = l;
     return TK.cleanTask({ ...newer, log });
   };

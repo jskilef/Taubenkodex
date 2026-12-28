@@ -27,26 +27,46 @@
     const late = !o.state && o.date < today ? TK.days(o.date, today) : 0;
     const info = [
       (dated || late > 0) && TK.dayTitle(o.date, today), o.time && `${o.time} Uhr`, !hideBird && bird && TK.birdName(bird), TK.repeatText(o.task),
+      o.state === 'erledigt' && o.on < o.date && `bereits am ${TK.fmt(o.on)} erledigt`,
     ].filter(Boolean).join(' · ');
     const done = o.state === 'erledigt';
     return h`<li class="dash-item ${o.state && 'done'}">
       <button type="button" class="dash-main" data-act="task-menu" data-task="${o.task.id}" data-occ="${o.key}">
         <span class="dash-title"><b>${o.title}</b>${o.important && h` <span class="flag">${icon('alert')}Wichtig</span>`}${late > 0 && h` <span class="flag late">überfällig</span>`}${o.state === 'ausgelassen' && h` <span class="flag">ausgelassen</span>`}</span>
         ${info && h`<small>${info}</small>`}${o.notes && h`<small class="dash-note">${o.notes}</small>`}</button>
-      <button type="button" class="done-btn ${done && 'on'}" data-act="task-done" data-task="${o.task.id}" data-occ="${o.key}" data-to="${done ? '' : 'erledigt'}" aria-pressed="${done ? 'true' : 'false'}" aria-label="${o.title}${bird ? `, ${TK.birdName(bird)}` : ''}: erledigt">${icon('check')}</button></li>`;
+      <button type="button" class="done-btn ${done && 'on'}" data-act="task-done" data-task="${o.task.id}" data-occ="${o.key}" data-to="${done ? '' : 'erledigt'}" data-mark="${TK.taskMark(o.task, o.key)}" aria-pressed="${done ? 'true' : 'false'}" aria-label="${o.title}${bird ? `, ${TK.birdName(bird)}` : ''}: erledigt">${icon('check')}</button></li>`;
   };
 
   // --- Formular ---
   // t: vorhandene Aufgabe · key: gewählter Termin · one: nur diesen Termin ändern · preset: Vorgaben für eine neue
+  const LABEL = { title: 'Titel', birdId: 'Taube', date: 'Datum', time: 'Uhrzeit', notes: 'Notizen', important: 'Wichtig', plan: 'Wiederholung', until: 'Ende' };
+  // Was das Formular von einer Aufgabe zeigt. null: Den Termin gibt es nicht mehr
+  const values = (t, key, one) => {
+    const o = TK.taskOccurrence(t, key);
+    if (one && !o) return null;
+    const { title, date, time, notes, important } = (one || !t.unit) && o ? o : t;
+    return { title, date, time, notes, important, ...(!one && { birdId: t.birdId, plan: [t.unit, t.every], until: t.until }) };
+  };
+  const read = (fd, one) => {
+    const p = fd.get('plan');
+    const every = p === 'eigen' ? Number(fd.get('every').trim() || NaN) : 1;
+    return {
+      title: TK.str(fd.get('title'), 120), date: fd.get('date'), time: fd.get('time'), notes: TK.str(fd.get('notes'), 1000), important: fd.has('important'),
+      ...(!one && { birdId: fd.get('birdId'), plan: p ? [p === 'eigen' ? fd.get('unit') : p, every] : ['', 0], until: p ? fd.get('until') : '' }),
+    };
+  };
   const taskSheet = async ({ t = null, key = '', one = false, preset = {} } = {}) => {
     const today = TK.today();
-    const o = t && TK.taskOccurrence(t, key);
-    const v = t ? { ...t, ...((one || !t.unit) && o && { title: o.title, time: o.time, notes: o.notes, important: o.important, date: o.date }) }
+    const start = t && values(t, key, one);
+    if (t && !start) { TK.render(); return; }
+    let first = null; // Eingaben beim Öffnen
+    const v = t ? { ...t, ...start }
       : { title: '', birdId: '', date: today, time: '', notes: '', important: false, unit: '', every: 1, until: '', ...preset };
     const birds = S.birds.filter((b) => TK.isHere(b) || b.id === v.birdId).sort((a, b) => TK.birdName(a).localeCompare(TK.birdName(b), 'de'));
     const ideas = [...new Set([...S.tasks.map((x) => x.title).reverse(), ...TK.TASK_IDEAS])].slice(0, 40);
     const plan = !v.unit ? '' : v.every === 1 ? v.unit : 'eigen';
     const id = t?.id || TK.uuid(); // eine Kennung je Fenster: Doppeltes Tippen legt nichts doppelt an
+    const nextId = TK.uuid(); // falls eine andere Taube die Aufgabe übernimmt
     await TK.sheet({
       title: !t ? 'Neue Aufgabe' : one ? 'Nur diesen Termin ändern' : t.unit ? 'Ganze Serie ändern' : 'Aufgabe bearbeiten', submit: 'Speichern',
       body: h`<label class="field">Was ist zu tun?<input id="t-title" name="title" value="${v.title}" maxlength="120" autocomplete="off" list="t-ideas"></label><datalist id="t-ideas">${ideas.map((x) => h`<option value="${x}">`)}</datalist>
@@ -59,42 +79,81 @@
         <label class="field" id="t-end" ${!plan && raw('hidden')}>Endet am (optional)<input type="date" id="t-until" name="until" value="${v.until}"></label>`}
         <label class="switch">Wichtig<input type="checkbox" name="important" ${checked(v.important)}></label>
         <label class="field">Notizen (optional)<textarea id="t-notes" name="notes" rows="2" maxlength="1000">${v.notes}</textarea></label>
+        ${t && !one && TK.taskHistory(t).length > 0 && h`<p class="hint" id="t-over" hidden>Für die neue Auswahl beginnt die Aufgabe neu. Was schon erledigt oder ausgelassen ist, bleibt, wo es war.</p>`}
         ${t?.unit && !one && h`<p class="hint">Ändern sich Beginn oder Abstand, gilt der neue Plan ab heute. Was schon erledigt ist, bleibt im Verlauf.</p>`}`,
       onOpen: (d) => {
+        first = read(new FormData($('form', d)), one);
+        $('#t-bird', d)?.addEventListener('change', (e) => { const x = $('#t-over', d); if (x) x.hidden = e.target.value === t.birdId; });
         if (!t) $('#t-title', d).focus();
         d.addEventListener('click', (e) => { const b = e.target.closest('[data-idea]'); if (b) { $('#t-title', d).value = b.dataset.idea; } });
         $('#t-plan', d)?.addEventListener('change', (e) => { $('#t-own', d).hidden = e.target.value !== 'eigen'; $('#t-end', d).hidden = !e.target.value; });
       },
       onSubmit: async (fd) => {
-        const n = { title: TK.str(fd.get('title'), 120), date: fd.get('date'), time: fd.get('time'), notes: TK.str(fd.get('notes'), 1000), important: fd.has('important') };
+        const n = read(fd, one);
         if (!n.title) return 'Bitte angeben, was zu tun ist.';
         if (!TK.isDate(n.date)) return 'Bitte ein gültiges Datum angeben.';
         if (!one) {
-          const p = fd.get('plan');
-          const every = p === 'eigen' ? Number(fd.get('every').trim() || NaN) : 1;
-          if (p && !(Number.isInteger(every) && every >= 1 && every <= 365)) return 'Bitte beim Abstand eine Zahl von 1 bis 365 angeben.';
-          Object.assign(n, { birdId: fd.get('birdId'), unit: p === 'eigen' ? fd.get('unit') : p, every: p ? every : 0, until: p ? fd.get('until') : '' });
+          const [unit, every] = n.plan;
+          if (unit && !(Number.isInteger(every) && every >= 1 && every <= 365)) return 'Bitte beim Abstand eine Zahl von 1 bis 365 angeben.';
           if (n.until && !TK.isDate(n.until)) return 'Bitte ein gültiges Enddatum angeben.';
           if (n.until && n.until < n.date) return 'Das Ende liegt vor dem Beginn.';
         }
-        await TK.store.editTask(id, (cur) => {
-          if (!t) return cur || { ...n, since: n.unit && n.date < TK.today() ? TK.today() : '' }; // ein Beginn in der Vergangenheit bestimmt nur den Rhythmus
-          if (!cur) throw new Error('Diese Aufgabe gibt es nicht mehr.');
-          return one ? TK.taskEditOne(cur, key, n) : TK.taskEditAll(cur, n, key, TK.today());
-        });
-        TK.toast(t ? 'Aufgabe gespeichert' : 'Aufgabe eingetragen'); TK.refresh();
+        const flat = ({ plan: p, ...x }) => (p ? { ...x, unit: p[0], every: p[1] } : x);
+        if (!t) {
+          const w = flat(n);
+          await TK.store.editTask(id, (cur) => cur || { ...w, since: w.unit && w.date < TK.today() ? TK.today() : '' }); // ein Beginn in der Vergangenheit bestimmt nur den Rhythmus
+          TK.toast('Aufgabe eingetragen'); TK.refresh(); return;
+        }
+        let split = false;
+        for (let base = start; ;) {
+          let both = null; let seen = null;
+          await TK.store.editTask(id, (cur) => {
+            both = null; split = false;
+            if (!cur) throw new Error('Diese Aufgabe gibt es nicht mehr.');
+            seen = values(cur, key, one);
+            if (!seen) throw new Error('Diesen Termin gibt es nicht mehr.');
+            const m = TK.mergeForm({ first, now: n, base, cur: seen });
+            if (m.both.length) { both = m.both; return null; }
+            if (!m.changed.length) return null;
+            const w = flat(m.next);
+            if (w.until && w.until < w.date) throw new Error('Das Ende liegt vor dem Beginn.');
+            if (one) return TK.taskEditOne(cur, key, w);
+            const pair = TK.taskHandOver(cur, w, key, TK.today(), nextId);
+            split = !!pair;
+            return pair || TK.taskEditAll(cur, w, key, TK.today());
+          }, nextId);
+          if (!both) break;
+          if (!await TK.askBoth(both.map((k) => LABEL[k]))) return 'Noch nicht gespeichert.';
+          base = seen;
+        }
+        TK.toast(split ? 'Neu begonnen, Erledigtes bleibt bei der bisherigen Aufgabe' : 'Aufgabe gespeichert'); TK.refresh();
       },
     });
   };
 
   // --- Aktionen ---
-  // Wendet eine Änderung auf den aktuellen Stand an, auch wenn ein anderer Tab schneller war
-  const edit = async (id, make, text, el) => {
-    await TK.store.editTask(id, (cur) => { if (!cur) throw new Error('Diese Aufgabe gibt es nicht mehr.'); return make(cur); });
+  // Wendet eine Änderung auf den aktuellen Stand an, auch wenn ein anderer Tab schneller war.
+  // key, mark: Termin und sein Kennzeichen, wie er angezeigt wurde. Steht dort inzwischen etwas anderes, wird erst nachgefragt.
+  const edit = async (id, make, text, { el, key, mark } = {}) => {
+    for (let seen = mark; ;) {
+      let now = null;
+      await TK.store.editTask(id, (cur) => {
+        now = null;
+        if (!cur) throw new Error('Diese Aufgabe gibt es nicht mehr.');
+        if (key && TK.taskMark(cur, key) !== seen) { now = cur; return null; }
+        return make(cur);
+      });
+      if (!now) break;
+      await TK.refresh();
+      seen = TK.taskMark(now, key);
+      if (!seen) { TK.toast('Diesen Termin gibt es nicht mehr. Es wurde nichts geändert.', true); return; }
+      const o = TK.taskOccurrence(now, key); const bird = birdsById().get(now.birdId);
+      if (!await TK.confirm('Die Aufgabe wurde inzwischen geändert', `Hier steht jetzt: ${[`„${o.title}“`, bird && TK.birdName(bird), TK.fmt(o.date), o.time && `${o.time} Uhr`, o.notes].filter(Boolean).join(', ')}. Trotzdem fortfahren?`, 'Fortfahren', false)) return;
+    }
     if (text) TK.toast(text);
     await TK.refresh(el);
   };
-  const removeTask = async (t, key) => {
+  const removeTask = async (t, key, at) => {
     const today = TK.today();
     if (!t.unit) {
       if (!await TK.confirm(`„${t.title}“ löschen?`, 'Die Aufgabe verschwindet samt Verlauf.')) return;
@@ -104,7 +163,7 @@
         options: [key && ['one', `Nur den Termin am ${TK.fmt(TK.taskOccurrence(t, key)?.date || key)}`, 'calendar'], ['end', 'Serie ab heute beenden, Verlauf behalten', 'skip'], ['all', 'Ganze Serie samt Verlauf löschen', 'trash', true]],
       });
       if (!how) return;
-      if (how === 'one') return edit(t.id, (cur) => TK.taskSetState(cur, key, 'weg'), 'Termin gelöscht');
+      if (how === 'one') return edit(t.id, (cur) => TK.taskSetState(cur, key, 'weg'), 'Termin gelöscht', at);
       if (how === 'end') return edit(t.id, (cur) => TK.taskEnd(cur, today), 'Serie beendet');
     }
     await TK.store.deleteTask(t.id);
@@ -137,22 +196,23 @@
       ],
     });
     const { id } = t;
-    if (pick === 'done') return edit(id, (cur) => TK.taskSetState(cur, key, 'erledigt', TK.today()), 'Erledigt');
-    if (pick === 'open') return edit(id, (cur) => TK.taskSetState(cur, key, ''), 'Wieder offen');
-    if (pick === 'skip') return edit(id, (cur) => TK.taskSetState(cur, key, 'ausgelassen'), 'Ausgelassen, zählt nicht als erledigt');
-    if (pick === 'move') { const to = await TK.pickDay(`„${o.title}“ verschieben`); return to && edit(id, (cur) => TK.taskMove(cur, key, to), `Verschoben auf ${TK.fmt(to)}`); }
+    const at = { key, mark: TK.taskMark(t, key) };
+    if (pick === 'done') return edit(id, (cur) => TK.taskSetState(cur, key, 'erledigt', TK.today()), 'Erledigt', at);
+    if (pick === 'open') return edit(id, (cur) => TK.taskSetState(cur, key, '', TK.today()), 'Wieder offen', at);
+    if (pick === 'skip') return edit(id, (cur) => TK.taskSetState(cur, key, 'ausgelassen'), 'Ausgelassen, zählt nicht als erledigt', at);
+    if (pick === 'move') { const to = await TK.pickDay(`„${o.title}“ verschieben`); return to && edit(id, (cur) => TK.taskMove(cur, key, to), `Verschoben auf ${TK.fmt(to)}`, at); }
     if (pick === 'one') return taskSheet({ t, key, one: true });
     if (pick === 'all') return taskSheet({ t, key: t.unit ? key : t.date });
     if (pick === 'ics') return taskIcs(t, o, bird);
     if (pick === 'bird') return TK.go(`taube-${bird.id}`);
-    if (pick === 'del') return removeTask(t, open ? key : '');
+    if (pick === 'del') return removeTask(t, open ? key : '', at);
   };
   const taskOf = (el) => { const t = S.tasks.find((x) => x.id === el.dataset.task); if (!t) TK.render(); return t; };
   Object.assign(TK.actions, {
     'task-add': (el) => taskSheet({ preset: { birdId: el.dataset.bird || '' } }),
     'task-menu': (el) => { const t = taskOf(el); if (t) return taskMenu(t, el.dataset.occ); },
     // Es gilt, was man sieht: Der Knopf nennt den gewünschten Zustand und den Termin, zweimal tippen ändert nichts doppelt
-    'task-done': (el) => { const { task, occ, to } = el.dataset; if (TK.isDate(occ)) return edit(task, (cur) => TK.taskSetState(cur, occ, to === 'erledigt' ? 'erledigt' : '', TK.today()), '', el); },
+    'task-done': (el) => { const { task, occ, to, mark } = el.dataset; if (TK.isDate(occ)) return edit(task, (cur) => TK.taskSetState(cur, occ, to === 'erledigt' ? 'erledigt' : '', TK.today()), '', { el, key: occ, mark }); },
   });
 
   // --- Im Steckbrief: was für diese Taube ansteht ---

@@ -271,7 +271,7 @@
     o.tasksChanged = 0;
     const birdIds = new Set([...seen, ...(mode === 'merge' ? S.birds.map((b) => b.id) : [])]);
     const taskIds = new Set();
-    for (const raw of Array.isArray(o.tasks) ? o.tasks.slice(0, 20000) : []) {
+    for (const raw of Array.isArray(o.tasks) ? o.tasks : []) {
       const t = TK.cleanTask(raw);
       if (!t || taskIds.has(t.id)) continue;
       taskIds.add(t.id);

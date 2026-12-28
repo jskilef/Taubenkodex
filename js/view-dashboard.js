@@ -67,10 +67,10 @@
   const BODY = { meds: medsBody, weigh: weighBody, vaccines: vaccinesBody, tasks: tasksBody };
   const countText = (k, g) => [
     g.open > 0 && `${g.open}\u00a0${k === 'vaccines' ? 'fällig' : 'offen'}`, g.late > 0 && `${g.late}\u00a0überfällig`,
-  ].filter(Boolean).join(' · ') || (g.done ? 'Erledigt' : g.skipped ? 'Ausgelassen' : g.soon?.length ? `${g.soon.length} demnächst` : '');
-  const progress = ({ done, total, overdue, skipped }) => {
+  ].filter(Boolean).join(' · ') || (g.done || g.early ? 'Erledigt' : g.skipped ? 'Ausgelassen' : g.soon?.length ? `${g.soon.length} demnächst` : '');
+  const progress = ({ done, total, overdue, skipped, early }) => {
     const extra = [overdue > 0 && `${overdue}\u00a0überfällig`, skipped > 0 && `${skipped}\u00a0ausgelassen`].filter(Boolean).join(' · ');
-    if (!total) return h`<p class="dash-sum">${extra || 'Für heute steht nichts an.'}</p>`;
+    if (!total) return h`<p class="dash-sum">${extra || (early ? 'Was heute anstand, ist schon erledigt.' : 'Für heute steht nichts an.')}</p>`;
     const text = `${done} von ${total} ${total === 1 ? 'Aufgabe' : 'Aufgaben'} erledigt`;
     return h`<div class="dash-progress"><p class="dash-sum"><b>${text}</b>${extra && h` <span>${extra}</span>`}</p>
       <div class="progress" role="progressbar" aria-label="Fortschritt heute" aria-valuemin="0" aria-valuemax="${total}" aria-valuenow="${done}" aria-valuetext="${[text, extra].filter(Boolean).join(', ')}"><i style="width:${Math.round((done / total) * 100)}%"></i></div>
@@ -78,6 +78,7 @@
   };
   const head = (k, extra) => h`<header><h2><button type="button" class="dash-head" data-act="dash-toggle" data-key="${k}" aria-expanded="${isOpen(k) ? 'true' : 'false'}" aria-controls="dash-in-${k}">${TK.DASH_SECTIONS[k]}${chevron(k)}</button></h2>${extra}</header>`;
   const addTask = () => h`<button type="button" class="btn small" data-act="task-add">${icon('plus')}Aufgabe</button>`;
+  TK.addTaskButton = addTask;
   const allTasks = () => S.tasks.length > 0 && h`<a class="dash-link" href="#aufgaben">Alle Aufgaben${icon('next')}</a>`;
   const heute = ({ daily, day }) => h`${head('heute', addTask())}${progress(daily)}
     <div id="dash-in-heute" class="dash-in" ${!isOpen('heute') && raw('hidden')}>${Object.entries(daily.groups).map(([k, g]) => (g.items.length || g.soon?.length) > 0 && h`<div class="dash-group" data-group="${k}">
@@ -126,12 +127,14 @@
   };
   const say = ({ daily: { done, total, overdue } }) => (total ? `${done} von ${total} erledigt${overdue ? `, ${overdue} überfällig` : ''}` : '');
   TK.hasDash = () => S.birds.length > 0 || S.tasks.length > 0;
+  // Ist „Heute“ ausgeblendet, stehen die Knöpfe für Aufgaben darunter
+  const extra = () => String(S.settings.dash.hidden.includes('heute') ? h`<div class="btns dash-extra">${addTask()}${allTasks()}</div>` : '');
   TK.dashboard = () => {
     pinned = {};
     const { parts } = build();
     html = parts;
     return h`<div id="dash" role="region" aria-label="Tagesübersicht">${Object.entries(parts).map(([k, x]) => h`<section class="panel dash" data-dash="${k}">${raw(x)}</section>`)}</div>
-      ${S.settings.dash.hidden.includes('heute') && h`<div class="btns dash-extra">${addTask()}${allTasks()}</div>`}<p class="sr" role="status" id="dash-live"></p>`;
+      <div id="dash-extra">${raw(extra())}</div><p class="sr" role="status" id="dash-live"></p>`;
   };
   // Gleicht vorhandene Elemente an, statt sie zu ersetzen: Ein Knopf, der gerade gedrückt wird, bleibt derselbe. Sonst ginge
   // beim schnellen Abhaken der zweite Tipp verloren, wenn das Speichern des ersten dazwischen fertig wird.
@@ -156,14 +159,34 @@
       next.innerHTML = x; patch(now, next);
     }
     html = parts;
+    const more = $('#dash-extra').cloneNode(false); more.innerHTML = extra(); patch($('#dash-extra'), more);
     const live = say(sum);
     if ($('#dash-live').textContent !== live) $('#dash-live').textContent = live;
     return true;
   };
 
   // --- Übersicht anpassen ---
+  // Jedes Feld einzeln, damit zwei Fenster sich nur ins Gehege kommen, wenn sie dasselbe ändern
+  const NAMES = { order: 'Reihenfolge', showDone: 'Erledigtes', ahead: 'Zeitraum von „Demnächst“', weight: 'Gewichtsveränderungen', weightPct: 'Prozent', weightDays: 'Tage dazwischen', weightGain: 'Zunahme', gapHours: 'Fehlende Einträge', pets: 'Haustauben' };
+  const PANELS = { ...TK.DASH_SECTIONS, ...TK.DASH_GROUPS };
+  const spread = ({ hidden, closed, seen: _, ...d }) => ({
+    ...d, ...Object.fromEntries(Object.keys(TK.DASH_SECTIONS).map((k) => [`show:${k}`, !hidden.includes(k)])), ...Object.fromEntries(Object.keys(PANELS).map((k) => [`open:${k}`, !closed.includes(k)])),
+  });
+  const gather = (x) => {
+    const off = (p) => Object.keys(x).filter((k) => k.startsWith(p) && !x[k]).map((k) => k.slice(p.length));
+    return { ...x, hidden: off('show:'), closed: off('open:') };
+  };
+  const nameOf = (k) => NAMES[k] || PANELS[k.slice(5)];
   const settingsSheet = () => {
     const d = S.settings.dash;
+    const start = spread(d);
+    let first = null; // Eingaben beim Öffnen
+    const whole = (fd, k, max) => { const v = fd.get(k).trim(); return /^\d+$/.test(v) && Number(v) >= 1 && Number(v) <= max ? Number(v) : null; };
+    const read = (fd) => spread({
+      order: fd.getAll('order'), hidden: Object.keys(TK.DASH_SECTIONS).filter((k) => !fd.getAll('show').includes(k)), closed: Object.keys(PANELS).filter((k) => !fd.getAll('open').includes(k)),
+      showDone: fd.has('showDone'), ahead: Number(fd.get('ahead')), weight: fd.has('weight'), weightPct: whole(fd, 'weightPct', 50), weightDays: whole(fd, 'weightDays', 60), weightGain: fd.has('weightGain'),
+      gapHours: fd.get('gap') === 'eigen' ? whole(fd, 'hours', 1440) : Number(fd.get('gap')), pets: fd.has('pets'),
+    });
     const own = d.gapHours > 0 && ![24, 48, 72].includes(d.gapHours);
     const opt = (list, val) => list.map(([v, l]) => h`<option value="${v}" ${v === val && raw('selected')}>${l}</option>`);
     const box = (name, value, label, on) => h`<label class="check"><input type="checkbox" name="${name}" value="${value}" ${checked(on)}>${label}</label>`;
@@ -186,6 +209,7 @@
           <p class="hint">Gilt für Gewichtsveränderungen und fehlende Einträge. Medikamente, Impfungen, Aufgaben und eingestellte Wiege-Erinnerungen erscheinen immer.</p></div>
         ${d.seen.length > 0 && h`<label class="check"><input type="checkbox" name="unsee">Ausgeblendete Hinweise wieder zeigen</label>`}`,
       onOpen: (el) => {
+        first = read(new FormData($('form', el)));
         el.addEventListener('click', (e) => {
           const b = e.target.closest('[data-move]');
           if (!b) return;
@@ -196,18 +220,23 @@
         $('#o-gap', el).addEventListener('change', (e) => { $('#o-own', el).hidden = e.target.value !== 'eigen'; });
       },
       onSubmit: async (fd) => {
-        const whole = (k, max) => { const v = fd.get(k).trim(); return /^\d+$/.test(v) && Number(v) >= 1 && Number(v) <= max ? Number(v) : null; };
-        const weightPct = whole('weightPct', 50); const weightDays = whole('weightDays', 60);
-        if (!weightPct) return 'Bitte bei der Gewichtsveränderung 1 bis 50 Prozent angeben.';
-        if (!weightDays) return 'Bitte beim Abstand der Messungen 1 bis 60 Tage angeben.';
-        const gapHours = fd.get('gap') === 'eigen' ? whole('hours', 1440) : Number(fd.get('gap'));
-        if (gapHours === null) return 'Bitte beim Zeitraum ohne Eintrag 1 bis 1440 Stunden angeben.';
-        const missing = (name, keys) => keys.filter((k) => !fd.getAll(name).includes(k));
-        const next = {
-          order: fd.getAll('order'), hidden: missing('show', Object.keys(TK.DASH_SECTIONS)), closed: missing('open', [...Object.keys(TK.DASH_SECTIONS), ...Object.keys(TK.DASH_GROUPS)]),
-          showDone: fd.has('showDone'), ahead: Number(fd.get('ahead')), weight: fd.has('weight'), weightPct, weightDays, weightGain: fd.has('weightGain'), gapHours, pets: fd.has('pets'),
-        };
-        await TK.store.saveSettings((s) => ({ dash: TK.cleanDash({ ...s.dash, ...next, ...(fd.has('unsee') && { seen: [] }) }) }));
+        const now = read(fd);
+        if (!now.weightPct) return 'Bitte bei der Gewichtsveränderung 1 bis 50 Prozent angeben.';
+        if (!now.weightDays) return 'Bitte beim Abstand der Messungen 1 bis 60 Tage angeben.';
+        if (now.gapHours === null) return 'Bitte beim Zeitraum ohne Eintrag 1 bis 1440 Stunden angeben.';
+        for (let base = start; ;) {
+          let both = []; let cur = null;
+          await TK.store.saveSettings((s) => {
+            const old = TK.cleanDash(s.dash);
+            cur = spread(old);
+            const m = TK.mergeForm({ first, now, base, cur });
+            both = m.both;
+            return both.length ? {} : { dash: TK.cleanDash({ ...old, ...gather(m.next), ...(fd.has('unsee') && { seen: [] }) }) };
+          });
+          if (!both.length) break;
+          if (!await TK.askBoth(both.map(nameOf))) return 'Noch nicht gespeichert.';
+          base = cur;
+        }
         open = {}; all = {};
         TK.toast('Übersicht gespeichert'); TK.render();
       },

@@ -236,6 +236,8 @@
   };
   TK.medTimes = (m, day = TK.today()) => (m.was || []).find((x) => day <= x.to)?.times || m.times;
   // Gaben eines Tages: die damals vorgesehenen und was an dem Tag darüber hinaus abgehakt wurde
+  // Woran man erkennt, ob ein Mittel noch das ist, das angezeigt wurde. Leer: An diesem Tag ist es nicht vorgesehen
+  TK.medMark = (m, day, slot) => (m && TK.medActive(m, day) && TK.medSlots(m, day).some((x) => x.slot === Number(slot)) ? TK.mark([m.name, m.dose, m.notes, m.from, m.to, TK.medTimes(m, day)]) : '');
   TK.medSlots = (m, day = TK.today()) => {
     const plan = MED_SLOTS[TK.medTimes(m, day)] || MED_SLOTS[1];
     const slots = [0, 1, 2].filter((i) => plan.includes(i) || TK.medGiven(m, day, i));

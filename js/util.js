@@ -29,6 +29,26 @@ window.TK = {};
     return `${x.slice(0, 8)}-${x.slice(8, 12)}-${x.slice(12, 16)}-${x.slice(16, 20)}-${x.slice(20)}`;
   };
 
+  // Kurzes Kennzeichen für einen Stand: So merkt ein Knopf, ob sich seit der Anzeige etwas geändert hat
+  TK.mark = (v) => {
+    let a = 5381; let b = 52711;
+    for (const c of JSON.stringify(v)) { const n = c.charCodeAt(0); a = Math.imul(a, 33) ^ n; b = Math.imul(b, 31) + n | 0; }
+    return `${(a >>> 0).toString(36)}-${(b >>> 0).toString(36)}`;
+  };
+
+  // Formular auf einen Stand anwenden, der neuer sein kann: Nur was hier geändert wurde, zählt.
+  // first/now: Eingaben beim Öffnen und jetzt · base/cur: gespeicherter Stand beim Öffnen und jetzt
+  // both: Felder, die auch anderswo geändert wurden, dort aber anders
+  TK.mergeForm = ({ first, now, base, cur }) => {
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    const changed = Object.keys(now).filter((k) => !same(now[k], first[k]));
+    return {
+      changed, both: changed.filter((k) => !same(cur[k], base[k]) && !same(cur[k], now[k])),
+      next: { ...cur, ...Object.fromEntries(changed.map((k) => [k, now[k]])) },
+    };
+  };
+  TK.askBoth = (labels) => TK.confirm('In einem anderen Tab geändert', `Seit du dieses Fenster geöffnet hast, wurde auch dort geändert: ${[...new Set(labels)].join(', ')}. Sollen deine Eingaben von hier gelten?`, 'Meine Eingaben speichern', false);
+
   // --- Datum: überall lokale Kalendertage als "YYYY-MM-DD" ---
   const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   const utc = (s) => { const [y, m, d] = s.split('-').map(Number); return Date.UTC(y, m - 1, d); };
