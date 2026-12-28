@@ -4,8 +4,8 @@
   const S = TK.state;
   TK.views = {};
   TK.actions = {};
-  const EMPTY = { q: '', status: '', age: '', tags: [], from: '', to: '', vacDue: false, sort: 'neu' };
-  const filters = { pflege: { ...EMPTY, tags: [] }, kodex: { ...EMPTY, tags: [] } };
+  const EMPTY = { q: '', status: '', age: '', tags: [], areas: [], from: '', to: '', vacDue: false, sort: 'neu' };
+  const filters = { pflege: { ...EMPTY, tags: [], areas: [] }, kodex: { ...EMPTY, tags: [], areas: [] } };
   let f = filters.pflege;
   TK.home = 'pflege'; // zuletzt gezeigte Liste, Ziel der Zurück-Knöpfe
   const pool = () => (TK.home === 'pflege' ? S.birds.filter((b) => b.status === 'pflege') : S.birds);
@@ -27,7 +27,7 @@
     </div></a>`;
 
   const active = () => [
-    f.age && ['age', TK.AGES[f.age]], ...f.tags.map((t) => [`tag:${t}`, t]),
+    f.age && ['age', TK.AGES[f.age]], ...f.areas.map((a) => [`area:${a}`, a]), ...f.tags.map((t) => [`tag:${t}`, t]),
     f.vacDue && ['vacDue', 'Impfung fällig'],
     f.from && ['from', `ab ${TK.fmt(f.from)}`], f.to && ['to', `bis ${TK.fmt(f.to)}`],
   ].filter(Boolean);
@@ -89,10 +89,11 @@
 
   Object.assign(TK.actions, {
     status: (b) => { f.status = b.dataset.key; results(); },
-    'reset-filter': () => { Object.assign(f, EMPTY, { tags: [] }); TK.render(); },
+    'reset-filter': () => { Object.assign(f, EMPTY, { tags: [], areas: [] }); TK.render(); },
     unfilter: (b) => {
       const k = b.dataset.key;
       if (k.startsWith('tag:')) f.tags = f.tags.filter((t) => t !== k.slice(4));
+      else if (k.startsWith('area:')) f.areas = f.areas.filter((a) => a.toLowerCase() !== k.slice(5).toLowerCase());
       else if (k === 'vacDue') f.vacDue = false;
       else f[k] = '';
       results();
@@ -104,14 +105,18 @@
       TK.render();
     },
     filter: () => {
+      const cur = pool();
       const used = new Map();
-      pool().forEach((b) => b.tags.forEach((t) => used.set(t, (used.get(t) || 0) + 1)));
+      cur.forEach((b) => b.tags.forEach((t) => used.set(t, (used.get(t) || 0) + 1)));
+      const areas = TK.knownAreas(cur, f.areas);
+      const selAreas = new Set(f.areas.map((a) => a.toLowerCase()));
       const y = TK.today().slice(0, 4);
       TK.sheet({
         title: 'Filter und Sortierung', submit: 'Anwenden',
         body: h`<label class="field">Sortieren nach<select id="f-sort" name="sort">${[['neu', 'Neueste Aufnahme'], ['nr', 'Nummer'], ['name', 'Name'], ['dauer', 'Längste Pflegedauer']].map(([k, l]) => h`<option value="${k}" ${f.sort === k && TK.raw('selected')}>${l}</option>`)}</select></label>
           <label class="field">Alter<select id="f-age" name="age"><option value="">Alle Altersstufen</option>${Object.entries(TK.AGES).map(([k, l]) => h`<option value="${k}" ${f.age === k && TK.raw('selected')}>${l}</option>`)}</select></label>
           <label class="check"><input type="checkbox" name="vacDue" ${f.vacDue && TK.raw('checked')}>Nur mit fälliger Impfung</label>
+          ${areas.length > 0 && h`<fieldset><legend>Stadtteil / Fundort</legend><div class="chips">${areas.map((a) => h`<label class="chip"><input type="checkbox" name="areas" value="${a.name}" ${selAreas.has(a.name.toLowerCase()) && TK.raw('checked')}>${a.name} (${a.n})</label>`)}</div></fieldset>`}
           ${used.size > 0 && h`<fieldset><legend>Erkrankungen und Befunde</legend><div class="chips">${[...used].sort((a, b) => b[1] - a[1]).map(([t, c]) => h`<label class="chip"><input type="checkbox" name="tags" value="${t}" ${f.tags.includes(t) && TK.raw('checked')}>${t} (${c})</label>`)}</div></fieldset>`}
           <fieldset><legend>Aufgenommen im Zeitraum</legend><div class="chips">${[['30 Tage', TK.daysAgo(30), ''], ['Dieses Jahr', `${y}-01-01`, ''], ['Letztes Jahr', `${y - 1}-01-01`, `${y - 1}-12-31`], ['Beliebig', '', '']].map(([l, a, b]) => h`<button type="button" class="chip" data-from="${a}" data-to="${b}">${l}</button>`)}</div>
           <div class="pair"><label class="field">Von<input type="date" id="f-from" name="from" value="${f.from}"></label><label class="field">Bis<input type="date" id="f-to" name="to" value="${f.to}"></label></div></fieldset>`,
@@ -122,7 +127,7 @@
         onSubmit: (fd) => {
           const from = fd.get('from'); const to = fd.get('to');
           if (from && to && from > to) return 'Das Enddatum liegt vor dem Startdatum.';
-          Object.assign(f, { sort: fd.get('sort'), age: fd.get('age'), vacDue: fd.has('vacDue'), tags: fd.getAll('tags'), from, to });
+          Object.assign(f, { sort: fd.get('sort'), age: fd.get('age'), vacDue: fd.has('vacDue'), areas: fd.getAll('areas'), tags: fd.getAll('tags'), from, to });
           results();
         },
       });

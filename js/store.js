@@ -53,7 +53,17 @@
   };
 
   const ts = (v) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : 0; };
-  const DEFAULTS = () => ({ k: 'settings', sk: TK.newSecret(), memberName: '', privacy: TK.cleanPrivacy(null), remindDays: 14, lastBackup: 0, driveClientId: '', seeded: false, since: 0 });
+  const cleanAreas = (v) => {
+    const seen = new Set();
+    const out = [];
+    for (const x of Array.isArray(v) ? v : []) {
+      const a = TK.str(x, 120);
+      if (a && !seen.has(a.toLowerCase())) { seen.add(a.toLowerCase()); out.push(a); }
+      if (out.length >= 200) break;
+    }
+    return out;
+  };
+  const DEFAULTS = () => ({ k: 'settings', sk: TK.newSecret(), memberName: '', privacy: TK.cleanPrivacy(null), remindDays: 14, lastBackup: 0, driveClientId: '', seeded: false, since: 0, areas: [] });
   const cleanSettings = (s) => {
     const d = DEFAULTS();
     return {
@@ -66,6 +76,7 @@
       driveClientId: TK.str(s?.driveClientId, 200),
       seeded: s?.seeded === true,
       since: ts(s?.since), // seit wann dieses Gerät den Schlüssel aus einem Backup benutzt
+      areas: cleanAreas(s?.areas),
     };
   };
   const cleanPackage = (p) => {
@@ -115,6 +126,7 @@
       }));
       S.settings = settings || S.settings || DEFAULTS();
       S.settings.privacy = TK.cleanPrivacy(S.settings.privacy);
+      S.settings.areas = cleanAreas(S.settings.areas);
       if (!TK.validSecret(S.settings.sk)) { // erster Start oder Vorversion
         S.settings = cleanSettings(S.settings);
         await write([['kv', 'put', S.settings]]);
@@ -152,6 +164,9 @@
         if (photo) ops.push(['photos', 'put', { id: bird.photoId, ...photo }]);
       }
       ops.push(['birds', 'put', bird]);
+      if (!bird.demo && bird.area && !S.settings.areas.some((a) => a.toLowerCase() === bird.area.toLowerCase())) {
+        ops.push(['kv', 'put', { ...S.settings, areas: cleanAreas([...S.settings.areas, bird.area]) }]);
+      }
       await write(ops);
       await store.reload();
       changed();

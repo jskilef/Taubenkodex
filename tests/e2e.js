@@ -1002,6 +1002,109 @@ if (PART) (async () => {
     await p.context().close();
   });
 
+  await step('Stadtteile: hinterlegte Auswahl neben freier Eingabe sowie Filter in Listen und Statistik', async () => {
+    const p = await device({ viewport: { width: 360, height: 740 } });
+    // Beispiele entfernen und erste Taube mit frei eingegebenem Stadtteil anlegen
+    await p.evaluate(() => TK.store.removeDemo());
+    await go(p, 'neu');
+    assert.equal(await p.locator('#area-chips').count(), 0);
+    await p.fill('#f-name', 'Südtaube');
+    await p.fill('#f-area', 'Südstadt');
+    await p.click('.savebar .btn');
+    await p.waitForSelector('.portrait');
+    assert.deepEqual(await p.evaluate(() => TK.state.settings.areas), ['Südstadt']);
+
+    // Zweite Taube: Südstadt ist direkt als Chip auswählbar (Toggle + Live-Sync); freien zweiten Stadtteil anlegen
+    await go(p, 'neu');
+    assert(await p.locator('#area-chips [data-area-pick="Südstadt"]').isVisible());
+    await p.locator('#area-chips [data-area-pick="Südstadt"]').click();
+    assert.equal(await p.inputValue('#f-area'), 'Südstadt');
+    assert.equal(await p.locator('#area-chips [data-area-pick="Südstadt"]').getAttribute('aria-pressed'), 'true');
+    // Nochmal antippen hebt die Auswahl wieder auf
+    await p.locator('#area-chips [data-area-pick="Südstadt"]').click();
+    assert.equal(await p.inputValue('#f-area'), '');
+    // Freie Eingabe synchronisiert Chip (auch bei anderer Groß-/Kleinschreibung)
+    await p.fill('#f-area', 'südstadt');
+    assert.equal(await p.locator('#area-chips [data-area-pick="Südstadt"]').getAttribute('aria-pressed'), 'true');
+    await p.fill('#f-name', 'Westtaube');
+    await p.fill('#f-area', 'Westend');
+    await p.click('.savebar .btn');
+    await p.waitForSelector('.portrait');
+
+    // Dritte Taube per Chip-Klick demselben Stadtteil zuordnen
+    await go(p, 'neu');
+    await p.fill('#f-name', 'Südtaube 2');
+    await p.locator('#area-chips [data-area-pick="Südstadt"]').click();
+    await p.click('.savebar .btn');
+    await p.waitForSelector('.portrait');
+
+    // Auch nach dem Löschen der einzigen Westend-Taube bleibt „Westend“ für künftige Eingaben hinterlegt
+    const westId = await p.evaluate(() => TK.state.birds.find((b) => b.name === 'Westtaube').id);
+    await go(p, `taube-${westId}`);
+    await p.click('[data-act=delete-bird]'); await sheet(p, 'Löschen'); await gone(p);
+    await go(p, 'neu');
+    assert(await p.locator('#area-chips [data-area-pick="Westend"]').isVisible());
+    assert(await p.locator('#area-chips [data-area-pick="Südstadt"]').isVisible());
+    // Wieder eine Westend-Taube anlegen für die Filter-Tests
+    await p.fill('#f-name', 'Westtaube 2');
+    await p.locator('#area-chips [data-area-pick="Westend"]').click();
+    await p.click('.savebar .btn');
+    await p.waitForSelector('.portrait');
+    // Und eine weitere Taube in einem dritten Stadtteil
+    await p.evaluate(() => TK.store.saveBird(TK.cleanBird({ id: 'area-ost', nr: 505, name: 'Osttaube', status: 'entlassen', intakeDate: TK.daysAgo(8), releaseDate: TK.daysAgo(2), area: 'Ostviertel' })));
+
+    // Filter nach Stadtteil im Kodex (einzeln und mehrfach per ODER) + Entfernen des Filter-Chips
+    await go(p, 'kodex');
+    assert.equal(await p.locator('.card').count(), 4);
+    await p.click('#filter-btn');
+    await p.locator('dialog fieldset:has(> legend:text-is("Stadtteil / Fundort")) .chip', { hasText: 'Südstadt (2)' }).click();
+    await sheet(p, 'Anwenden'); await gone(p);
+    assert.equal(await p.locator('.card').count(), 2);
+    assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), 360);
+    // Zweiten Stadtteil dazu wählen -> ODER-Filter liefert 3 Tauben
+    await p.click('#filter-btn');
+    await p.locator('dialog fieldset:has(> legend:text-is("Stadtteil / Fundort")) .chip', { hasText: 'Ostviertel (1)' }).click();
+    await sheet(p, 'Anwenden'); await gone(p);
+    assert.equal(await p.locator('.card').count(), 3);
+    await p.click('[data-act=unfilter][data-key="area:Südstadt"]');
+    assert.equal(await p.locator('.card').count(), 1);
+    await p.click('[data-act=unfilter][data-key="area:Ostviertel"]');
+    assert.equal(await p.locator('.card').count(), 4);
+
+    // Filter nach Stadtteil auf der Startseite (#pflege)
+    await go(p, 'pflege');
+    assert.equal(await p.locator('.card').count(), 3);
+    await p.click('#filter-btn');
+    await p.locator('dialog fieldset:has(> legend:text-is("Stadtteil / Fundort")) .chip', { hasText: 'Westend (1)' }).click();
+    await sheet(p, 'Anwenden'); await gone(p);
+    assert.equal(await p.locator('.card').count(), 1);
+    await p.click('[data-act=unfilter][data-key="area:Westend"]');
+
+    // Filter nach Stadtteil in der eigenen Statistik (#statistik)
+    await go(p, 'statistik');
+    assert.equal(await p.locator('.kpi b').nth(1).textContent(), '4');
+    await p.selectOption('#s-area', 'Südstadt');
+    assert.equal(await p.locator('.kpi b').nth(1).textContent(), '2');
+    assert.equal(await p.locator('.kpi b').nth(0).textContent(), '2');
+    assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), 360);
+    await p.selectOption('#s-area', 'Ostviertel');
+    assert.equal(await p.locator('.kpi b').nth(0).textContent(), '0');
+    assert.equal(await p.locator('.kpi b').nth(1).textContent(), '1');
+    await p.selectOption('#s-area', '');
+    assert.equal(await p.locator('.kpi b').nth(1).textContent(), '4');
+
+    // Hinterlegte Stadtteile bleiben auch im Backup erhalten
+    await go(p, 'backup');
+    const aFile = await download(p, () => p.click('[data-act=b-save]'));
+    const q = await device();
+    await go(q, 'backup'); await upload(q, () => q.click('[data-act=import]'), aFile);
+    await q.waitForSelector('[name=mode]', { state: 'attached' }); await q.locator('.level', { hasText: 'Alles ersetzen' }).click();
+    await sheet(q, 'Einspielen'); await gone(q);
+    await q.waitForFunction(() => TK.state.settings.areas.includes('Südstadt') && TK.state.settings.areas.includes('Westend'));
+    await q.context().close();
+    await p.context().close();
+  });
+
   } else if (PART === 'cloud') {
   // Nachgebaute Anbieter: prüfen Anmeldung (PKCE, state) und Schlüssel, Dateien liegen je Anbieter in einer Map
   const crypto = require('crypto');

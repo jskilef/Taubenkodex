@@ -293,14 +293,40 @@
     return b;
   };
 
+  // --- Bekannte Stadtteile (aus Tauben + gespeicherten Vorschlägen, ohne Groß-/Kleinschreib-Duplikate) ---
+  TK.knownAreas = (birds, extra = []) => {
+    const map = new Map();
+    for (const b of birds || []) {
+      const a = str(b.area, 120);
+      if (!a) continue;
+      const k = a.toLowerCase();
+      let rec = map.get(k);
+      if (!rec) { rec = { n: 0, forms: new Map() }; map.set(k, rec); }
+      rec.n++;
+      rec.forms.set(a, (rec.forms.get(a) || 0) + 1);
+    }
+    for (const raw of extra || []) {
+      const a = str(raw, 120);
+      if (!a) continue;
+      const k = a.toLowerCase();
+      if (!map.has(k)) map.set(k, { n: 0, forms: new Map([[a, 1]]) });
+    }
+    return [...map.values()].map((rec) => ({
+      name: [...rec.forms].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'de'))[0][0],
+      n: rec.n,
+    })).sort((a, b) => b.n - a.n || a.name.localeCompare(b.name, 'de'));
+  };
+
   // --- Filter ---
   TK.filterBirds = (birds, f) => {
     const q = (f.q || '').trim().toLowerCase();
     const dueIds = f.vacDue ? new Set(TK.dueVaccines(birds).map((x) => x.bird.id)) : null;
+    const areaSet = f.areas?.length ? new Set(f.areas.map((a) => a.toLowerCase())) : f.area ? new Set([f.area.toLowerCase()]) : null;
     const out = birds.filter((b) => {
       if (f.status && b.status !== f.status) return false;
       if (f.age && b.ageClass !== f.age) return false;
       if (dueIds && !dueIds.has(b.id)) return false;
+      if (areaSet && !areaSet.has(b.area.toLowerCase())) return false;
       if (f.tags?.length && !f.tags.every((t) => b.tags.includes(t))) return false;
       if (f.from && b.intakeDate < f.from) return false;
       if (f.to && b.intakeDate > f.to) return false;
@@ -322,9 +348,11 @@
 
   // --- Statistik ---
   const avg = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
-  TK.stats = (birds, { year = '', month = '' } = {}) => {
+  TK.stats = (birds, { year = '', month = '', area = '' } = {}) => {
+    const areaKey = str(area, 120).toLowerCase();
+    const pool = areaKey ? birds.filter((b) => (b.area || '').toLowerCase() === areaKey) : birds;
     const prefix = year ? (month ? `${year}-${month}` : year) : '';
-    const set = birds.filter((b) => b.intakeDate.startsWith(prefix));
+    const set = pool.filter((b) => b.intakeDate.startsWith(prefix));
     const count = Object.fromEntries(Object.keys(TK.STATUS).map((k) => [k, 0]));
     const tags = new Map();
     for (const b of set) {
@@ -336,11 +364,11 @@
 
     // Zeitreihe: Monate eines Jahres, sonst Monate bis 24, darüber Jahre
     let series = [];
-    const scoped = year ? birds.filter((b) => b.intakeDate.startsWith(year)) : birds;
+    const scoped = year ? pool.filter((b) => b.intakeDate.startsWith(year)) : pool;
     if (year) {
       series = TK.MONTHS.map((m, i) => ({ key: `${year}-${String(i + 1).padStart(2, '0')}`, short: m.slice(0, 3), long: `${m} ${year}` }));
-    } else if (birds.length) {
-      const first = birds.map((b) => b.intakeDate).sort()[0];
+    } else if (pool.length) {
+      const first = pool.map((b) => b.intakeDate).sort()[0];
       const [y0, m0] = first.split('-').map(Number);
       const [y1, m1] = TK.today().split('-').map(Number); // endet heute: Ein falsches Datum aus der Zukunft würde alle echten Zahlen verdrängen
       const n = (y1 - y0) * 12 + m1 - m0 + 1;
@@ -367,10 +395,10 @@
       s.dim = !!month && s.key !== prefix;
     }
     return {
-      inCare: birds.filter((b) => b.status === 'pflege').length, // Belegung gilt immer für heute
+      inCare: pool.filter((b) => b.status === 'pflege').length, // Belegung gilt immer für heute
       total: set.length, count, outcomes,
       avgDays: avg(doneDays), avgReleased: avg(releasedDays), doneN: doneDays.length,
-      avgCurrent: avg(birds.filter((b) => b.status === 'pflege').map(TK.careDays).filter((d) => d != null)),
+      avgCurrent: avg(pool.filter((b) => b.status === 'pflege').map(TK.careDays).filter((d) => d != null)),
       tags: [...tags].map(([name, n]) => ({ name, n })).sort((a, b) => b.n - a.n || a.name.localeCompare(b.name, 'de')),
       series,
     };

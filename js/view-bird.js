@@ -197,7 +197,12 @@
     let alive = true;
     const dropTempURL = () => { if (tempURL) { URL.revokeObjectURL(tempURL); tempURL = null; } };
     const tags = [...new Set([...TK.TAGS, ...S.birds.flatMap((x) => x.tags)])];
+    const areas = TK.knownAreas(S.birds, S.settings.areas).map((x) => x.name);
     const chip = (t, on) => h`<label class="chip"><input type="checkbox" name="tags" value="${t}" ${checked(on)}>${t}</label>`;
+    const areaChip = (a) => {
+      const on = b.area.toLowerCase() === a.toLowerCase();
+      return h`<button type="button" class="chip ${on && 'on'}" data-area-pick="${a}" aria-pressed="${on ? 'true' : 'false'}">${a}</button>`;
+    };
     const seg = (name, set, val) => h`<div class="segment">${Object.entries(set).map(([k, l]) => h`<label><input type="radio" name="${name}" value="${k}" ${checked(val === k)}><span>${l}</span></label>`)}</div>`;
 
     el.innerHTML = h`<form class="wrap form" id="bird-form" novalidate data-status="${b.status}">
@@ -214,7 +219,8 @@
         <div class="only-haustaube">${situationChips('haustaube', 's_haustaube', b.status === 'haustaube' ? b.situation : '')}<label class="field">Haustaube seit<input type="date" id="f-home" name="homeDate" value="${b.homeDate}" max="${TK.today()}"></label><label class="field">Neues Zuhause (optional)<input id="f-homep" name="homePlace" value="${b.homePlace}" maxlength="300"></label></div>
         <div class="only-verstorben">${situationChips('verstorben', 's_verstorben', b.status === 'verstorben' ? b.situation : '')}<label class="field">Verstorben am<input type="date" id="f-dea" name="deathDate" value="${b.deathDate}" max="${TK.today()}"></label><label class="field">Grund (optional)<input id="f-dear" name="deathReason" value="${b.deathReason}" maxlength="1000"></label>${b.homeDate && h`<label class="field">Haustaube seit (optional)<input type="date" id="f-vhome" name="vHomeDate" value="${b.homeDate}" max="${TK.today()}"></label>`}</div>
         <label class="field">Aufgenommen am<input type="date" id="f-in" name="intakeDate" value="${b.intakeDate}" max="${TK.today()}"></label></section>
-      <section class="panel"><h2>Fundort</h2><label class="field">Stadtteil oder Gegend<input id="f-area" name="area" value="${b.area}" maxlength="120" list="areas"></label><datalist id="areas">${[...new Set(S.birds.map((x) => x.area).filter(Boolean))].map((a) => h`<option value="${a}">`)}</datalist>
+      <section class="panel"><h2>Fundort</h2><label class="field">Stadtteil oder Gegend<input id="f-area" name="area" value="${b.area}" maxlength="120" list="areas" autocomplete="off" placeholder="Frei eingeben oder unten wählen"></label><datalist id="areas">${areas.map((a) => h`<option value="${a}">`)}</datalist>
+        ${areas.length > 0 && h`<div class="chips" id="area-chips">${areas.slice(0, 12).map(areaChip)}</div>${areas.length > 12 && h`<details><summary>Alle ${areas.length} bekannten Stadtteile</summary><div class="chips">${areas.slice(12).map(areaChip)}</div></details>`}`}
         <label class="field">Genaue Stelle (getrennt gespeichert, damit sie privat bleiben kann)<input id="f-exact" name="exact" value="${b.exact}" maxlength="300"></label></section>
       <section class="panel"><h2>Alter und Gefieder</h2><fieldset><legend>Altersstufe</legend><div class="chips">${Object.entries(TK.AGES).map(([k, l]) => h`<label class="chip"><input type="radio" name="ageClass" value="${k}" ${checked(b.ageClass === k)}>${l}</label>`)}</div></fieldset>
         <fieldset class="age"><legend>Geschätztes Alter bei der Aufnahme</legend><input type="hidden" name="ageEst" value="${b.ageEst}">
@@ -300,6 +306,24 @@
     $('#med-new').addEventListener('click', () => editMed(null));
     $('#tag-add').addEventListener('click', addTag);
     $('#new-tag').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addTag(); } });
+    const areaInput = $('#f-area');
+    const syncArea = () => {
+      const val = areaInput.value.trim().toLowerCase();
+      TK.$$('[data-area-pick]', form).forEach((x) => {
+        const on = !!val && x.dataset.areaPick.toLowerCase() === val;
+        x.classList.toggle('on', on);
+        x.setAttribute('aria-pressed', on ? 'true' : 'false');
+      });
+    };
+    areaInput.addEventListener('input', syncArea);
+    form.addEventListener('click', (e) => {
+      const pick = e.target.closest('[data-area-pick]');
+      if (!pick) return;
+      const same = areaInput.value.trim().toLowerCase() === pick.dataset.areaPick.toLowerCase();
+      areaInput.value = same ? '' : pick.dataset.areaPick;
+      syncArea();
+      dirty();
+    });
     form.addEventListener('input', dirty);
     form.addEventListener('change', (e) => {
       const { name, value } = e.target;
