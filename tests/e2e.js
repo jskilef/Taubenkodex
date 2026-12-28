@@ -77,9 +77,10 @@ if (PART) (async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kodex-'));
   const browser = await chromium.launch();
   const problems = [];
-  const device = async ({ hash = '', ...opts } = {}) => {
+  const device = async ({ hash = '', skew = 0, ...opts } = {}) => { // skew: so viele Minuten geht die Uhr vor
     const c = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, locale: 'de-DE', acceptDownloads: true, ...opts });
     await c.routeWebSocket(/^wss:/, mockRelay);
+    if (skew) await c.addInitScript((ms) => { const D = Date; window.Date = class extends D { constructor(...x) { if (x.length) super(...x); else super(D.now() + ms); } static now() { return D.now() + ms; } }; }, skew * 60000);
     const p = await c.newPage();
     p.on('pageerror', (e) => problems.push(e.message));
     p.on('console', (m) => m.type() === 'error' && problems.push(m.text()));
@@ -917,6 +918,21 @@ if (PART) (async () => {
     await h.evaluate(() => { const n = Date.now.bind(Date); Date.now = () => n() - 45 * 60000; }); await act2(f, { t: 'name', n: 'Uhren 2' }); await wait(h, () => TK.state.groups[0].name === 'Uhren 2');
     assert.deepEqual(await f.evaluate((g) => { const [ev] = TK.ownEvents(TK.state.groups[0]); const n = Date.now; const at = ev.created_at * 1000; const out = [-50, -70].map((min) => { Date.now = () => at + min * 60000; return !!TK.cleanEventRow({ gid: g, ev }); }); Date.now = n; return out; }, g2), [true, false]);
     for (const p of [f, h, m, x]) await p.context().close();
+  });
+  await step('Beitritt und Zahlen kommen auch bei falsch gehender Uhr sofort an', async () => {
+    const f = await device(); const g2 = await f.evaluate(async () => { await TK.foundGroup('Zeit'); return TK.state.groups[0].id; }); const code = await f.evaluate(() => TK.inviteCode(TK.state.groups[0]));
+    await wait(f, () => TK.sync.status().online === 4); // Leitung hat die App schon offen, wenn die Anfrage kommt
+    await Promise.all([-55, 55].map(async (skew) => {
+      const p = await device({ hash: `#beitritt-${code}`, skew }); assert.equal(await p.evaluate((t) => Math.round((Date.now() - t) / 60000), Date.now()), skew);
+      await p.fill('#g-me', `Uhr ${skew}`); await p.click('#join-form .btn'); await p.waitForSelector('text=Deine Anfrage ist unterwegs'); const k = await pk(p);
+      const soon = (q, fn, arg, what) => q.waitForFunction(fn, arg, { timeout: 10000 }).catch(() => { throw new Error(`Uhr ${skew} Minuten: ${what}`); });
+      await soon(f, ([g, y]) => TK.state.asks[g]?.some((z) => z.pk === y), [g2, k], 'Anfrage kommt nicht an');
+      await f.evaluate(([g, m]) => TK.groupAct(g, { t: 'aufnahme', m, n: 'neu' }), [g2, k]); await soon(p, () => TK.state.groups[0].status === 'aktiv', null, 'Aufnahme kommt nicht an');
+      await p.evaluate(async () => { await TK.store.saveSettings({ privacy: TK.cleanPrivacy({ level: 'statistik' }) }); await TK.store.saveBird(TK.cleanBird({ nr: 1, name: 'Eins' })); });
+      await soon(f, (y) => TK.state.packages.some((z) => z.senderId === y && z.anon.length === 1), k, 'Zahlen kommen nicht an');
+      await p.context().close();
+    }));
+    await f.context().close();
   });
   } else {
   const b = await device();

@@ -6,6 +6,10 @@ Versionen folgen dem Schema `HAUPT.NEBEN.FEHLER`:
 - **NEBEN** (0.9.0 → 0.10.0): neue oder geänderte Funktionen
 - **HAUPT** (→ 1.0.0): erste Fassung, die im Pflegealltag auf echten Handys erprobt ist; danach nur bei großen Umbrüchen
 
+## 0.11.2 (28.12.2026)
+
+- Gruppen: Beitrittsanfragen, Aufnahmen und Zahlen kommen jetzt auch sofort an, wenn die Uhr eines Geräts bis zu einer Stunde falsch geht. Bisher fehlten sie ab zehn Minuten Abweichung, bis die App neu geladen wurde.
+
 ## 0.11.1 (28.12.2026)
 
 - Gruppen & Privatsphäre: Eingehende Statistik-Einträge werden immer vollständig geprüft, auch wenn sie bereits als geprüft markiert sind. Nachrichten mit einem Zeitstempel mehr als eine Stunde in der Zukunft werden abgelehnt und blockieren die Ausschluss-Erkennung nicht mehr, und gleichzeitige Umbenennungen durch nachrangige Admins überschreiben ranghöhere nicht mehr. Beim Löschen aller Daten werden auch Zwischenspeicher im Arbeitsspeicher geleert.

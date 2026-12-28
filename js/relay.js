@@ -16,6 +16,9 @@
   let timer;
   const changed = () => { clearTimeout(timer); timer = setTimeout(() => TK.onSync?.(), 150); };
 
+  // Nachrichten tragen die Uhrzeit des Absenders. Geht dessen Uhr nach oder die eigene vor, wirken auch neue alt.
+  // Ein Tag Spielraum, damit sie trotzdem ankommen; schon Bekanntes erkennt ingest an der ID.
+  const REACH = 86400;
   const connect = (url) => {
     const l = { url, ready: false, live: false, tries: 0, seen: new Map(), acks: new Map(), sub: 0, topics: '', busy: false, again: false, state: new Map(), closed: 0, liveAt: 0 };
     links.set(url, l);
@@ -97,7 +100,7 @@
       l.live = true; // ab jetzt nur noch Neues
       l.liveAt = Date.now();
       l.ready = true;
-      send(['REQ', `tk${l.sub}`, { ...l.filter, since: Math.floor(Date.now() / 1000) - 600 }]);
+      send(['REQ', `tk${l.sub}`, { ...l.filter, since: Math.floor(Date.now() / 1000) - REACH }]);
       l.push();
     };
     const open = () => {
