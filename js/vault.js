@@ -30,6 +30,7 @@
   // So hängt die Größe nicht an der Höchstlänge eines Textes im Browser, und es liegt nie alles zugleich im Arbeitsspeicher.
   TK.makeBackup = async (pass) => {
     const lock = pass ? await TK.makeLock(pass) : null;
+    await TK.store.reload(); // auch, was ein anderer Tab gerade eingetragen hat
     const { birds } = S;
     const photoFiles = {};
     const docFiles = {};
@@ -70,7 +71,7 @@
     return { id: TK.uuid().slice(0, 8), key: await passKey(pass, salt, iterations), salt: TK.toB64(salt), iterations };
   };
   const wrap = async (kind, body, lock, aad) => {
-    const head = { app: APP, kind, version: 1 };
+    const head = { app: APP, kind, version: kind === 'backup' ? 2 : 1 }; // 2: ältere Versionen würden Impfungen, Dateien und Gaben still weglassen
     if (!lock) return JSON.stringify({ ...head, ...body });
     return JSON.stringify({ ...head, enc: { alg: 'AES-256-GCM', kdf: 'PBKDF2-SHA256', iterations: lock.iterations, salt: lock.salt }, ...await seal(lock.key, body, aad) });
   };
@@ -84,7 +85,7 @@
   const parse = (text) => { try { return JSON.parse(text); } catch { return null; } };
   const check = (o) => {
     if (o?.app !== APP || !['backup', 'gruppe'].includes(o.kind)) throw new Error('Diese Datei ist kein Taubenkodex-Export.');
-    if (o.version !== 1) throw new Error('Diese Datei stammt aus einer neueren Version. Bitte zuerst die App aktualisieren.');
+    if (o.version !== 1 && !(o.kind === 'backup' && o.version === 2)) throw new Error('Diese Datei stammt aus einer neueren Version. Bitte zuerst die App aktualisieren.');
     return o;
   };
   TK.parseFile = (text) => check(parse(text));
@@ -167,6 +168,7 @@
   // mode 'merge': je Taube gewinnt der neuere Stand · 'replace': alles Bisherige wird ersetzt
   TK.restoreBackup = async (o, mode) => {
     if (!Array.isArray(o.birds)) throw new Error('Das Backup enthält keine Tauben.');
+    await TK.store.reload();
     const ops = [];
     if (mode === 'replace') for (const s of ['birds', 'photos', 'files', 'groups', 'events']) ops.push([s, 'clear']);
     let n = 0;

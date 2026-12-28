@@ -13,6 +13,9 @@ Versionen folgen dem Schema `HAUPT.NEBEN.FEHLER`:
 - Dateien pro Taube: PDFs (z. B. Laborbefunde, Rechnungen, Arztbriefe), abfotografierte Unterlagen (ohne EXIF-Metadaten) und Textdateien direkt an der Taube hinterlegen, ansehen, herunterladen und durchsuchen. Dateien bleiben ausschließlich auf dem Gerät und kommen (auf Wunsch verschlüsselt) mit ins eigene Backup.
 - Standorte & Stadtteile: Einmal eingegebene Stadtteile werden automatisch hinterlegt und lassen sich im Formular neben der freien Eingabe direkt als Auswahl antippen. Startseite, Kodex und eigene Statistik lassen sich gezielt nach Stadtteil filtern.
 - Neue vorgegebene Erkrankung „Hexamiten“ für Befunde und Gruppenstatistik.
+- Gruppen: Handeln zwei Admins gleichzeitig, sperrt das kein neues Mitglied mehr dauerhaft aus. Wer ausgeschlossen wurde oder dessen Aufnahme nicht gilt, sieht das jetzt immer; bisher blieb die Gruppe auf solchen Geräten manchmal dauerhaft als aktiv stehen.
+- Eingaben gehen nicht mehr verloren: Ein Fenster schließt sich nicht mehr, wenn man Text markiert und daneben loslässt oder während des Speicherns Esc drückt. Ist die App in zwei Tabs offen, überschreibt keiner mehr, was im anderen eingetragen wurde. An Obergrenzen (z. B. 200 Dateien je Taube) erscheint eine Meldung.
+- Backups dieser Version lassen sich nur ab 0.12.0 einspielen; ältere Versionen bitten um ein Update, statt Impfungen und Dateien still wegzulassen. Backups älterer Versionen funktionieren weiter. Sind die Daten schon mit einer neueren Version geöffnet worden, sagt die App das, statt leer mit Beispielen zu starten.
 
 ## 0.11.2 (28.12.2026)
 

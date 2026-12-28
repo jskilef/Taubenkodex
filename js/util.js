@@ -116,7 +116,11 @@ window.TK = {};
     let result = null;
     let busy = false;
     d.addEventListener('cancel', (e) => { if (busy) e.preventDefault(); });
-    d.addEventListener('click', (e) => { if (!busy && (e.target === d || e.target.closest('[data-close]'))) d.close(); });
+    d.addEventListener('keydown', (e) => { if (busy && e.key === 'Escape') e.preventDefault(); }); // ein zweites Esc ließe sich mit cancel nicht aufhalten
+    // Daneben tippen schließt. Wer Text markiert und erst daneben loslässt, soll seine Eingabe behalten.
+    let outside = false;
+    d.addEventListener('pointerdown', (e) => { outside = e.target === d; });
+    d.addEventListener('click', (e) => { if (!busy && ((e.target === d && outside) || e.target.closest('[data-close]'))) d.close(); });
     d.addEventListener('close', () => { d.remove(); resolve(result); if (TK.stale) TK.onSync(); });
     d.firstChild.addEventListener('submit', async (e) => {
       e.preventDefault();

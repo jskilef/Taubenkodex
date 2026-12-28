@@ -73,6 +73,7 @@ button { cursor: pointer; }
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .pair.name { grid-template-columns: 92px 1fr; }
 fieldset { border: 0; margin: 0; padding: 0; }
+fieldset > .chips + .pair { margin-top: 12px; }
 legend { padding: 0 0 6px; font-size: 14px; font-weight: 500; color: var(--soft); }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .chip { position: relative; display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 6px 15px; border: 1.5px solid var(--line); border-radius: 22px; background: var(--card); font-size: 15px; cursor: pointer; }

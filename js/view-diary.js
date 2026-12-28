@@ -72,8 +72,7 @@
     let remove = false;
     const save = async (list, text) => {
       // Frisch lesen: Während das Fenster offen war, kann sich die Taube geändert haben
-      const b = TK.store.bird(bird.id);
-      if (!b) throw new Error('Diese Taube gibt es nicht mehr.');
+      const b = await TK.store.fresh(bird.id);
       await TK.store.saveBird({ ...b, diary: list(b.diary) });
       TK.toast(text); TK.render();
     };
@@ -89,7 +88,7 @@
         ${old && h`<button type="button" class="btn quiet danger-text" id="d-del">${icon('trash')}Eintrag löschen</button>`}`,
       onOpen: (d) => $('#d-del', d)?.addEventListener('click', () => { remove = true; $('form', d).requestSubmit(); }),
       onSubmit: async (fd) => {
-        if (remove) { await save((l) => l.filter((x) => x.id !== old.id), 'Eintrag gelöscht'); return; }
+        if (remove) { remove = false; await save((l) => l.filter((x) => x.id !== old.id), 'Eintrag gelöscht'); return; }
         const w = fd.get('weight').trim().replace(/\s*g$/i, '').replace(',', '.');
         if (w && !(/^\d{1,4}(\.\d+)?$/.test(w) && Math.round(Number(w) * 10) / 10 > 0 && Number(w) <= TK.MAX_WEIGHT)) return 'Bitte das Gewicht in Gramm angeben, zum Beispiel 285 oder 32,5.';
         const n = TK.cleanEntry({ ...Object.fromEntries(fd), id: old?.id, at: fd.get('at').slice(0, 16), weight: w ? Number(w) : null, droppings: fd.getAll('droppings') });

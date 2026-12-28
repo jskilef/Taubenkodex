@@ -91,15 +91,16 @@
         ${!isNew && h`<button type="button" class="btn quiet danger-text" id="m-del">${icon('trash')}Eintrag löschen</button>`}`,
       onOpen: (d) => $('#m-del', d)?.addEventListener('click', () => { remove = true; $('form', d).requestSubmit(); }),
       onSubmit: async (fd) => {
-        if (remove) { await onSave(null, v.id); return; }
-        const n = TK.cleanMed({ ...Object.fromEntries(fd), id: v.id, given: v.given });
+        if (remove) { remove = false; await onSave(null, v.id); return; }
+        const n = TK.cleanMed({ ...Object.fromEntries(fd), id: v.id });
         if (!n.name) return 'Bitte ein Mittel oder eine Behandlung angeben.';
         if (n.from && n.to && n.to < n.from) return 'Das Enddatum liegt vor dem Beginn.';
         await onSave(n, v.id);
       },
     });
   };
-  const mergeMed = (meds, m, id) => (!m ? meds.filter((x) => x.id !== id) : meds.some((x) => x.id === id) ? meds.map((x) => (x.id === id ? m : x)) : [...meds, m]);
+  // Abgehakte Gaben kommen immer aus dem vorhandenen Eintrag, nie aus dem Fenster
+  const mergeMed = (meds, m, id) => (!m ? meds.filter((x) => x.id !== id) : meds.some((x) => x.id === id) ? meds.map((x) => (x.id === id ? TK.medReplan(x, { ...m, given: x.given }) : x)) : [...meds, m]);
 
   // Optionale Auswahl; „Keine Angabe“ macht eine Wahl wieder rückgängig
   const situationChips = (status, name, val) => h`<fieldset><legend>${{ pflege: 'Aktuelle Situation', entlassen: 'Wohin?', haustaube: 'Wo lebt sie?', verstorben: 'Wie?' }[status]} (optional)</legend><div class="chips">${[...Object.entries(TK.SITUATIONS[status]), ['', 'Keine Angabe']].map(([k, l]) => h`<label class="chip"><input type="radio" name="${name}" value="${k}" ${checked(val === k)}>${l}</label>`)}</div></fieldset>`;
@@ -118,19 +119,15 @@
     return '';
   };
 
-  const fresh = (id) => {
-    const b = TK.store.bird(id);
-    if (!b) throw new Error('Diese Taube gibt es nicht mehr.');
-    return b;
-  };
+  const { fresh } = TK.store;
   Object.assign(TK.actions, {
-    'med-add': () => { if (!current) return; const { id } = current; medSheet(null, async (m, mid) => { const b = fresh(id); await TK.store.saveBird({ ...b, meds: mergeMed(b.meds, m, mid) }); TK.toast('Mittel eingetragen'); TK.render(); }); },
+    'med-add': () => { if (!current) return; const { id } = current; medSheet(null, async (m, mid) => { const b = await fresh(id); await TK.store.saveBird({ ...b, meds: mergeMed(b.meds, m, mid) }); TK.toast('Mittel eingetragen'); TK.render(); }); },
     'med-edit': (el) => {
       if (!current) return;
       const { id } = current;
       const med = current.meds.find((m) => m.id === el.dataset.med);
       if (!med) { TK.render(); return; }
-      medSheet(med, async (m, mid) => { const b = fresh(id); await TK.store.saveBird({ ...b, meds: mergeMed(b.meds, m, mid) }); TK.toast(m ? 'Mittel gespeichert' : 'Eintrag gelöscht'); TK.render(); });
+      medSheet(med, async (m, mid) => { const b = await fresh(id); await TK.store.saveBird({ ...b, meds: mergeMed(b.meds, m, mid) }); TK.toast(m ? 'Mittel gespeichert' : 'Eintrag gelöscht'); TK.render(); });
     },
     finish: (el) => {
       const b0 = current; if (!b0) return; const id = b0.id; const to = el.dataset.to; const name = TK.birdName(b0);
@@ -146,7 +143,7 @@
           <label class="field">${c.label} (optional)<input id="e-text" name="text" maxlength="${to === 'verstorben' ? 1000 : 300}"></label>`,
         onSubmit: async (fd) => {
           if (!fd.get('date')) return 'Bitte ein Datum angeben.';
-          const b = fresh(id);
+          const b = await fresh(id);
           const n = { ...b, status: to, situation: fd.get('situation'), [c.date]: fd.get('date'), [c.text]: fd.get('text') };
           const err = endError(n);
           if (err) return err;
@@ -160,13 +157,13 @@
       if (!current) return;
       const id = current.id;
       if (!await TK.confirm('Wieder in Pflege nehmen?', 'Enddatum und Angaben zu Entlassung, neuem Zuhause oder Tod werden dabei entfernt.', 'Wieder aufnehmen', false)) return;
-      await TK.store.saveBird({ ...fresh(id), status: 'pflege' });
+      await TK.store.saveBird({ ...await fresh(id), status: 'pflege' });
       TK.render();
     },
     'delete-bird': async () => {
       const b0 = current; if (!b0) return;
       if (!await TK.confirm(`${TK.birdName(b0)} löschen?`, 'Steckbrief, Foto, Tagebuch, Impfpass, Dateien und Medikation werden endgültig von diesem Gerät entfernt.')) return;
-      await TK.store.deleteBird(fresh(b0.id));
+      await TK.store.deleteBird(b0.id);
       TK.toast('Taube gelöscht');
       TK.go(TK.home, true);
     },
@@ -191,6 +188,7 @@
     // Gespeichert wird aus einem Beispiel eine echte Taube. Sie folgt dann dem Profil-Standard, nicht der Freigabe des Beispiels.
     const b = old ? { ...old, ...(old.demo && { privacy: null }) } : TK.cleanBird({ nr: TK.store.nextNr(), ageClass: 'unbekannt' });
     let { meds } = b;
+    const medEdits = []; // werden beim Speichern auf den dann aktuellen Stand angewendet
     let photo; // siehe store.saveBird
     let photoURL = old && TK.store.photoURL(old, 'full');
     let tempURL = null;
@@ -246,7 +244,7 @@
       $('#photo-del').hidden = $('#photo-crop').hidden = !photoURL;
     };
     const showMeds = () => { $('#form-meds').innerHTML = meds.length ? h`${meds.map((m) => medItem(m, 'form-med'))}` : h`<li class="hint">Keine Behandlung eingetragen.</li>`; };
-    const editMed = (m) => medSheet(m, (n, mid) => { meds = mergeMed(meds, n, mid); dirty(); showMeds(); });
+    const editMed = (m) => medSheet(m, (n, mid) => { medEdits.push([n, mid]); meds = mergeMed(meds, n, mid); dirty(); showMeds(); });
     TK.actions['form-med'] = (x) => { const m = meds.find((y) => y.id === x.dataset.med); if (m) editMed(m); };
     TK.onLeave = () => { alive = false; dropTempURL(); TK.actions['form-med'] = null; };
     const age = $('#f-age');
@@ -337,36 +335,46 @@
     });
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
+      const btn = $('.savebar .btn', form);
+      if (btn.disabled) return;
       addTag();
       const fd = new FormData(form);
-      const error = (msg, sel) => { $('.savebar .form-error').textContent = msg; $(sel)?.focus(); };
-      const nr = fd.get('nr').replace(/^#/, '').trim();
-      if (nr && !/^\d{1,6}$/.test(nr)) { error('Die Nummer darf nur aus Ziffern bestehen.', '#f-nr'); return; }
-      const twin = nr && S.birds.find((x) => x.nr === Number(nr) && x.id !== b.id);
-      if (twin) { error(`Die Nummer ${TK.nr(twin.nr)} gehört schon zu ${TK.birdName(twin)}.`, '#f-nr'); return; }
-      const inDate = fd.get('intakeDate');
-      if (!inDate || !TK.isDate(inDate)) { error('Bitte ein gültiges Aufnahmedatum angeben.', '#f-in'); return; }
-      if (inDate > TK.today()) { error('Das Aufnahmedatum liegt in der Zukunft.', '#f-in'); return; }
-      const next = { ...b, demo: false, ...Object.fromEntries([...fd].filter(([k]) => !/^[ps]_/.test(k) && k !== 'own_privacy' && k !== 'vHomeDate')), nr: Number(nr) || TK.store.nextNr(), situation: fd.get(`s_${fd.get('status')}`), tags: fd.getAll('tags'), meds, privacy: fd.has('own_privacy') ? TK.readPrivacy(fd, b.privacy) : null };
-      if (next.status !== 'entlassen') next.releaseDate = next.releasePlace = '';
-      // Beim Wechsel zu „Verstorben“ zählt eine schon gespeicherte Zeit als Haustaube (lässt sich im Formular anpassen oder leeren)
-      if (next.status !== 'haustaube') {
-        const vh = next.status === 'verstorben' ? (fd.has('vHomeDate') ? fd.get('vHomeDate') : b.homeDate) : '';
-        next.homeDate = vh;
-        next.homePlace = vh ? b.homePlace : '';
-      }
-      if (next.status !== 'verstorben') next.deathDate = next.deathReason = '';
-      const err = endError(next);
-      if (err) { error(err, { entlassen: '#f-rel', haustaube: '#f-home' }[next.status] || ((earlyHome(next) || futureHome(next)) && $('#f-vhome') ? '#f-vhome' : '#f-dea')); return; }
-      const btn = $('.savebar .btn');
+      const error = (msg, sel) => { btn.disabled = false; $('.savebar .form-error', form).textContent = msg; if (sel) $(sel)?.focus(); return null; };
+      // Prüft die Eingaben und setzt sie auf einen gespeicherten Stand. null: Es gab eine Fehlermeldung
+      const build = (cur) => {
+        const nr = fd.get('nr').replace(/^#/, '').trim();
+        if (nr && !/^\d{1,6}$/.test(nr)) return error('Die Nummer darf nur aus Ziffern bestehen.', '#f-nr');
+        const twin = nr && S.birds.find((x) => x.nr === Number(nr) && x.id !== b.id);
+        if (twin) return error(`Die Nummer ${TK.nr(twin.nr)} gehört schon zu ${TK.birdName(twin)}.`, '#f-nr');
+        const inDate = fd.get('intakeDate');
+        if (!inDate || !TK.isDate(inDate)) return error('Bitte ein gültiges Aufnahmedatum angeben.', '#f-in');
+        if (inDate > TK.today()) return error('Das Aufnahmedatum liegt in der Zukunft.', '#f-in');
+        const next = { ...cur, demo: false, ...Object.fromEntries([...fd].filter(([k]) => !/^[ps]_/.test(k) && k !== 'own_privacy' && k !== 'vHomeDate')), nr: Number(nr) || TK.store.nextNr(), situation: fd.get(`s_${fd.get('status')}`), tags: fd.getAll('tags'), meds: medEdits.reduce((l, [m, mid]) => mergeMed(l, m, mid), cur.meds), privacy: fd.has('own_privacy') ? TK.readPrivacy(fd, b.privacy) : null };
+        if (next.status !== 'entlassen') next.releaseDate = next.releasePlace = '';
+        // Beim Wechsel zu „Verstorben“ zählt eine schon gespeicherte Zeit als Haustaube (lässt sich im Formular anpassen oder leeren)
+        if (next.status !== 'haustaube') {
+          const vh = next.status === 'verstorben' ? (fd.has('vHomeDate') ? fd.get('vHomeDate') : cur.homeDate) : '';
+          next.homeDate = vh;
+          next.homePlace = vh ? cur.homePlace : '';
+        }
+        if (next.status !== 'verstorben') next.deathDate = next.deathReason = '';
+        const err = endError(next);
+        if (err) return error(err, { entlassen: '#f-rel', haustaube: '#f-home' }[next.status] || ((earlyHome(next) || futureHome(next)) && $('#f-vhome') ? '#f-vhome' : '#f-dea'));
+        return next;
+      };
+      if (!build(b)) return;
       btn.disabled = true;
+      let next;
+      // Tagebuch, Impfungen, Dateien und Gaben kommen aus dem gespeicherten Stand: Er kann neuer sein als dieses Formular.
+      try { if (old) next = build(await TK.store.fresh(b.id)); else { await TK.store.reload(); next = build(b); } } catch (x) { error(x.message); }
+      if (!next) return;
       try {
         const saved = await TK.store.saveBird(next, photo);
         dropTempURL();
         TK.dirty = false;
         TK.toast(old ? 'Änderungen gespeichert' : `${TK.birdName(saved)} ist im Kodex`);
         TK.go(`taube-${saved.id}`, true);
-      } catch (x) { btn.disabled = false; error(x.message); }
+      } catch (x) { error(x.message); }
     });
   };
 }

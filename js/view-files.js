@@ -48,6 +48,7 @@
     let picked = null;
     let pickedType = '';
     let manualName = false;
+    let manualKind = false;
     return TK.sheet({
       title: 'Datei hinterlegen', submit: 'Speichern',
       body: h`<div class="doc-picker">
@@ -64,6 +65,7 @@
         const info = $('#doc-picked', d);
         const err = $('.form-error', d);
         nameEl.addEventListener('input', () => { manualName = !!nameEl.value.trim(); });
+        d.addEventListener('change', (e) => { if (e.target.name === 'kind') manualKind = true; });
         input.addEventListener('change', () => {
           const f = input.files[0];
           err.textContent = '';
@@ -83,9 +85,7 @@
           const label = TK.FILE_TYPES[type].label;
           info.textContent = `${f.name} · ${label} · ${TK.bytes(f.size)}${type.startsWith('image/') ? ' · Metadaten (EXIF) werden entfernt' : ''}`;
           if (!manualName) nameEl.value = baseName(f.name) || f.name;
-          const guess = guessKind(f.name);
-          const radio = $(`[name=kind][value=${guess}]`, d);
-          if (radio) radio.checked = true;
+          if (!manualKind) $(`[name=kind][value=${guessKind(f.name)}]`, d).checked = true;
         });
       },
       onSubmit: async (fd) => {
@@ -125,6 +125,7 @@
       onOpen: (d) => $('#doc-del', d)?.addEventListener('click', () => { remove = true; $('form', d).requestSubmit(); }),
       onSubmit: async (fd) => {
         if (remove) {
+          remove = false;
           await TK.store.deleteFile(bird.id, f.id);
           TK.toast('Datei gelöscht');
           TK.render();
@@ -135,8 +136,7 @@
         const d = fd.get('date');
         if (!TK.isDate(d)) return 'Bitte ein gültiges Datum angeben.';
         if (d > TK.today()) return 'Das Datum liegt in der Zukunft.';
-        const fresh = TK.store.bird(bird.id);
-        if (!fresh) throw new Error('Diese Taube gibt es nicht mehr.');
+        const fresh = await TK.store.fresh(bird.id);
         const files = (fresh.files || []).map((x) => (x.id === f.id ? { ...x, name, kind: fd.get('kind'), date: d, notes: fd.get('notes') } : x));
         await TK.store.saveBird({ ...fresh, files });
         TK.toast('Datei gespeichert');

@@ -49,7 +49,7 @@
         <ul class="meds">${meds.map((m) => {
           const info = [m.dose, m.to && `bis ${TK.fmt(m.to)}`].filter(Boolean).join(' · ');
           return h`<li class="med-check-item"><div>
-            <p class="med-title"><b>${m.name}</b>${m.times > 1 && h`<span class="med-freq">${m.times}× täglich</span>`}</p>
+            <p class="med-title"><b>${m.name}</b>${TK.medTimes(m, day) > 1 && h`<span class="med-freq">${TK.medTimes(m, day)}× täglich</span>`}</p>
             ${info && h`<p>${info}</p>`}
             ${m.notes && h`<p class="pre">${m.notes}</p>`}
             ${TK.medDoseButtons(bird, m, day)}
@@ -71,8 +71,9 @@
     'med-toggle': (el) => {
       const { bird: bid, med: mid, day, slot } = el.dataset;
       if (!TK.isDate(day) || !/^[0-2]$/.test(slot)) return;
+      const give = el.getAttribute('aria-pressed') !== 'true'; // was man sieht, zählt: nicht umschalten, falls ein anderer Tab schneller war
       queue = queue.catch(() => {}).then(async () => {
-        const b = TK.store.bird(bid);
+        const b = await TK.store.fresh(bid).catch(() => null);
         if (!b) { TK.render(); return; }
         const key = `${day}:${slot}`;
         let changed = false;
@@ -80,7 +81,7 @@
           if (m.id !== mid) return m;
           changed = true;
           const cur = Array.isArray(m.given) ? m.given : [];
-          const given = cur.includes(key) ? cur.filter((x) => x !== key) : [...cur, key];
+          const given = [...cur.filter((x) => x !== key), ...(give ? [key] : [])];
           return { ...m, given };
         });
         if (!changed) { TK.render(); return; }

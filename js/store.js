@@ -4,6 +4,8 @@
   let db = null;
   const mem = Object.fromEntries(Object.keys(STORES).map((s) => [s, new Map()])); // Fallback, z. B. strenger Privatmodus
 
+  // Die Daten sind da, aber gerade nicht zugänglich: Dann nie mit einem leeren Speicher weitermachen.
+  const unusable = (text) => Object.assign(new Error(text), { unusable: true });
   const open = () => new Promise((resolve, reject) => {
     const r = indexedDB.open('taubenkodex', 3);
     r.onupgradeneeded = () => {
@@ -16,8 +18,9 @@
       r.result.onversionchange = () => { r.result.close(); TK.toast?.('Die App wurde in einem anderen Tab aktualisiert. Bitte neu laden.', true); };
       resolve(r.result);
     };
-    r.onerror = () => reject(r.error);
-    r.onblocked = () => reject(new Error('Datenbank blockiert'));
+    r.onerror = () => reject(r.error?.name === 'VersionError'
+      ? unusable('Deine Daten wurden schon mit einer neueren Version der App geöffnet. Sie sind noch da. Bitte die App ganz schließen und mit Internetverbindung neu öffnen, damit sie sich aktualisiert.') : r.error);
+    r.onblocked = () => reject(unusable('Eine ältere Version der App ist noch offen. Bitte andere Tabs mit dem Taubenkodex schließen und neu laden.'));
   });
   const req = (r) => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
   const all = (s) => (db ? req(db.transaction(s).objectStore(s).getAll()) : Promise.resolve([...mem[s].values()]));
@@ -105,7 +108,10 @@
   const store = TK.store = {
     all, get, write,
     async init() {
-      try { db = await open(); } catch (e) { console.warn('IndexedDB nicht verfügbar', e); S.persistent = false; }
+      try { db = await open(); } catch (e) {
+        if (e?.unusable) throw e;
+        console.warn('IndexedDB nicht verfügbar', e); S.persistent = false;
+      }
       await store.reload();
       if (!S.settings.seeded) {
         const settings = { ...S.settings, seeded: true };
@@ -145,6 +151,13 @@
       TK.onStore?.();
     },
     bird: (id) => S.birds.find((b) => b.id === id),
+    // Vor jeder Änderung frisch lesen: Ein anderer Tab kann die Taube inzwischen geändert haben.
+    async fresh(id) {
+      await store.reload();
+      const b = store.bird(id);
+      if (!b) throw new Error('Diese Taube gibt es nicht mehr.');
+      return b;
+    },
     nextNr: () => S.birds.reduce((m, b) => Math.max(m, b.nr), 0) + 1,
     photoURL: (b, size = 'thumb') => {
       if (b.photo) return b.photo;
@@ -153,10 +166,11 @@
       if (size === 'full' && !u.full && u.fullBlob) u.full = URL.createObjectURL(u.fullBlob);
       return u[size] || null;
     },
-    // photo: undefined = unverändert, null = entfernen, {full, thumb} = neu
+    // b: vollständiger, frisch gelesener Datensatz (siehe fresh) · photo: undefined = unverändert, null = entfernen, {full, thumb} = neu
     async saveBird(b, photo) {
       const old = store.bird(b.id);
       const ops = [];
+      for (const [k, max, what] of TK.LIMITS) if (b[k]?.length > max) throw new Error(`Mehr als ${TK.num(max)} ${what} je Taube sind nicht möglich.`);
       const bird = TK.cleanBird({ ...b, updatedAt: Date.now() });
       if (photo !== undefined) {
         if (old?.photoId) ops.push(['photos', 'delete', old.photoId]);
@@ -164,20 +178,23 @@
         if (photo) ops.push(['photos', 'put', { id: bird.photoId, ...photo }]);
       }
       ops.push(['birds', 'put', bird]);
-      if (!bird.demo && bird.area && !S.settings.areas.some((a) => a.toLowerCase() === bird.area.toLowerCase())) {
-        ops.push(['kv', 'put', { ...S.settings, areas: cleanAreas([...S.settings.areas, bird.area]) }]);
-      }
       await write(ops);
+      // Stadtteile als Vorschlag merken. Ein geänderter, sonst nirgends benutzter war ein Tippfehler und verschwindet wieder.
+      const same = (x, y) => x.toLowerCase() === y.toLowerCase();
+      const gone = old && !old.demo && old.area && !same(old.area, bird.area) && !S.birds.some((x) => x.id !== bird.id && !x.demo && same(x.area, old.area)) ? old.area : '';
+      if (!bird.demo && (gone || (bird.area && !S.settings.areas.some((a) => same(a, bird.area))))) {
+        await store.saveSettings((s) => ({ areas: cleanAreas([...(s.areas || []).filter((a) => !gone || !same(a, gone)), bird.area]) }));
+      }
       await store.reload();
       changed();
       navigator.storage?.persist?.().catch(() => {}); // schützt vor automatischem Aufräumen
       return bird;
     },
     async addFile(birdId, meta, blob) {
-      const old = store.bird(birdId);
-      if (!old) throw new Error('Diese Taube gibt es nicht mehr.');
+      const old = await store.fresh(birdId);
       const f = TK.cleanFile(meta);
       if (!f) throw new Error('Ungültige Dateiangaben.');
+      if ((old.files || []).length >= TK.MAX_FILES) throw new Error(`Mehr als ${TK.MAX_FILES} Dateien je Taube sind nicht möglich. Bitte zuerst eine alte löschen.`);
       const bird = TK.cleanBird({ ...old, files: [...(old.files || []), f], updatedAt: Date.now() });
       await write([['files', 'put', { id: f.id, blob }], ['birds', 'put', bird]]);
       await store.reload();
@@ -186,15 +203,15 @@
       return bird;
     },
     async deleteFile(birdId, fileId) {
-      const old = store.bird(birdId);
-      if (!old) throw new Error('Diese Taube gibt es nicht mehr.');
+      const old = await store.fresh(birdId);
       const bird = TK.cleanBird({ ...old, files: (old.files || []).filter((f) => f.id !== fileId), updatedAt: Date.now() });
       await write([['files', 'delete', fileId], ['birds', 'put', bird]]);
       await store.reload();
       changed();
       return bird;
     },
-    async deleteBird(b) {
+    async deleteBird(id) {
+      const b = await store.fresh(id);
       await write([
         ['birds', 'delete', b.id],
         ...(b.photoId ? [['photos', 'delete', b.photoId]] : []),
@@ -204,6 +221,7 @@
       changed();
     },
     async removeDemo() {
+      await store.reload();
       await write(S.birds.filter((b) => b.demo).flatMap((b) => [
         ['birds', 'delete', b.id],
         ...(b.photoId ? [['photos', 'delete', b.photoId]] : []),
@@ -213,10 +231,13 @@
     },
     saveSettings(patch) {
       const p = settingsChain.then(async () => {
-        const next = { ...S.settings, ...patch };
+        const now = { ...S.settings, ...await get('kv', 'settings') }; // ein anderer Tab kann sie geändert haben
+        const part = typeof patch === 'function' ? patch(now) : patch;
+        const next = { ...now, ...part };
         await write([['kv', 'put', next]]);
+        if (next.sk !== S.settings.sk) S.me = TK.publicKey(next.sk); // dort wurde inzwischen ein Backup eingespielt
         S.settings = next;
-        if ('privacy' in patch || 'memberName' in patch) changed();
+        if ('privacy' in part || 'memberName' in part) changed();
       });
       settingsChain = p.catch(() => {});
       return p;

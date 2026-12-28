@@ -17,7 +17,12 @@
     return [NAV[r] ? r : 'pflege']; // Startseite
   };
 
+  let broken = null; // Die Datenbank ließ sich nicht öffnen: Jede Ansicht zeigt nur den Grund.
   TK.render = () => {
+    if (broken) {
+      $('#view').innerHTML = TK.h`<div class="wrap empty"><h2>Deine Tauben lassen sich gerade nicht laden</h2><p>${broken.message}</p>${!broken.unusable && TK.h`<p>Bitte andere Tabs mit dem Taubenkodex schließen und neu laden.</p>`}<button class="btn primary" data-act="reload">Neu laden</button></div>`;
+      return null;
+    }
     TK.onLeave?.();
     TK.onLeave = null;
     const tip = $('#tip');
@@ -91,6 +96,7 @@
   addEventListener('beforeunload', (e) => { if (TK.dirty) e.preventDefault(); });
   addEventListener('scroll', () => { const r = document.body.dataset.route; if (r in listScroll) listScroll[r] = scrollY; }, { passive: true });
 
+  TK.actions.reload = () => location.reload();
   document.addEventListener('click', async (e) => {
     const el = e.target.closest('[data-act]');
     if (!el) return;
@@ -119,8 +125,9 @@
       if (failed) TK.toast(failed.message, true);
       if (back) TK.afterLogin();
     } catch (e) {
-      console.error(e);
-      $('#view').innerHTML = TK.h`<div class="wrap empty"><h2>Die Datenbank lässt sich nicht öffnen</h2><p>${e.message}</p><p>Bitte andere Tabs mit dem Taubenkodex schließen und neu laden.</p></div>`;
+      console.warn('Start nicht möglich', e);
+      broken = e;
+      TK.render();
     }
     if ('serviceWorker' in navigator && location.protocol.startsWith('http') && self === top) {
       // Diese Seite ist fertig geladen: Eine neue Version darf übernehmen und gilt ab dem nächsten Öffnen.

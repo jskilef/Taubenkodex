@@ -61,6 +61,9 @@
   const id = (v) => (typeof v === 'string' && /^[\w-]{1,64}$/.test(v) ? v : TK.uuid());
   const list = (v, max) => (Array.isArray(v) ? v.slice(0, max) : []);
   TK.str = str;
+  // Obergrenzen je Taube. Beim Speichern gibt es eine Meldung, statt dass Einträge still verschwinden.
+  TK.MAX_FILES = 200;
+  TK.LIMITS = [['diary', 5000, 'Tagebucheinträge'], ['vaccines', 500, 'Impfungen'], ['files', TK.MAX_FILES, 'Dateien'], ['meds', 200, 'Mittel'], ['tags', 40, 'Befunde']];
 
   TK.cleanPrivacy = (p) => ({
     // Früher freigegebene Steckbriefe zählen bei abgeschalteter Funktion nur noch in der Statistik
@@ -83,12 +86,14 @@
     }
     return [...out].sort().slice(-5000);
   };
+  // Frühere Zahl der Gaben: [{ to, times }], gültig bis einschließlich to. So behalten vergangene Tage ihren damaligen Plan.
+  const cleanWas = (v) => list(v, 200).map((x) => ({ to: date(x?.to), times: Number(x?.times) })).filter((x) => x.to && [1, 2, 3].includes(x.times)).sort((a, b) => a.to.localeCompare(b.to));
   TK.cleanMed = (m) => {
     const times = [1, 2, 3].includes(Number(m?.times)) ? Number(m.times) : 1;
     return {
       id: id(m?.id), name: str(m?.name, 120), dose: str(m?.dose, 200),
       from: date(m?.from), to: date(m?.to), notes: str(m?.notes, 1000),
-      times, given: cleanGiven(m?.given),
+      times, given: cleanGiven(m?.given), was: cleanWas(m?.was),
     };
   };
 
@@ -142,7 +147,7 @@
   const cleanFiles = (v) => {
     const seen = new Set();
     return (Array.isArray(v) ? v : []).map(TK.cleanFile).filter((f) => f && !seen.has(f.id) && seen.add(f.id))
-      .sort((a, b) => a.date.localeCompare(b.date) || a.addedAt - b.addedAt).slice(-200);
+      .sort((a, b) => a.date.localeCompare(b.date) || a.addedAt - b.addedAt).slice(-TK.MAX_FILES);
   };
 
   // --- Tagebuch: Gewicht, Fütterung, Kot und Zustand ---
@@ -211,9 +216,18 @@
   };
   TK.medActive = (m, day) => { const d = typeof day === 'string' && day ? day : TK.today(); return (!m.from || m.from <= d) && (!m.to || m.to >= d); };
   TK.medGiven = (m, day = TK.today(), slot = 0) => Array.isArray(m.given) && m.given.includes(`${day}:${slot}`);
-  // Gaben eines Tages: die jetzt vorgesehenen und was an dem Tag darüber hinaus abgehakt wurde
+  // Neue Zahl der Gaben: Wurde vor heute schon etwas abgehakt, gilt für die Tage davor weiter der alte Plan. Sonst war es eine Korrektur.
+  TK.medReplan = (old, next) => {
+    const today = TK.today();
+    const was = old.was || [];
+    if (old.times === next.times || !(old.given || []).some((x) => x.slice(0, 10) < today)) return { ...next, was };
+    const to = TK.addDays(today, -1);
+    return { ...next, was: was.some((x) => x.to >= to) ? was : [...was, { to, times: old.times }] };
+  };
+  TK.medTimes = (m, day = TK.today()) => (m.was || []).find((x) => day <= x.to)?.times || m.times;
+  // Gaben eines Tages: die damals vorgesehenen und was an dem Tag darüber hinaus abgehakt wurde
   TK.medSlots = (m, day = TK.today()) => {
-    const plan = MED_SLOTS[m.times] || MED_SLOTS[1];
+    const plan = MED_SLOTS[TK.medTimes(m, day)] || MED_SLOTS[1];
     const slots = [0, 1, 2].filter((i) => plan.includes(i) || TK.medGiven(m, day, i));
     return slots.map((slot) => ({ slot, label: slots.length === 1 ? 'Gegeben' : SLOT_NAMES[slot], on: TK.medGiven(m, day, slot) }));
   };
@@ -236,13 +250,14 @@
     items.sort((a, b) => Number(a.complete) - Number(b.complete) || (a.bird.status === 'pflege' ? 0 : 1) - (b.bird.status === 'pflege' ? 0 : 1) || a.bird.nr - b.bird.nr);
     return { items, done, total };
   };
-  // Offene Folgetermine einer Taube (erledigt, sobald dieselbe Impfung später erneut eingetragen wurde)
+  // Offene Folgetermine einer Taube. Erledigt, sobald spätere Impfungen alles abdecken: „PMV + Rota“ erledigt auch „PMV“.
+  const vacParts = (v) => { const all = v.against.toLowerCase(); const l = all.split(/\s*(?:[+,/&]|\bund\b)\s*/).filter(Boolean); return l.length ? l : [all]; };
   TK.openVaccines = (b) => {
     const l = b.vaccines || [];
     return l.filter((v, i) => {
       if (!v.nextDate) return false;
-      const key = v.against.toLowerCase();
-      return !l.some((o, j) => j !== i && o.against.toLowerCase() === key && (o.date > v.date || (o.date === v.date && j > i)));
+      const later = new Set(l.filter((o, j) => o.date > v.date || (o.date === v.date && j > i)).flatMap(vacParts));
+      return !vacParts(v).every((x) => later.has(x));
     }).sort((a, b) => a.nextDate.localeCompare(b.nextDate));
   };
   TK.dueVaccines = (birds, horizon = TK.VACCINE_REMIND_DAYS) => {
@@ -272,7 +287,7 @@
     if (p.ort === 'genau') o.exact = b.exact;
     if (f.foto) o.photoId = b.photoId;
     if (f.befunde) { o.tags = b.tags; o.findings = b.findings; }
-    if (f.medikation) o.meds = b.meds.map(({ given: _, ...m }) => m);
+    if (f.medikation) o.meds = b.meds.map(({ given: _, was: __, ...m }) => m);
     if (f.sonstiges) { o.traits = b.traits; o.character = b.character; o.notes = b.notes; }
     if (f.ring) o.ring = b.ring;
     if (f.auswilderung) { o.releasePlace = b.releasePlace; o.homePlace = b.homePlace; }

@@ -248,20 +248,23 @@
     }
     return JSON.stringify({ k: st.keyId, slots, box: await sealJSON(raw, g.log, `liste|${g.id}`) });
   };
-  // Ergebnis: { log, keyId, key } | 'kein-fach' | null
+  // Ergebnis: { log, keyId, key, named } | 'kein-fach' | null. named: Die Liste hat ein Fach für mich.
+  // Ohne Fach, aber mit bekanntem Schlüssel lässt sie sich trotzdem lesen: So erfährt auch, wer auf einem unterlegenen Zweig
+  // aufgenommen wurde, dass die Aufnahme nicht gilt.
   const unpackState = async (g, ev) => {
     let c;
     try { c = JSON.parse(ev.content); } catch { return null; }
     if (!c || !/^[\w-]{16}$/.test(c.k || '')) return null;
     const s = slotKeys(S.settings.sk, ev.pubkey, g, c.k);
     let key = g.keys[c.k];
-    if (typeof c.slots?.[s.id] !== 'string') return 'kein-fach';
+    const named = typeof c.slots?.[s.id] === 'string';
+    if (!named && !key) return 'kein-fach';
     try {
       if (!key) key = b64url(await open(s.key, c.slots[s.id], c.k));
       const log = await openJSON(unb64url(key), c.box, `liste|${g.id}`);
       const st = Array.isArray(log) && log.every((o) => typeof o?.d === 'string' && typeof o?.s === 'string') ? replay(log) : null;
       if (st?.id !== g.id || !st.admins.includes(ev.pubkey) || st.keyId !== c.k) return null;
-      return { log: log.map(({ d, s: sig }) => ({ d, s: sig })), keyId: c.k, key };
+      return { log: log.map(({ d, s: sig }) => ({ d, s: sig })), keyId: c.k, key, named };
     } catch { return null; }
   };
 
@@ -470,7 +473,9 @@
         // Schlüssel aus der eigenen Vorgeschichte (pastKeys) sind sicher veraltet, unabhängig von den Uhren.
         let c;
         try { c = JSON.parse(content); } catch { continue; }
-        const sent = rows.get(`${g.id}|${S.me}|${listTags(g)[0]}`)?.ev.created_at || 0;
+        // Meine eigene Liste zählt nur gegen Rangniedrigere: Wer über mir steht, kann mich ausgeschlossen haben, während ich offline weitergearbeitet habe.
+        const above = st?.admins.includes(ev.pubkey) && !(st.admins.includes(S.me) && st.admins.indexOf(S.me) < st.admins.indexOf(ev.pubkey));
+        const sent = above ? 0 : rows.get(`${g.id}|${S.me}|${listTags(g)[0]}`)?.ev.created_at || 0;
         if (g.status === 'aktiv' && st?.admins.includes(ev.pubkey) && !st.pastKeys.has(c.k) && at > Math.max(g.listAt, sent) - SKEW) {
           g.status = 'draussen'; g.outAt = Math.min(at, now()); g.outBy = ev.pubkey; g.outKey = c.k; changed = true; dirty = true; list.push(...parts);
         }
@@ -483,9 +488,9 @@
         const cur = TK.groupState(g);
         // Der Schlüssel eines unterlegenen Zweigs taucht nie in pastKeys auf. Dann hebt eine sicher jüngere Liste, die mich nennt,
         // den Ausschluss auf: von derselben Admin-Person (gleiche Uhr) oder jünger, als Uhren voneinander abweichen dürfen.
-        const back = g.outKey && cur.members.has(S.me) && at >= g.outAt + (ev.pubkey === g.outBy ? 0 : SKEW);
+        const back = g.outKey && got.named && cur.members.has(S.me) && at >= g.outAt + (ev.pubkey === g.outBy ? 0 : SKEW);
         if (back || (g.outBy && !cur.admins.includes(g.outBy)) || (g.outKey && cur.pastKeys.has(g.outKey))) { g.outAt = 0; g.outBy = ''; g.outKey = ''; dirty = true; }
-        const state = cur.members.has(S.me) ? (!g.outKey && at >= g.outAt ? 'aktiv' : g.status) : 'draussen';
+        const state = !cur.members.has(S.me) ? 'draussen' : got.named && !g.outKey && at >= g.outAt ? 'aktiv' : g.status;
         if (state !== g.status) { g.status = state; changed = true; dirty = true; }
         list.push(...parts);
       }

@@ -11,12 +11,18 @@
     return `in ${TK.sinceDays(left)} (${TK.fmt(v.nextDate)})`;
   };
 
-  // --- Kalender-Export (RFC 5545, ganztägiger Termin mit Erinnerung 1 Tag vorher) ---
+  // --- Kalender-Export (RFC 5545, ganztägiger Termin mit Erinnerung am Vortag um 9 Uhr) ---
   const escIcs = (s) => String(s || '').replace(/\\/g, '\\\\').replace(/\r?\n/g, '\\n').replace(/;/g, '\\;').replace(/,/g, '\\,');
+  // Höchstens 75 Bytes je Zeile, ohne ein Zeichen (Umlaut, Emoji) zu zerteilen
   const foldIcs = (line) => {
-    const out = [];
-    for (let i = 0; i < line.length; i += 70) out.push((i ? ' ' : '') + line.slice(i, i + 70));
-    return out.join('\r\n');
+    const bytes = (c) => { const n = c.codePointAt(0); return n < 0x80 ? 1 : n < 0x800 ? 2 : n < 0x10000 ? 3 : 4; };
+    let out = '';
+    let size = 0;
+    for (const c of line) {
+      if (size + bytes(c) > 75) { out += '\r\n '; size = 1; }
+      out += c; size += bytes(c);
+    }
+    return out;
   };
   TK.vaccineIcs = (bird, v) => {
     const kind = TK.VACCINE_NEXT[v.nextKind] || 'Folgeimpfung';
@@ -46,7 +52,7 @@
       `DESCRIPTION:${escIcs(desc)}`,
       'BEGIN:VALARM',
       'ACTION:DISPLAY',
-      'TRIGGER:-P1D',
+      'TRIGGER:-PT15H',
       `DESCRIPTION:${escIcs(`Morgen: ${kind} ${v.against} für ${TK.birdName(bird)}`)}`,
       'END:VALARM',
       'END:VEVENT',
@@ -106,8 +112,7 @@
     const title = old ? 'Impfung bearbeiten' : preset?.title || 'Impfung eintragen';
 
     const save = async (update, msg) => {
-      const b = TK.store.bird(bird.id);
-      if (!b) throw new Error('Diese Taube gibt es nicht mehr.');
+      const b = await TK.store.fresh(bird.id);
       await TK.store.saveBird({ ...b, vaccines: update(b.vaccines || []) });
       TK.toast(msg);
       TK.render();
@@ -152,7 +157,7 @@
         $('#v-del', d)?.addEventListener('click', () => { remove = true; $('form', d).requestSubmit(); });
       },
       onSubmit: async (fd) => {
-        if (remove) { await save((l) => l.filter((x) => x.id !== old.id), 'Impfung gelöscht'); return; }
+        if (remove) { remove = false; await save((l) => l.filter((x) => x.id !== old.id), 'Impfung gelöscht'); return; }
         const against = fd.get('against').trim();
         if (!against) return 'Bitte angeben, wogegen geimpft wurde.';
         const d = fd.get('date');
