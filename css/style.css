@@ -58,7 +58,7 @@ button { cursor: pointer; }
 .btn.quiet { background: none; }
 .btn.small { min-height: 44px; padding: 6px 14px; font-size: 15px; }
 .btn:active, .round:active { transform: scale(.98); }
-.btn:disabled { opacity: .55; }
+.btn:disabled, .round:disabled { opacity: .55; cursor: default; }
 .danger-text { color: var(--danger); }
 .link { background: none; border: 0; padding: 10px 0; color: var(--link); text-decoration: underline; text-align: left; }
 .link.danger-text { color: var(--danger); }
@@ -292,7 +292,7 @@ form#privacy-form { display: grid; gap: 16px; }
 .sheet-body .panel { padding: 0; }
 .sheet .form-error { padding: 0 20px 8px; }
 .sheet footer { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 10px; padding: 12px 20px calc(16px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--line); }
-#toast { position: fixed; z-index: 60; left: 50%; bottom: calc(var(--nav) + 20px + env(safe-area-inset-bottom, 0px)); translate: -50% 20px; width: max-content; max-width: calc(100vw - 32px); padding: 12px 20px; border-radius: 16px; background: #1d2a36; color: #fff; opacity: 0; pointer-events: none; transition: .2s; }
+#toast { position: fixed; z-index: 60; inset: auto auto calc(var(--nav) + 20px + env(safe-area-inset-bottom, 0px)) 50%; margin: 0; border: 0; translate: -50% 20px; width: max-content; max-width: calc(100vw - 32px); padding: 12px 20px; border-radius: 16px; background: #1d2a36; color: #fff; opacity: 0; pointer-events: none; transition: .2s; }
 #toast.show { opacity: 1; translate: -50% 0; }
 #toast.error { background: #a8323a; }
 

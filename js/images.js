@@ -59,16 +59,17 @@
         };
         const fingers = new Map();
         const middle = () => { const p = [...fingers.values()]; return { x: p.reduce((s, q) => s + q.x, 0) / p.length, y: p.reduce((s, q) => s + q.y, 0) / p.length, gap: p.length > 1 ? Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y) : 0 }; };
-        box.addEventListener('pointerdown', (e) => { if (e.button) return; box.setPointerCapture(e.pointerId); fingers.set(e.pointerId, { x: e.clientX, y: e.clientY }); });
+        box.addEventListener('pointerdown', (e) => { if (e.button) return; try { box.setPointerCapture(e.pointerId); } catch {} fingers.set(e.pointerId, { x: e.clientX, y: e.clientY }); });
         box.addEventListener('pointermove', (e) => {
           if (!fingers.has(e.pointerId)) return;
           const a = middle(); fingers.set(e.pointerId, { x: e.clientX, y: e.clientY }); const b = middle();
           const r = box.getBoundingClientRect();
+          if (!r.width || !r.height) return;
           x -= ((b.x - a.x) / r.width) * side; y -= ((b.y - a.y) / r.height) * side;
           if (a.gap && b.gap) resize((side * a.gap) / b.gap, (b.x - r.left) / r.width, (b.y - r.top) / r.height); else draw();
         });
         for (const t of ['pointerup', 'pointercancel']) box.addEventListener(t, (e) => fingers.delete(e.pointerId));
-        box.addEventListener('wheel', (e) => { e.preventDefault(); const r = box.getBoundingClientRect(); resize(side * Math.exp(between(e.deltaY, -100, 100) / 400), (e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height); }, { passive: false });
+        box.addEventListener('wheel', (e) => { e.preventDefault(); const r = box.getBoundingClientRect(); if (!r.width || !r.height) return; resize(side * Math.exp(between(e.deltaY, -100, 100) / 400), (e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height); }, { passive: false });
         box.addEventListener('keydown', (e) => {
           const move = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
           if (!move) return;
@@ -83,7 +84,8 @@
     return ok ? { x, y, side, whole: W === H && side === base } : null;
   });
 
-  // JPEG ohne EXIF, XMP, IPTC, MPF, Kommentare oder angehängte Daten? Erlaubt sind nur JFIF (APP0), ICC-Farbprofil (APP2) und Adobe (APP14).
+  // JPEG ohne EXIF, XMP, IPTC, MPF, Kommentare, JFIF-Vorschauen oder angehängte Daten? Erlaubt sind nur JFIF (APP0 ohne Vorschau), ICC-Farbprofil (APP2) und Adobe (APP14).
+  const JFIF = [0x4a, 0x46, 0x49, 0x46, 0x00]; // "JFIF\0"
   const ICC = [0x49, 0x43, 0x43, 0x5f, 0x50, 0x52, 0x4f, 0x46, 0x49, 0x4c, 0x45, 0x00]; // "ICC_PROFILE\0"
   const isClean = (b) => {
     if (b.length < 4 || b[0] !== 0xff || b[1] !== 0xd8) return false;
@@ -94,11 +96,14 @@
       if (i + 1 >= b.length) return false;
       const m = b[i + 1];
       if (m === 0xd9) return hasScan && i + 2 === b.length; // EOI exakt am Dateiende
+      if (m === 0x00 || m === 0xd8) return false;
       if (m === 0x01 || (m >= 0xd0 && m <= 0xd7)) { i += 2; continue; }
       if (i + 4 > b.length) return false;
       const len = b[i + 2] * 256 + b[i + 3];
       if (len < 2 || i + 2 + len > b.length) return false;
-      if (m === 0xfe || (m >= 0xe0 && m <= 0xef && m !== 0xe0 && m !== 0xee && !(m === 0xe2 && len >= 14 && ICC.every((v, k) => b[i + 4 + k] === v)))) return false;
+      const jfifOk = m === 0xe0 && len === 16 && JFIF.every((v, k) => b[i + 4 + k] === v) && b[i + 16] === 0 && b[i + 17] === 0;
+      const iccOk = m === 0xe2 && len >= 14 && ICC.every((v, k) => b[i + 4 + k] === v);
+      if (m === 0xfe || (m >= 0xe0 && m <= 0xef && m !== 0xee && !jfifOk && !iccOk)) return false;
       i += 2 + len;
       if (m === 0xda) {
         hasScan = true;

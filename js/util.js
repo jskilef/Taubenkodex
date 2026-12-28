@@ -80,13 +80,17 @@ window.TK = {};
   TK.icon = (name) => new Safe(`<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ''}</svg>`);
 
   // --- Rückmeldungen ---
-  let toastTimer;
+  let toastTimer; let toastHide;
   TK.toast = (msg, isError = false) => {
     const t = TK.$('#toast');
     t.textContent = msg;
     t.className = isError ? 'show error' : 'show';
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { t.className = ''; }, isError ? 7000 : 3200);
+    clearTimeout(toastTimer); clearTimeout(toastHide);
+    if (typeof t.showPopover === 'function') { try { t.hidePopover(); } catch {} try { t.showPopover(); } catch {} }
+    toastTimer = setTimeout(() => {
+      t.className = '';
+      if (typeof t.hidePopover === 'function') toastHide = setTimeout(() => { try { t.hidePopover(); } catch {} }, 250);
+    }, isError ? 7000 : 3200);
   };
 
   // Bottom-Sheet. onSubmit bekommt FormData; Rückgabe einer Zeichenkette = Fehlermeldung, Sheet bleibt offen.
@@ -104,15 +108,20 @@ window.TK = {};
       ${submit && h`<button class="btn ${danger ? 'danger' : 'primary'}">${submit}</button>`}</footer></form>`;
     document.body.append(d);
     let result = null;
-    d.addEventListener('click', (e) => { if (e.target === d || e.target.closest('[data-close]')) d.close(); });
+    let busy = false;
+    d.addEventListener('cancel', (e) => { if (busy) e.preventDefault(); });
+    d.addEventListener('click', (e) => { if (!busy && (e.target === d || e.target.closest('[data-close]'))) d.close(); });
     d.addEventListener('close', () => { d.remove(); resolve(result); if (TK.stale) TK.onSync(); });
     d.firstChild.addEventListener('submit', async (e) => {
       e.preventDefault();
-      const btn = TK.$('footer .btn:last-child', d);
-      btn.disabled = true;
+      if (busy) return;
+      busy = true;
+      const btns = TK.$$('footer .btn, [data-close]', d);
+      btns.forEach((b) => { b.disabled = true; });
       let err = null;
       try { err = onSubmit ? await onSubmit(new FormData(e.target), d) : null; } catch (x) { err = x.message; }
-      btn.disabled = false;
+      busy = false;
+      btns.forEach((b) => { b.disabled = false; });
       if (typeof err === 'string') { TK.$('.form-error', d).textContent = err; return; }
       result = err ?? true;
       d.close();

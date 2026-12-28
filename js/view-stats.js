@@ -95,5 +95,6 @@
   document.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') hide(); });
   document.addEventListener('focusin', show);
   document.addEventListener('focusout', hide);
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hide(); });
   document.addEventListener('scroll', hide, { passive: true });
 }

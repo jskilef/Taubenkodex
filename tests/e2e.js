@@ -518,27 +518,54 @@ if (PART) (async () => {
       const mpf = new Uint8Array([0xff, 0xe2, 0x00, 0x08, 0x4d, 0x50, 0x46, 0x00, 0x01, 0x02]);
       const withMpf = new Blob([raw.subarray(0, 2), mpf, raw.subarray(2)], { type: 'image/jpeg' });
       const mpfOut = await TK.cleanPhoto(withMpf, 800);
+      // JFIF APP0 mit eingebetteter 1x1-Vorschau (len=19, Xthumb=1, Ythumb=1 + 3 RGB-Bytes)
+      const jfifThumb = new Uint8Array([0xff, 0xe0, 0x00, 0x13, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x01, 0x01, 0xde, 0xad, 0xbe]);
+      const withJfifThumb = new Blob([raw.subarray(0, 2), jfifThumb, raw.subarray(2)], { type: 'image/jpeg' });
+      const jfifOut = await TK.cleanPhoto(withJfifThumb, 800);
       return {
         fakeNull: fakeOut === null,
         bigMax: Math.max(bigBmp.width, bigBmp.height),
         trailingClean: !(await trailingOut.text()).includes('GEHEIM'),
         mpfStripped: !(await mpfOut.text()).includes('MPF\0'),
+        jfifThumbStripped: jfifOut !== null && jfifOut !== withJfifThumb,
       };
     });
-    assert.deepEqual(imgRes, { fakeNull: true, bigMax: 300, trailingClean: true, mpfStripped: true });
+    assert.deepEqual(imgRes, { fakeNull: true, bigMax: 300, trailingClean: true, mpfStripped: true, jfifThumbStripped: true });
 
-    // 3. Defektes Base64 und defektes Backup-Salt werfen keine rohen Ausnahmen
+    // 3. Defektes Base64, defektes Backup-Salt, unverschlüsselte Fotozeile im geschützten Backup und ungültige Zeilennummern
     const b64Err = await p.evaluate(async () => {
       const badBlob = TK.dataURLToBlob('data:image/jpeg;base64,A');
       let saltErr = '';
       try { await TK.openBackup({ enc: { iterations: 600000, salt: '!' } }, 'pw'); } catch (e) { saltErr = e.message; }
-      return [badBlob, saltErr];
+      const cv = document.createElement('canvas'); cv.width = cv.height = 40; cv.getContext('2d').fillRect(0, 0, 10, 10);
+      const url = cv.toDataURL('image/jpeg');
+      const full = TK.dataURLToBlob(url);
+      const bird = await TK.store.saveBird(TK.cleanBird({ id: 'enc1', nr: 95, name: 'Geschützt' }), { full, thumb: full });
+      const rawText = await (await TK.makeBackup('geheim123')).data.text();
+      const [head] = rawText.split('\n');
+      const plainPhoto = JSON.stringify({ app: 'taubenkodex', kind: 'foto', version: 1, id: bird.photoId, full: url, thumb: url });
+      const tampered = await TK.openBackup(await TK.readFile(new Blob([`${head}\n${plainPhoto}`])), 'geheim123');
+      tampered.birds.find((x) => x.id === 'enc1').updatedAt += 1000;
+      await TK.restoreBackup(tampered, 'merge'); // älteres Foto bleibt, unverschlüsselte Zeile zählt als fehlend
+      const badIdx = await TK.readFile(new Blob([JSON.stringify({ app: 'taubenkodex', kind: 'backup', version: 1, birds: [{ id: 'bi', nr: 96, photoId: 'p1' }], photoFiles: { p1: 'toString' } })]));
+      await TK.restoreBackup(badIdx, 'merge');
+      return [badBlob, saltErr, tampered.missing, badIdx.missing];
     });
-    assert.equal(b64Err[0], null); assert.match(b64Err[1], /beschädigt/);
+    assert.equal(b64Err[0], null); assert.match(b64Err[1], /beschädigt/); assert.deepEqual(b64Err.slice(2), [1, 1]);
 
-    // 4. Ein falsches Datum aus der Zukunft verdrängt die echten Zahlen nicht aus der Zeitreihe
-    const fut = await p.evaluate(() => { const real = [40, 20, 0].map((n) => ({ intakeDate: TK.daysAgo(n), status: 'pflege', tags: [] })); const sum = (l) => { const { series } = TK.stats(l); return [series.reduce((n, s) => n + s.value, 0), series.at(-1).key === TK.today().slice(0, 7)]; }; const late = TK.cleanAnon({ month: '9999-12', status: 'pflege' }); return [sum([...real, late]), sum([late])]; });
-    assert.deepEqual(fut, [[3, true], [0, true]]);
+    // 4. Zukunftsmonate werden von cleanAnon abgelehnt; auch rohe Zukunftsdaten dehnen die Zeitreihe nicht
+    const fut = await p.evaluate(() => {
+      const rejected = TK.cleanAnon({ month: '9999-12', status: 'pflege' }) === null && TK.cleanAnon({ month: '1980-01', status: 'pflege' }) === null;
+      const real = [40, 20, 0].map((n) => ({ intakeDate: TK.daysAgo(n), status: 'pflege', tags: [] }));
+      const late = { intakeDate: '9999-12-01', status: 'pflege', tags: [] };
+      const sum = (l) => { const { series } = TK.stats(l); return [series.reduce((n, s) => n + s.value, 0), series.at(-1).key === TK.today().slice(0, 7)]; };
+      const cleanEdge = [
+        TK.cleanEntry({ at: '2026-12-01T08:00', weight: true }).weight,
+        Number.isFinite(TK.cleanBird({ createdAt: Infinity, updatedAt: Infinity }).updatedAt),
+      ];
+      return { rejected, withReal: sum([...real, late]), onlyLate: sum([late]), cleanEdge };
+    });
+    assert.deepEqual(fut, { rejected: true, withReal: [3, true], onlyLate: [0, true], cleanEdge: [null, true] });
 
     // 5. Relay-Prüfung lehnt 4 ungültige Adressen ab (kein stilles Zurücksetzen auf Standard)
     await p.evaluate(() => TK.foundGroup('RelayTest'));
@@ -548,43 +575,81 @@ if (PART) (async () => {
     await p.waitForSelector('dialog .form-error:has-text("wss://")');
     await sheet(p, 'Abbrechen'); await gone(p);
 
-    // 6. Verstorbene Haustaube: Einzugsdatum im Formular änder- und leerbar
+    // 6. Verstorbene Haustaube: Einzugsdatum vor Aufnahme oder in der Zukunft abgelehnt; leerbar; freie Altersangabe bleibt am Anschlag
     await p.evaluate(async () => {
-      await TK.store.saveBird(TK.cleanBird({ id: 'vh1', nr: 99, name: 'Hanna', status: 'verstorben', intakeDate: TK.daysAgo(10), homeDate: TK.daysAgo(5), deathDate: TK.daysAgo(1) }));
+      await TK.store.saveBird(TK.cleanBird({ id: 'vh1', nr: 99, name: 'Hanna', status: 'verstorben', intakeDate: TK.daysAgo(10), homeDate: TK.daysAgo(5), deathDate: '', ageEst: 'laut Praxis alt' }));
     });
     await go(p, 'bearbeiten-vh1'); assert.equal(await p.locator('#f-vhome').count(), 1);
+    await p.click('[data-age="-1"]'); assert.equal(await p.textContent('#age-out'), 'laut Praxis alt');
+    await p.fill('#f-vhome', await p.evaluate(() => TK.daysAgo(-2))); await p.click('.savebar .btn'); await p.waitForSelector('text=liegt in der Zukunft'); assert.equal(await p.evaluate(() => document.activeElement.id), 'f-vhome');
     await p.fill('#f-vhome', await p.evaluate(() => TK.daysAgo(11))); await p.click('.savebar .btn'); await p.waitForSelector('text=liegt vor der Aufnahme'); assert.equal(await p.evaluate(() => document.activeElement.id), 'f-vhome');
     await p.fill('#f-vhome', ''); await p.click('.savebar .btn'); await p.waitForSelector('.portrait');
     assert.equal(await p.evaluate(() => TK.store.bird('vh1').homeDate), '');
 
-    // 7. Barrierefreiheit: Tooltip verschwindet bei focusout, Diagrammpunkte haben aria-label
+    // 6b. Tagebuch lehnt Gewichte unter 0,1 g ab; laufende Dialog-Aktionen schließen nicht bei Escape; Toast liegt im Top Layer
+    await p.click('[data-act=diary-add]'); await p.fill('#d-weight', '0,01'); await sheet(p, 'Speichern');
+    await p.waitForSelector('dialog .form-error:has-text("Gewicht in Gramm")');
+    await sheet(p, 'Abbrechen'); await gone(p);
+    const uiGuards = await p.evaluate(async () => {
+      let release;
+      const done = TK.sheet({ title: 'Wartet', submit: 'Los', body: TK.h`<p>Test</p>`, onSubmit: () => new Promise((r) => { release = r; }) });
+      const d = document.querySelector('dialog');
+      d.querySelector('form').requestSubmit();
+      await new Promise((r) => setTimeout(r, 20));
+      d.dispatchEvent(new Event('cancel', { cancelable: true }));
+      const stillOpen = d.open;
+      TK.toast('Im Vordergrund');
+      const toastTop = document.querySelector('#toast').matches(':popover-open');
+      release(null);
+      await done;
+      return { stillOpen, toastTop };
+    });
+    assert.deepEqual(uiGuards, { stillOpen: true, toastTop: true });
+
+    // 7. Barrierefreiheit: Tooltip verschwindet bei focusout und Escape, Diagrammpunkte haben aria-label
     await go(p, 'statistik');
     const a11y = await p.evaluate(() => {
       const seg = document.querySelector('.stackbar i');
       seg.focus();
       const shown = !document.querySelector('#tip').hidden;
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      const hiddenAfterEsc = document.querySelector('#tip').hidden;
+      seg.focus();
       seg.blur();
-      return { hasLabel: !!seg.getAttribute('aria-label'), shown, hiddenAfterBlur: document.querySelector('#tip').hidden };
+      return { hasLabel: !!seg.getAttribute('aria-label'), shown, hiddenAfterEsc, hiddenAfterBlur: document.querySelector('#tip').hidden };
     });
-    assert.deepEqual(a11y, { hasLabel: true, shown: true, hiddenAfterBlur: true });
+    assert.deepEqual(a11y, { hasLabel: true, shown: true, hiddenAfterEsc: true, hiddenAfterBlur: true });
 
     // Mit dem Finger bleibt der Wert stehen, auch wenn derselbe Punkt noch einmal angetippt wird
     await p.evaluate(() => TK.store.saveBird(TK.cleanBird({ id: 'tipp', nr: 98, diary: [3, 2, 1].map((n, i) => ({ at: `${TK.daysAgo(n)}T08:00`, weight: 250 + i * 5 })) })));
     await go(p, 'taube-tipp'); await p.locator('.curve').scrollIntoViewIfNeeded(); await p.waitForTimeout(100);
     for (const [i, w] of [[1, '255 g'], [1, '255 g'], [2, '260 g']]) { const q = await p.locator('.hit').nth(i).boundingBox(); await p.touchscreen.tap(q.x + q.width / 2, q.y + q.height / 2); await p.waitForTimeout(100); assert(await p.locator('#tip').isVisible(), w); assert((await p.textContent('#tip')).endsWith(w)); }
 
-    // 8. Rückkehr zur Startseite ohne Hash lädt Daten neu; ?state= wird bei deaktiviertem autoBackup ignoriert
+    // 8. Rückkehr zur Startseite ohne Hash lädt Daten neu; Relays werden auch im Formular geweckt; ?state= wird ignoriert
     const p2 = await device();
     await p2.goto(`${URL_}?state=fremd`); await p2.waitForSelector('.hero');
     assert.equal(await p2.evaluate(() => location.hash), '');
     const reloaded = await p2.evaluate(async () => {
-      let n = 0; const orig = TK.store.reload; TK.store.reload = async (...args) => { n++; return orig(...args); };
+      let n = 0; let retried = 0;
+      const orig = TK.store.reload; TK.store.reload = async (...args) => { n++; return orig(...args); };
+      const origRetry = TK.sync.retryNow; TK.sync.retryNow = () => { retried++; return origRetry(); };
       document.dispatchEvent(new Event('visibilitychange'));
       await new Promise((r) => setTimeout(r, 100));
-      TK.store.reload = orig;
-      return n;
+      location.hash = 'neu';
+      await new Promise((r) => setTimeout(r, 80));
+      document.dispatchEvent(new Event('visibilitychange'));
+      await new Promise((r) => setTimeout(r, 80));
+      TK.store.reload = orig; TK.sync.retryNow = origRetry;
+      return [n, retried];
     });
-    assert(reloaded >= 1);
+    assert.deepEqual(reloaded, [1, 2]);
+    // settleNumbers läuft auch bei Nummer 999999 nicht über 1e6 hinaus
+    const maxNrOk = await p2.evaluate(async () => {
+      await TK.restoreBackup({ birds: [{ id: 'max1', nr: 999999, name: 'A' }, { id: 'max2', nr: 999999, name: 'B' }] }, 'merge');
+      const [a, b] = [TK.store.bird('max1').nr, TK.store.bird('max2').nr];
+      return a > 0 && a < 1e6 && b > 0 && b < 1e6 && a !== b;
+    });
+    assert.equal(maxNrOk, true);
     await p2.context().close();
     await p.context().close();
   });
@@ -646,14 +711,29 @@ if (PART) (async () => {
       return { json: { files: [...d.keys()].filter((x) => (x === 'ORDNER') === dirs).map((x) => ({ id: x, name: x })) } };
     }));
     await auth('https://login.microsoftonline.com/common/oauth2/v2.0/authorize*', 'onedrive'); await token('https://login.microsoftonline.com/common/oauth2/v2.0/token', 'onedrive');
+    const sessions = new Map();
     await on('https://graph.microsoft.com/**', need('onedrive', (q, u, d) => {
       if (u.pathname.endsWith('/children')) return { json: { value: [...d.keys()].map((name) => ({ name, file: {} })) } };
       const name = u.pathname.split(':/')[1].replace(/:$/, '');
+      if (q.method() === 'POST' && u.pathname.endsWith(':/createUploadSession')) {
+        const clean = decodeURIComponent(name);
+        sessions.set(clean, []);
+        return { json: { uploadUrl: `https://x.1drv.com/upload/${encodeURIComponent(clean)}` } };
+      }
       if (q.method() === 'PUT') { put(d, decodeURIComponent(name.replace(/:\/content$/, '')), q); return {}; }
       if (q.method() === 'DELETE') { d.delete(name); return { status: 204, body: '' }; }
-      return { json: { '@microsoft.graph.downloadUrl': `https://x.1drv.com/${name}` } };
+      return { json: { '@microsoft.graph.downloadUrl': name === 'bad-url.json' ? 'http://evil.example/x' : `https://x.1drv.com/${name}` } };
     }));
-    await on('https://x.1drv.com/**', (q, u) => { assert(!q.headers().authorization); return { body: disks.onedrive.get(u.pathname.slice(1)) }; });
+    await on('https://x.1drv.com/**', (q, u) => {
+      assert(!q.headers().authorization);
+      if (q.method() === 'PUT' && u.pathname.startsWith('/upload/')) {
+        const clean = decodeURIComponent(u.pathname.slice(8));
+        sessions.get(clean).push(q.postDataBuffer());
+        disks.onedrive.set(clean, Buffer.concat(sessions.get(clean)).toString());
+        return { status: 201, json: {} };
+      }
+      return { body: disks.onedrive.get(u.pathname.slice(1)) };
+    });
     return p;
   };
   const connect = async (p, who, pass) => {
@@ -723,6 +803,19 @@ if (PART) (async () => {
     await go(a, 'backup'); await a.click('[data-act=cloud-restore]'); await a.waitForSelector('#c-version', { state: 'attached' }); await sheet(a, 'Weiter');
     await a.waitForSelector('[name=mode]', { state: 'attached' }); await sheet(a, 'Einspielen'); await a.waitForSelector('#toast.show:has-text("übernommen")');
     assert(await a.evaluate(() => TK.state.birds.some((y) => y.photoId)));
+    if (who === 'onedrive') {
+      const bigRes = await a.evaluate(async () => {
+        const rec = await TK.store.get('kv', 'auto');
+        const c = TK.openCloud(rec);
+        const big = 'x'.repeat((4 << 20) + 100);
+        await c.write('taubenkodex-big.json', big);
+        let badErr = '';
+        try { await c.read('bad-url.json'); } catch (e) { badErr = e.message; }
+        return [(await c.read('taubenkodex-big.json')).length, badErr];
+      });
+      assert.equal(bigRes[0], (4 << 20) + 100);
+      assert.match(bigRes[1], /gültigen Download-Link/);
+    }
     if (who === 'google') { valid.google.clear(); await a.evaluate(() => TK.auto.run(true).catch(() => {})); assert.equal(await a.evaluate(() => TK.state.auto.need), true); await go(a, 'pflege'); await go(a, 'backup'); await a.click('[data-act=cloud-again]'); await a.waitForSelector('#toast.show:has-text("alles gesichert")'); }
     await a.click('[data-act=cloud-off]'); await sheet(a, 'Beenden'); await gone(a);
   });
@@ -933,6 +1026,95 @@ if (PART) (async () => {
       await p.context().close();
     }));
     await f.context().close();
+  });
+  await step('Ausschluss/Wiederaufnahme bei schiefer Uhr, ungültige Schlüssel, kaputte Tags, d-Tag-Spam und Schlüssel-Erhalt', async () => {
+    const f = await device(); const g2 = await f.evaluate(async () => { await TK.foundGroup('Protokoll'); return TK.state.groups[0].id; }); const code = await f.evaluate(() => TK.inviteCode(TK.state.groups[0]));
+    const act2 = (p, body) => p.evaluate(([i, x]) => TK.groupAct(i, x), [g2, body]);
+    const fileOf = async (p, k) => { const o = JSON.parse((await p.evaluate(() => TK.groupFile(TK.state.groups[0]))).text); const ev = o.events.find((e) => e.pubkey === k && e.content.startsWith('{')); return ev && { o: { ...o, events: [ev] }, k: JSON.parse(ev.content).k }; };
+    // 1. Ungültiger secp256k1-Schlüssel wird abgelehnt (blockiert packState nicht); kaputtes tags:[null] stürzt receive nicht ab
+    const badPkErr = await f.evaluate(async (g) => {
+      let msg = ''; try { await TK.groupAct(g, { t: 'aufnahme', m: `${'0'.repeat(63)}5`, n: 'Kaputt' }); } catch (e) { msg = e.message; }
+      const r = await TK.receive(g, [{ tags: [null] }, { tags: [['d', '0'.repeat(40)], null] }]);
+      return [msg, r.any];
+    }, g2);
+    assert.match(badPkErr[0], /geht nicht mehr/); assert.equal(badPkErr[1], false);
+
+    // 2. Beitrittsanfragen mit fremdem d-Tag werden ignoriert (kein Duplikat-Spam)
+    const spamOk = await f.evaluate(async (g) => {
+      const grp = TK.state.groups[0];
+      const askT = TK.groupTopics(grp)[1];
+      const sk = TK.newSecret(); const pkS = TK.publicKey(sk);
+      const mk = (d) => {
+        const at = Math.floor(Date.now() / 1000);
+        const e = { pubkey: pkS, created_at: at, kind: 30078, tags: [['d', d], ['t', askT]], content: 'x' };
+        e.id = noble.bytesToHex(noble.sha256(new TextEncoder().encode(JSON.stringify([0, e.pubkey, e.created_at, e.kind, e.tags, e.content]))));
+        e.sig = noble.bytesToHex(noble.schnorr.sign(noble.hexToBytes(e.id), noble.hexToBytes(sk)));
+        return e;
+      };
+      const before = (await TK.store.all('events')).length;
+      await TK.receive(g, [mk('a'.repeat(40)), mk('b'.repeat(40))]);
+      return (await TK.store.all('events')).length - before;
+    }, g2);
+    assert.equal(spamOk, 0);
+
+    // 3. Ausschluss durch nachgehende Admin-Uhr (-45m) wirkt sofort; Wiederaufnahme durch nachgehende Uhr (-20m) nach vorgehender (+25m) wirkt sofort, und alte Liste mit späterer Uhrzeit schließt nicht erneut aus
+    const [h, m] = await Promise.all([
+      device({ hash: `#beitritt-${code}`, skew: -45 }),
+      device({ hash: `#beitritt-${code}` }),
+    ]);
+    for (const [p, n] of [[h, 'H'], [m, 'M']]) { await p.fill('#g-me', n); await p.click('#join-form .btn'); await p.waitForSelector('text=Deine Anfrage ist unterwegs'); }
+    const [kh, km, kf] = await Promise.all([pk(h), pk(m), pk(f)]);
+    for (const [k, n] of [[kh, 'H'], [km, 'M']]) { await wait(f, ([g, y]) => TK.state.asks[g]?.some((z) => z.pk === y), [g2, k]); await act2(f, { t: 'aufnahme', m: k, n }); }
+    await act2(f, { t: 'admin', m: kh });
+    for (const p of [h, m]) await wait(p, () => TK.state.groups[0].status === 'aktiv' && TK.groupState(TK.state.groups[0]).admins.length === 2);
+    // H (Uhr -45m) schließt M aus, obwohl F (Uhr 0) gerade erst die Liste geschrieben hat
+    await act2(h, { t: 'ausschluss', m: km });
+    await wait(m, () => TK.state.groups[0].status === 'draussen');
+    await wait(f, (k) => !TK.groupState(TK.state.groups[0]).members.has(k), km);
+    // Zweiter Durchlauf: F nimmt M wieder auf, H (+25m) schließt M erneut aus, F (-20m) nimmt M wieder auf
+    await act2(f, { t: 'aufnahme', m: km, n: 'M' });
+    for (const p of [h, m]) await wait(p, (k) => TK.state.groups[0].status === 'aktiv' && TK.groupState(TK.state.groups[0]).members.has(k), km);
+    await h.evaluate(() => { const D = Date; const base = D.now(); Date.now = () => base + 70 * 60000; }); // H jetzt +25m
+    await f.evaluate(() => { const D = Date; const base = D.now(); Date.now = () => base - 20 * 60000; }); // F jetzt -20m
+    await act2(h, { t: 'ausschluss', m: km });
+    await wait(m, () => TK.state.groups[0].status === 'draussen');
+    await wait(f, (k) => !TK.groupState(TK.state.groups[0]).members.has(k), km);
+    const hOldList = await fileOf(h, kh); // trägt H's vorgehende Uhr (+25m)
+    await m.evaluate((g) => TK.updateGroup(g, { auto: false }), g2);
+    await act2(f, { t: 'aufnahme', m: km, n: 'M' }); // F's Liste trägt -20m (< outAt von M!)
+    const fNewList = await fileOf(f, kf);
+    await m.evaluate((o) => TK.importGroupFile(o), fNewList.o);
+    assert.equal(await m.evaluate(() => TK.state.groups[0].status), 'aktiv');
+    await m.evaluate((o) => TK.importGroupFile(o), hOldList.o);
+    assert.equal(await m.evaluate(() => TK.state.groups[0].status), 'aktiv');
+    await wait(h, (k) => TK.groupState(TK.state.groups[0]).members.has(k), km);
+
+    // 4. Schlüssel aus unterlegenem Zweig übersteht Neuladen; declined leert sich nach Schlüsselwechsel; kein unnötiges Doppel-REQ
+    await f.evaluate((g) => TK.updateGroup(g, { auto: false }), g2);
+    await h.evaluate((g) => TK.updateGroup(g, { auto: false }), g2);
+    const dummyPk = await f.evaluate(() => TK.publicKey(TK.newSecret()));
+    await f.evaluate(([g, k]) => TK.declineAsk(g, k), [g2, dummyPk]);
+    assert.equal(await f.evaluate(() => TK.state.groups[0].declined.length), 1);
+    await act2(f, { t: 'name', n: 'Chef-Zweig' });
+    await act2(h, { t: 'ausschluss', m: km }); // H erzeugt neuen Schlüssel K_H auf unterlegenem Zweig
+    const hFork = await fileOf(h, kh);
+    await f.evaluate((o) => TK.importGroupFile(o), hFork.o);
+    await f.evaluate(() => TK.loadGroups());
+    assert.equal(await f.evaluate((k) => !!TK.state.groups[0].keys[k], hFork.k), true); // Schlüssel nach Reload erhalten
+    await act2(f, { t: 'ausschluss', m: km }); // Schlüsselwechsel leert declined
+    assert.equal(await f.evaluate(() => TK.state.groups[0].declined.length), 0);
+
+    // 5. Normale Verbindung (< 50 Ereignisse) sendet genau ein REQ je Relay (kein doppelter 24h-Abruf)
+    const r0 = [...relays.values()][0];
+    const reqBefore = r0.log.filter((x) => x.startsWith('["REQ"')).length;
+    const solo = await device();
+    await solo.evaluate(() => TK.foundGroup('Einzel'));
+    await wait(solo, () => TK.sync.status().online === 4);
+    await solo.waitForTimeout(400);
+    const reqAfter = r0.log.filter((x) => x.startsWith('["REQ"')).length;
+    assert.equal(reqAfter - reqBefore, 1);
+
+    for (const p of [f, h, m, solo]) await p.context().close();
   });
   } else {
   const b = await device();

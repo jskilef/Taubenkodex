@@ -8,7 +8,9 @@ Versionen folgen dem Schema `HAUPT.NEBEN.FEHLER`:
 
 ## 0.11.2 (28.12.2026)
 
-- Gruppen: Beitrittsanfragen, Aufnahmen und Zahlen kommen jetzt auch sofort an, wenn die Uhr eines Geräts bis zu einer Stunde falsch geht. Bisher fehlten sie ab zehn Minuten Abweichung, bis die App neu geladen wurde.
+- Gruppen & Abgleich: Beitrittsanfragen, Aufnahmen, Ausschlüsse, Wiederaufnahmen und Zahlen kommen jetzt auch bei bis zu einer Stunde Uhrzeit-Abweichung zuverlässig und sofort an. Bekannte Ereignisse werden beim Verbinden nicht mehr doppelt geladen oder erneut geprüft; ungültige Schlüssel, fehlerhafte Tag-Felder und mehrfache Beitrittsanfragen mit fremden Kennungen werden abgewiesen; neue Gruppenschlüssel, Zeitpunkte und bereinigte Ereignisse bleiben nach dem Neuladen erhalten, und nach einem Schlüsselwechsel gelten alte Ablehnungen nicht mehr dauerhaft.
+- Backup, Daten & Fotos: Verschlüsselte Backups akzeptieren keine unverschlüsselten Fotozeilen mehr und prüfen Zeilennummern streng; beim vollständigen Wiederherstellen werden auch Zwischenspeicher und alte Ordner-Verknüpfungen geleert; fehlerhafte Zukunftsmonate in Gruppenstatistiken sowie unplausible Zeitstempel, Gewichte unter 0,1 g, künftige Haustauben-Einzugsdaten und JFIF-Vorschaubilder in Fotos werden abgewiesen.
+- Bedienung & Leistung: Rückmeldungen erscheinen auch über geöffneten Dialogen; laufende Dialog-Aktionen und Foto-Verarbeitung brechen bei Navigation oder Abbruch nicht mehr unkontrolliert ab; alte freie Altersangaben bleiben am Regler-Anschlag erhalten; Diagramm-Tooltips schließen mit Escape; Fotos laden beim Start in einer Transaktion und in voller Größe erst bei Bedarf.
 
 ## 0.11.1 (28.12.2026)
 

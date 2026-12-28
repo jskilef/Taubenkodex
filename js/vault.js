@@ -87,7 +87,7 @@
     lines.push([from, file.size]);
     const line = (n) => file.slice(...lines[n]).text();
     const o = parse(await line(0)) ?? parse(await file.text()); // zweiter Versuch, falls nachträglich umgebrochen
-    return Object.assign(check(o), { fetchPhoto: async (n) => (lines[n] ? line(n) : null) });
+    return Object.assign(check(o), { fetchPhoto: async (n) => (Number.isInteger(n) && n > 0 && n < lines.length ? line(n) : null) });
   };
   TK.openBackup = async (o, pass) => {
     if (!o.enc) return o;
@@ -106,7 +106,8 @@
     if (!text) return null;
     try {
       const p = JSON.parse(text);
-      return p.enc ? await unseal(o.key, p, `foto:${id}`) : p;
+      if (o.key) return p?.enc ? await unseal(o.key, p, `foto:${id}`) : null;
+      return p?.enc ? null : p;
     } catch { return null; }
   };
   // Vergibt beim Zusammenführen doppelte Nummern neu: Vorhandenes behält seine, nur Beispieltauben machen Platz.
@@ -114,12 +115,20 @@
   const settleNumbers = (o, incoming) => {
     const ids = new Set(incoming.map((b) => b.id));
     const owner = new Map(S.birds.filter((b) => b.nr && !ids.has(b.id)).map((b) => [b.nr, b]));
-    let next = Math.max(0, ...S.birds.map((b) => b.nr), ...incoming.map((b) => b.nr)) + 1;
+    let maxNr = 0;
+    for (const b of S.birds) if (b.nr > maxNr) maxNr = b.nr;
+    for (const b of incoming) if (b.nr > maxNr) maxNr = b.nr;
+    let next = maxNr + 1;
+    const takeNr = () => {
+      if (next < 1e6) return next++;
+      for (let n = 1; n < 1e6; n++) if (!owner.has(n)) return n;
+      return 0;
+    };
     const moved = [];
     for (const b of incoming.filter((x) => x.nr)) {
       const other = owner.get(b.nr);
-      if (other?.demo && !b.demo) { const n = { ...other, nr: next++ }; owner.set(n.nr, n); moved.push(n); } else if (other) { b.nr = next++; o.renumbered++; }
-      owner.set(b.nr, b);
+      if (other?.demo && !b.demo) { const n = { ...other, nr: takeNr() }; if (n.nr) owner.set(n.nr, n); moved.push(n); } else if (other) { b.nr = takeNr(); o.renumbered++; }
+      if (b.nr) owner.set(b.nr, b);
     }
     return moved.filter((b) => !ids.has(b.id));
   };
@@ -161,6 +170,8 @@
     // Gruppen hängen am Geräteschlüssel und kommen deshalb nur beim vollständigen Ersetzen mit.
     if (mode === 'replace') {
       const groups = (Array.isArray(o.groups) ? o.groups : []).map(TK.cleanGroup).filter(Boolean);
+      const keepKeys = new Set(groups.map(TK.groupFolderKey));
+      for (const row of await TK.store.all('kv')) if (typeof row?.k === 'string' && row.k.startsWith('g_') && !keepKeys.has(row.k)) ops.push(['kv', 'delete', row.k]);
       ops.push(...groups.map((g) => ['groups', 'put', g]));
       const rows = (Array.isArray(o.events) ? o.events : []).map((r) => TK.cleanEventRow(r, groups)).filter(Boolean);
       ops.push(...rows.map((r) => ['events', 'put', r]));
@@ -168,7 +179,7 @@
     }
     await TK.store.write(ops);
     await TK.store.reload();
-    if (mode === 'replace') await TK.loadGroups();
+    if (mode === 'replace') { TK.clearGroupCaches(); await TK.loadGroups(); }
     await TK.touchGroups();
     return n;
   };

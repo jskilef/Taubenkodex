@@ -84,7 +84,7 @@
   TK.cleanEntry = (e) => {
     const [, d] = /^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d$/.exec(typeof e?.at === 'string' ? e.at : '') || [];
     if (!date(d)) return null;
-    const w = e.weight == null || e.weight === '' ? NaN : Math.round(Number(e.weight) * 10) / 10;
+    const w = e.weight == null || e.weight === '' || typeof e.weight === 'boolean' ? NaN : Math.round(Number(e.weight) * 10) / 10;
     return {
       id: id(e.id), at: e.at, weight: w > 0 && w <= TK.MAX_WEIGHT ? w : null,
       feeding: oneOf(e.feeding, TK.FEEDING, ''), food: str(e.food, 200),
@@ -93,6 +93,8 @@
     };
   };
   const cleanDiary = (v) => (Array.isArray(v) ? v : []).map(TK.cleanEntry).filter(Boolean).sort((a, b) => a.at.localeCompare(b.at)).slice(-5000);
+  const ts = (v) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : 0; };
+  const nextMonth = () => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() + 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
 
   // Bis 0.9.2 gab es „Ästling“, eine Phase, die Tauben nicht haben. Gemeint waren befiederte, noch nicht flügge Tauben.
   TK.cleanAge = (v) => oneOf(v === 'aestling' ? 'kueken' : v, TK.AGES, 'unbekannt');
@@ -122,7 +124,7 @@
       privacy: b.privacy ? TK.cleanPrivacy(b.privacy) : null, // null = Profil-Standard
       photoId: typeof b.photoId === 'string' && /^[\w-]{1,64}$/.test(b.photoId) ? b.photoId : null,
       demo: b.demo === true,
-      createdAt: Number(b.createdAt) || Date.now(), updatedAt: Number(b.updatedAt) || Date.now(),
+      createdAt: ts(b.createdAt) || Date.now(), updatedAt: ts(b.updatedAt) || Date.now(),
     };
   };
 
@@ -167,8 +169,9 @@
   });
   TK.cleanAnon = (a) => {
     const month = typeof a?.month === 'string' ? a.month : typeof a?.intakeDate === 'string' ? a.intakeDate.slice(0, 7) : '';
-    const intakeDate = `${str(month, 7)}-01`;
-    if (!date(intakeDate)) return null;
+    const ym = str(month, 7);
+    const intakeDate = `${ym}-01`;
+    if (!date(intakeDate) || ym < '1990-01' || ym > nextMonth()) return null;
     const n = a?.careDays == null || a.careDays === '' || typeof a.careDays === 'boolean' ? NaN : Number(a.careDays);
     const b = TK.cleanBird({
       status: a?.status, situation: a?.situation, ageClass: a?.ageClass,

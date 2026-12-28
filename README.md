@@ -54,7 +54,7 @@ Eine Gruppe sieht zusammengezählte Zahlen: Aufnahmen, Belegung, Befunde, Ausgä
 - Es gibt keinen zentralen Server. Zwischenspeicher sind mehrere unabhängige öffentliche [Nostr](https://github.com/nostr-protocol/nips)-Relays (voreingestellt in `js/relay.js`, pro Gruppe änderbar, auch ein eigenes ist möglich). Fällt eines aus, übernehmen die anderen. Jedes Gerät hält eine vollständige Kopie und füllt Lücken wieder auf.
 - Inhalte sind mit AES-256-GCM verschlüsselt und signiert (BIP-340). Relays sehen IP-Adresse, Zeitpunkt, Anzahl und Größe der Einträge und einen zufälligen Geräteschlüssel, aber keine Namen, Orte oder Tauben.
 - Zurückgezogenes wird auf den Relays durch einen leeren Eintrag ersetzt, und alles trägt ein Ablaufdatum von 90 Tagen. Öffentliche Relays sind nicht verpflichtet, sich daran zu halten.
-- Die Mitgliederliste ist eine Kette signierter Schritte. Handeln zwei Admins gleichzeitig, setzt sich der ranghöhere Zweig durch, und das Gerät der anderen Person wiederholt ihre Schritte darauf. Nach etwa 100 Aufnahmen und Ausschlüssen stößt die Liste an die Nachrichtengröße der Relays. Dann hilft eine neue Gruppe.
+- Die Mitgliederliste ist eine Kette signierter Schritte. Handeln zwei Admins gleichzeitig, setzt sich der ranghöhere Zweig durch, und das Gerät der anderen Person wiederholt ihre Schritte darauf. Lange Listen werden automatisch auf mehrere Relay-Nachrichten aufgeteilt (bis zu 5.000 Schritte).
 - Ein Gerät entspricht einem Mitglied. Wer Handy und Tablet nutzt, tritt mit beiden bei. Dasselbe Backup nicht auf zwei Geräten gleichzeitig weiterverwenden.
 - Der Abgleich läuft, solange die App geöffnet ist.
 - Ohne Relays geht es auch: per Gruppendatei oder über einen gemeinsamen Cloud-Ordner („Weitere Einstellungen“ in der Gruppe).

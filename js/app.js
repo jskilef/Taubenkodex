@@ -70,12 +70,17 @@
     if (replace) location.replace(`#${r}`); else location.hash = r;
   };
 
+  let asking = false;
   addEventListener('hashchange', async () => {
     if (location.hash === route) return;
     if (TK.dirty) {
       const to = location.hash;
       history.pushState(null, '', route || '#pflege');
-      if (!await TK.confirm('Änderungen verwerfen?', 'Deine Eingaben sind noch nicht gespeichert.', 'Verwerfen')) return;
+      if (asking) return;
+      asking = true;
+      const ok = await TK.confirm('Änderungen verwerfen?', 'Deine Eingaben sind noch nicht gespeichert.', 'Verwerfen');
+      asking = false;
+      if (!ok) return;
       TK.dirty = false;
       if (to === location.hash) arrive(); else location.replace(to || '#pflege');
       return;
@@ -92,13 +97,15 @@
     try { await TK.actions[el.dataset.act]?.(el); } catch (x) { console.error(x); TK.toast(x.message, true); }
   });
 
-  // Zweiter Tab oder Rückkehr zur App: Stand neu einlesen, außer mitten in einer Eingabe.
+  // Zweiter Tab oder Rückkehr zur App: Relays immer wecken, Stand neu einlesen außer mitten in einer Eingabe.
+  const EDIT_ROUTES = ['neu', 'bearbeiten', 'backup', 'beitritt', 'privatsphaere'];
   document.addEventListener('visibilitychange', async () => {
-    if (document.visibilityState !== 'visible' || !drawn || $('dialog') || ['neu', 'bearbeiten', 'backup', 'beitritt', 'privatsphaere'].includes(parse()[0])) return;
+    if (document.visibilityState !== 'visible' || !drawn) return;
     TK.sync.retryNow();
+    if ($('dialog') || EDIT_ROUTES.includes(parse()[0])) return;
     await TK.store.reload();
     await TK.loadGroups();
-    if (document.activeElement?.id !== 'q') TK.render();
+    if (!$('dialog') && !EDIT_ROUTES.includes(parse()[0]) && document.activeElement?.id !== 'q') TK.render();
   });
 
   (async () => {

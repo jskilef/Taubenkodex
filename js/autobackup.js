@@ -99,10 +99,12 @@
 
   let timer;
   const soon = (ms = 8000) => { if (!S.auto?.ready) return; clearTimeout(timer); timer = setTimeout(() => run().catch((e) => console.warn(e)), ms); };
-  TK.onStore = () => soon();
-  addEventListener('online', () => soon(1000));
-  document.addEventListener('visibilitychange', () => soon(document.visibilityState === 'hidden' ? 0 : 1500));
-  setInterval(() => soon(0), 10 * 60000);
+  if (TK.FEATURES.autoBackup) {
+    TK.onStore = () => soon();
+    addEventListener('online', () => soon(1000));
+    document.addEventListener('visibilitychange', () => soon(document.visibilityState === 'hidden' ? 0 : 1500));
+    setInterval(() => soon(0), 10 * 60000);
+  }
 
   const fresh = async (rec) => {
     const old = await load();
@@ -133,6 +135,7 @@
     },
     async protect(pass) {
       const rec = await load();
+      if (!rec) return;
       const lock = pass && typeof pass === 'object' ? pass : pass ? await TK.makeLock(pass) : null;
       Object.assign(rec, { lock, ready: true, print: '' });
       await TK.store.write([['kv', 'put', rec]]);

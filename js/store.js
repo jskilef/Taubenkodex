@@ -12,7 +12,10 @@
       }
       if (r.result.objectStoreNames.contains('packages')) r.result.deleteObjectStore('packages'); // Vorversion
     };
-    r.onsuccess = () => { r.result.onversionchange = () => r.result.close(); resolve(r.result); };
+    r.onsuccess = () => {
+      r.result.onversionchange = () => { r.result.close(); TK.toast?.('Die App wurde in einem anderen Tab aktualisiert. Bitte neu laden.', true); };
+      resolve(r.result);
+    };
     r.onerror = () => reject(r.error);
     r.onblocked = () => reject(new Error('Datenbank blockiert'));
   });
@@ -47,6 +50,7 @@
     });
   };
 
+  const ts = (v) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : 0; };
   const DEFAULTS = () => ({ k: 'settings', sk: TK.newSecret(), memberName: '', privacy: TK.cleanPrivacy(null), remindDays: 14, lastBackup: 0, driveClientId: '', seeded: false, since: 0 });
   const cleanSettings = (s) => {
     const d = DEFAULTS();
@@ -56,17 +60,17 @@
       memberName: TK.str(s?.memberName, 60),
       privacy: TK.cleanPrivacy(s?.privacy),
       remindDays: [0, 7, 14, 30].includes(s?.remindDays) ? s.remindDays : d.remindDays,
-      lastBackup: Number(s?.lastBackup) || 0,
+      lastBackup: ts(s?.lastBackup),
       driveClientId: TK.str(s?.driveClientId, 200),
       seeded: s?.seeded === true,
-      since: Number(s?.since) || 0, // seit wann dieses Gerät den Schlüssel aus einem Backup benutzt
+      since: ts(s?.since), // seit wann dieses Gerät den Schlüssel aus einem Backup benutzt
     };
   };
   const cleanPackage = (p) => {
     if (!/^[\w-]{1,64}$/.test(p?.groupId || '') || !/^[\w-]{1,64}$/.test(p?.senderId || '')) return null;
     return {
       id: `${p.groupId}_${p.senderId}`, groupId: p.groupId, senderId: p.senderId,
-      senderName: TK.str(p.senderName, 60) || 'Unbenannte Pflegestelle', createdAt: Number(p.createdAt) || 0,
+      senderName: TK.str(p.senderName, 60) || 'Unbenannte Pflegestelle', createdAt: ts(p.createdAt),
       birds: (Array.isArray(p.birds) ? p.birds : []).slice(0, 5000).map((b) => {
         const c = TK.cleanBird(b || {});
         c.photoId = null; c.privacy = null; c.demo = false;
@@ -79,7 +83,7 @@
   Object.assign(TK, { cleanSettings, cleanPackage });
 
   const S = TK.state = { birds: [], groups: [], packages: [], asks: {}, me: '', settings: null, auto: null, persistent: true };
-  const urls = new Map(); // photoId -> { full, thumb } Objekt-URLs
+  const urls = new Map(); // photoId -> { thumb, full, fullBlob } Objekt-URLs (full erst bei Bedarf)
   let settingsChain = Promise.resolve();
 
   // Freigegebenes in den Gruppen nachziehen
@@ -111,17 +115,26 @@
       }
       S.me = TK.publicKey(S.settings.sk);
       const known = new Set(birds.map((b) => b.photoId).filter(Boolean));
-      for (const [id, u] of urls) if (!known.has(id)) { URL.revokeObjectURL(u.full); URL.revokeObjectURL(u.thumb); urls.delete(id); }
-      for (const id of known) {
-        if (urls.has(id)) continue;
-        const p = await get('photos', id);
-        if (p && !urls.has(id)) urls.set(id, { full: URL.createObjectURL(p.full), thumb: URL.createObjectURL(p.thumb) });
+      for (const [id, u] of urls) if (!known.has(id)) { if (u.full) URL.revokeObjectURL(u.full); URL.revokeObjectURL(u.thumb); urls.delete(id); }
+      const missing = [...known].filter((id) => !urls.has(id));
+      if (missing.length) {
+        const loaded = db ? await new Promise((res, rej) => {
+          const os = db.transaction('photos').objectStore('photos');
+          Promise.all(missing.map((id) => req(os.get(id)))).then(res, rej);
+        }) : missing.map((id) => mem.photos.get(id));
+        for (const p of loaded) if (p && !urls.has(p.id)) urls.set(p.id, { thumb: URL.createObjectURL(p.thumb), full: null, fullBlob: p.full });
       }
       TK.onStore?.();
     },
     bird: (id) => S.birds.find((b) => b.id === id),
     nextNr: () => S.birds.reduce((m, b) => Math.max(m, b.nr), 0) + 1,
-    photoURL: (b, size = 'thumb') => b.photo || urls.get(b.photoId)?.[size] || null,
+    photoURL: (b, size = 'thumb') => {
+      if (b.photo) return b.photo;
+      const u = urls.get(b.photoId);
+      if (!u) return null;
+      if (size === 'full' && !u.full && u.fullBlob) u.full = URL.createObjectURL(u.fullBlob);
+      return u[size] || null;
+    },
     // photo: undefined = unverändert, null = entfernen, {full, thumb} = neu
     async saveBird(b, photo) {
       const old = store.bird(b.id);
@@ -153,7 +166,7 @@
         const next = { ...S.settings, ...patch };
         await write([['kv', 'put', next]]);
         S.settings = next;
-        if (patch.privacy || patch.memberName) changed();
+        if ('privacy' in patch || 'memberName' in patch) changed();
       });
       settingsChain = p.catch(() => {});
       return p;
