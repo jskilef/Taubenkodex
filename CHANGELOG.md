@@ -6,6 +6,19 @@ Versionen folgen dem Schema `HAUPT.NEBEN.FEHLER`:
 - **NEBEN** (0.9.0 → 0.10.0): neue oder geänderte Funktionen
 - **HAUPT** (→ 1.0.0): erste Fassung, die im Pflegealltag auf echten Handys erprobt ist; danach nur bei großen Umbrüchen
 
+## 0.13.0 (28.12.2026)
+
+Testfassung (Beta). Vor dem Ausprobieren bitte ein Backup sichern: Sind die Daten einmal mit 0.13.0 geöffnet, lassen sie sich mit 0.12 nicht mehr öffnen.
+
+- **Tagesübersicht auf der Startseite:** „Heute“ zeigt Medikamente, Wiegen, Impfungen und eigene Aufgaben mit Fortschritt, „Braucht Aufmerksamkeit“ was auffällt, „Demnächst“ die nächsten 3, 7 oder 14 Tage. Gaben, Gewicht und Aufgaben lassen sich direkt dort erledigen. Suche, Filter und Karten stehen darunter.
+- **Eigene Aufgaben:** einmalig, täglich, wöchentlich, monatlich oder im eigenen Abstand, auf Wunsch mit Taube, Uhrzeit, Notiz und „Wichtig“. Erledigen, wieder öffnen, verschieben, auslassen, als Kalendertermin speichern. Bei Serien lässt sich ein einzelner Termin oder die ganze Serie ändern, der Verlauf bleibt. Aufgaben zu einer Taube ruhen, sobald sie entlassen oder verstorben ist, und werden mit ihr gelöscht.
+- **Ans Wiegen erinnern:** je Taube einstellbar im Tagebuch. Ein eingetragenes Gewicht erledigt die Erinnerung von selbst. Verschieben und Auslassen trägt nie einen Messwert ein.
+- **Hinweise:** Gewichtsveränderungen ab einer einstellbaren Schwelle, gestern nicht abgehakte Gaben, Überfälliges, endende Behandlungen und auf Wunsch fehlende Tagebucheinträge. Es sind Hinweise auf deine Einträge, keine medizinische Bewertung. Sie lassen sich ausblenden, ohne dass sich an den Einträgen etwas ändert.
+- **Übersicht anpassen:** Abschnitte, Reihenfolge, Auf- und Zugeklapptes, Schwellen und Zeiträume über das Zahnrad.
+- Nach dem Update ist nichts Neues eingeschaltet, das alte Tauben nachträglich meldet: Wiege-Erinnerungen und Hinweise auf fehlende Einträge sind zuerst aus, Gewichte werden nur aus den letzten 7 Tagen verglichen.
+- Häkchen und Einstellungen aus zwei Tabs überschreiben sich nicht mehr gegenseitig.
+- Aufgaben, Wiege-Erinnerungen und Einstellungen der Übersicht bleiben auf dem Gerät und kommen ins eigene Backup, eine Gruppe sieht nichts davon. Backups dieser Version lassen sich nur ab 0.13.0 einspielen, ältere Backups weiter wie bisher.
+
 ## 0.12.1 (28.12.2026)
 
 - **Medikamente:** Bleibt die App über Mitternacht offen, zeigt sie danach den neuen Tag. Bisher ließ sich eine Gabe unbemerkt

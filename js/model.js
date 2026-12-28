@@ -168,6 +168,14 @@
       condition: oneOf(e.condition, TK.CONDITION, ''), note: str(e.note, 1000),
     };
   };
+  // Wiege-Erinnerung: alle every Tage, frühestens ab from. Ob gewogen wurde, steht nur im Tagebuch. skip: an diesem Tag ausgelassen,
+  // laterOn/laterTo: wann und auf welchen Tag verschoben. null = keine Erinnerung
+  TK.cleanWeigh = (w) => {
+    const every = Math.trunc(Number(w?.every));
+    if (!(every >= 1 && every <= 365)) return null;
+    const on = date(w.laterOn); const to = date(w.laterTo);
+    return { every, from: date(w.from) || TK.today(), skip: date(w.skip), laterOn: on && to ? on : '', laterTo: on && to ? to : '' };
+  };
   const cleanDiary = (v) => (Array.isArray(v) ? v : []).map(TK.cleanEntry).filter(Boolean).sort((a, b) => a.at.localeCompare(b.at)).slice(-5000);
   const ts = (v) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : 0; };
   const nextMonth = () => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() + 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
@@ -191,6 +199,7 @@
       vaccines: cleanVaccines(b.vaccines),
       files: cleanFiles(b.files),
       diary: cleanDiary(b.diary),
+      weigh: TK.cleanWeigh(b.weigh),
       traits: str(b.traits, 2000), character: str(b.character, 2000), ring: str(b.ring, 60), notes: str(b.notes, 5000),
       releaseDate: status === 'entlassen' ? date(b.releaseDate) : '',
       releasePlace: status === 'entlassen' ? str(b.releasePlace, 300) : '',

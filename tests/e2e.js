@@ -1,5 +1,5 @@
-// End-to-End-Test im echten Browser. Aufruf: node tests/e2e.js [allein|schutz|cloud|zahlen|stoerung|gruppen] (braucht Playwright mit Chromium)
-// Teile: allein (Pflegebuch), schutz (kein Datenverlust bei Backups, zwei Tabs, Mitternacht), cloud (automatisches Backup), zahlen (Gruppenstatistik),
+// End-to-End-Test im echten Browser. Aufruf: node tests/e2e.js [allein|heute|schutz|cloud|zahlen|stoerung|gruppen] (braucht Playwright mit Chromium)
+// Teile: allein (Pflegebuch), heute (Tagesübersicht und Aufgaben), schutz (kein Datenverlust bei Backups, zwei Tabs, Mitternacht), cloud (automatisches Backup), zahlen (Gruppenstatistik),
 // stoerung (große Gruppen, ablehnende Server, alles löschen), gruppen (Admins, Abgleich und die zurückgestellten
 // Steckbriefe). Zurückgestelltes (Steckbriefe, automatisches Backup) schaltet der Testserver dafür ein. Ohne Angabe laufen alle gleichzeitig.
 const { chromium } = require('playwright');
@@ -12,7 +12,7 @@ const assert = require('assert');
 const PART = process.argv[2];
 if (!PART) {
   const { spawn } = require('child_process');
-  const runs = ['allein', 'schutz', 'cloud', 'zahlen', 'stoerung', 'gruppen'].map((p) => new Promise((r) => {
+  const runs = ['allein', 'heute', 'schutz', 'cloud', 'zahlen', 'stoerung', 'gruppen'].map((p) => new Promise((r) => {
     let out = '';
     const c = spawn(process.execPath, [__filename, p]);
     c.stdout.on('data', (x) => { out += x; }); c.stderr.on('data', (x) => { out += x; });
@@ -301,9 +301,9 @@ if (PART) (async () => {
     await a.fill('#b-pass', 'gurr gurr');
     locked = await download(a, () => a.click('[data-act=b-save]'));
     assert.match(fs.readFileSync(plain, 'utf8'), /Geheimgasse/);
-    // Version 2: Ältere Apps lehnen das Backup ab, statt Impfungen und Dateien still wegzulassen. Gruppendateien bleiben für alle lesbar.
-    for (const f of [plain, locked]) assert.equal(JSON.parse(fs.readFileSync(f, 'utf8').split('\n')[0]).version, 2);
-    assert.deepEqual(await a.evaluate(() => [['backup', 1], ['backup', 2], ['backup', 3], ['gruppe', 1], ['gruppe', 2]].map(([kind, version]) => { try { TK.parseFile(JSON.stringify({ app: 'taubenkodex', kind, version })); return true; } catch { return false; } })), [true, true, false, true, false]);
+    // Version 3: Ältere Apps lehnen das Backup ab, statt Aufgaben und Wiege-Erinnerungen still wegzulassen. Gruppendateien bleiben für alle lesbar.
+    for (const f of [plain, locked]) assert.equal(JSON.parse(fs.readFileSync(f, 'utf8').split('\n')[0]).version, 3);
+    assert.deepEqual(await a.evaluate(() => [['backup', 1], ['backup', 2], ['backup', 3], ['backup', 4], ['gruppe', 1], ['gruppe', 2]].map(([kind, version]) => { try { TK.parseFile(JSON.stringify({ app: 'taubenkodex', kind, version })); return true; } catch { return false; } })), [true, true, true, false, true, false]);
     assert.doesNotMatch(fs.readFileSync(locked, 'utf8'), /Geheimgasse|Frieda/);
   });
 
@@ -1225,6 +1225,382 @@ if (PART) (async () => {
     await next.click('[data-act=reload]'); await next.waitForSelector('.hero'); await c.close();
   });
 
+  } else if (PART === 'heute') {
+  // Gerät mit fester Uhr und ohne Beispiele. seed läuft im Browser
+  const at = async (time, seed, opts) => {
+    const p = await device(opts); await p.clock.install({ time: new Date(time) }); await p.reload(); await p.waitForSelector('.hero');
+    await p.evaluate(() => TK.store.removeDemo()); if (seed) await p.evaluate(seed); await p.evaluate(() => TK.render()); return p;
+  };
+  const choose = (p, name) => p.locator('dialog .choices').getByRole('button', { name }).click();
+  const flat = (x) => x.replace(/\s+/g, ' ').trim();
+  const sum = async (p) => flat(await p.innerText('.dash-sum'));
+  const count = async (p, k) => flat(await p.innerText(`[data-group=${k}] .dash-n`));
+  const row = (p, text) => p.locator('#dash .dash-item', { hasText: text });
+  const tick = (p, text) => p.locator('#view .dash-item', { hasText: text }).locator('[data-act=task-done]');
+  const task = (p, title) => p.evaluate(async (t) => (await TK.store.all('tasks')).find((x) => x.title === t), title);
+
+  await step('Übersicht mit Beispielen und neu angelegter Taube, Liste, Suche und Filter bleiben darunter', async () => {
+    await go(a, 'pflege'); assert.match(await a.textContent('.hero'), /2 Tauben in Pflege/); assert.match(await a.textContent('.hero'), new RegExp(new Date().toLocaleDateString('de-DE', { day: 'numeric', month: 'long' })));
+    assert.equal(await a.locator('#dash .med').count(), 2); assert.match(await a.textContent('#dash'), /Test <b>Taube<\/b>/); assert.equal(await sum(a), '0 von 2 Aufgaben erledigt');
+    // Keine Flut nach dem Update: Wiegen und fehlende Einträge melden sich nicht von selbst
+    assert.equal(await a.locator('[data-dash=achtung] .dash-item, [data-group=weigh], [data-group=tasks]').count(), 0);
+    assert.equal(await a.locator('.card').count(), 2); await a.fill('#q', 'Krümel'); await a.waitForFunction(() => document.querySelectorAll('.card').length === 1); assert.equal(await a.locator('#dash .med').count(), 2); await a.fill('#q', '');
+    assert(await a.evaluate(() => document.querySelector('#dash').compareDocumentPosition(document.querySelector('.searchbar')) & Node.DOCUMENT_POSITION_FOLLOWING));
+    await a.click('#filter-btn'); await a.waitForSelector('dialog'); await a.keyboard.press('Escape'); await gone(a);
+  });
+
+  await step('Leerer Zustand: ohne Tauben keine Übersicht, ohne Aufgaben ein ruhiger Satz', async () => {
+    const p = await at('2026-05-04T09:00'); assert.equal(await p.locator('#dash').count(), 0); assert.match(await p.textContent('#view'), /Noch keine Taube/);
+    await p.evaluate(async () => { await TK.store.saveBird(TK.cleanBird({ id: 'ruhig', nr: 1, name: 'Ruhig', intakeDate: '2026-05-01' })); TK.render(); });
+    assert.equal(await sum(p), 'Für heute steht nichts an.'); assert.equal(await p.locator('.dash-group, #dash [role=progressbar], [data-dash=achtung] *, [data-dash=demnaechst] *').count(), 0); assert(await p.locator('[data-dash=achtung]').isHidden());
+    assert.match(await p.textContent('.hero'), /Montag, 4\. Mai/); await p.context().close();
+  });
+
+  await step('Wiederholungen: Monatsende, Schaltjahr, Sommerzeit und Zeitzonen', async () => {
+    for (const timezoneId of ['Europe/Berlin', 'America/Los_Angeles', 'Pacific/Auckland']) {
+      const p = await device({ timezoneId });
+      const r = await p.evaluate(() => {
+        const t = (o) => TK.cleanTask({ title: 'x', ...o }); const days = (o, from, to) => TK.taskOccurrences(t(o), from, to).map((x) => x.key.slice(2)).join(' ');
+        return [
+          days({ date: '2027-10-31', unit: 'monat', every: 1 }, '2027-10-01', '2028-04-30'), // 29. Februar 2028, danach wieder der 31.
+          days({ date: '2028-02-29', unit: 'monat', every: 12 }, '2028-01-01', '2032-12-31'),
+          days({ date: '2026-03-27', unit: 'tag', every: 1 }, '2026-03-27', '2026-03-31'), days({ date: '2026-10-23', unit: 'tag', every: 2 }, '2026-10-01', '2026-10-31'),
+          days({ date: '2026-03-23', unit: 'woche', every: 1, until: '2026-04-06' }, '2026-01-01', '2026-12-31'), days({ date: '2026-05-04' }, '2026-01-01', '2026-12-31'),
+          [TK.addDays('2026-03-28', 1), TK.addDays('2026-10-24', 2), TK.days('2026-03-28', '2026-03-30'), TK.addMonths('2026-12-31', 2)].join(' '),
+          TK.cleanTask({ title: '', date: '2026-01-01' }), TK.cleanTask({ title: 'x', date: '2026-02-30' }), TK.cleanTask({ title: 'x', date: '2026-01-01', unit: 'tag', every: -5, log: { quatsch: {}, '2026-01-01': { s: 'komisch' } } }).every,
+        ];
+      });
+      assert.deepEqual(r, ['27-10-31 27-11-30 27-12-31 28-01-31 28-02-29 28-03-31 28-04-30', '28-02-29 29-02-28 30-02-28 31-02-28 32-02-29', '26-03-27 26-03-28 26-03-29 26-03-30 26-03-31', '26-10-23 26-10-25 26-10-27 26-10-29 26-10-31',
+        '26-03-23 26-03-30 26-04-06', '26-05-04', '2026-03-29 2026-10-26 2 2027-02-28', null, null, 1], timezoneId);
+      await p.context().close();
+    }
+  });
+
+  await step('Überfälliges: Serien nur mit dem letzten Termin, Verschobenes bleibt, Planwechsel behält den Verlauf', async () => {
+    const r = await a.evaluate(() => {
+      const t = (o) => TK.cleanTask({ id: 'x', title: 'x', ...o }); const late = (x, day) => TK.overdueOccurrences(x, day).map((o) => `${o.key}>${o.date}`).join(' ');
+      const daily = t({ date: '2026-01-01', unit: 'tag', every: 1 }); const weekly = t({ date: '2026-05-04', unit: 'woche', every: 1 });
+      const moved = TK.taskMove(weekly, '2026-05-04', '2026-05-06');
+      const done = TK.taskSetState(weekly, '2026-05-04', 'erledigt', '2026-05-05');
+      const v = { title: 'Neu', birdId: '', date: '2026-05-05', time: '', notes: '', important: false, unit: 'tag', every: 2, until: '' };
+      const changed = TK.cleanTask(TK.taskEditAll(done, v, '2026-05-04', '2026-05-12'));
+      const ended = TK.taskEnd(weekly, '2026-05-13');
+      const a1 = { ...weekly, updatedAt: 5, title: 'alt', log: { '2026-05-04': { s: 'erledigt', on: '2026-05-04', to: '', at: 9 } } }; const b1 = { ...weekly, updatedAt: 7, title: 'neu', log: { '2026-05-04': { s: '', on: '', to: '', at: 3 }, '2026-05-11': { s: 'ausgelassen', on: '', to: '', at: 4 } } };
+      const m = TK.mergeTask(a1, b1); const m2 = TK.mergeTask(b1, a1);
+      return [late(daily, '2026-05-20'), late(weekly, '2026-05-13'), late(moved, '2026-05-13'), TK.taskOccurrences(moved, '2026-05-01', '2026-05-07').map((o) => o.date).join(),
+        TK.taskHistory(changed).map((o) => `${o.key} ${o.title} ${o.on}`).join(), TK.taskOccurrences(changed, '2026-05-12', '2026-05-16').map((o) => o.key).join(' '), late(changed, '2026-05-12'),
+        late(ended, '2026-05-20'), TK.nextOccurrence(ended, '2026-05-13'), [m.title, m.log['2026-05-04'].s, m.log['2026-05-11'].s].join(), JSON.stringify(m) === JSON.stringify(m2)];
+    });
+    assert.deepEqual(r, ['', '2026-05-11>2026-05-11', '2026-05-04>2026-05-06 2026-05-11>2026-05-11', '2026-05-06', '2026-05-04 x 2026-05-05', '2026-05-13 2026-05-15', '', '', null, 'neu,erledigt,ausgelassen', true]);
+  });
+
+  await step('Medikamente: direkt abhaken, gleicher Stand in Checkliste und Steckbrief, schnelles Tippen zählt einmal', async () => {
+    const p = await at('2026-05-04T09:00', async () => {
+      const m = (id, o) => ({ id, name: id, from: '2026-05-01', ...o });
+      await TK.store.saveBird(TK.cleanBird({ id: 'eins', nr: 1, name: 'Eins', status: 'pflege', intakeDate: '2026-05-01', meds: [m('Drei', { times: 3 }), m('Vorbei', { to: '2026-05-03' }), m('Kommt', { from: '2026-05-05' }), m('Letzter', { to: '2026-05-04' })] }));
+      await TK.store.saveBird(TK.cleanBird({ id: 'weg', nr: 2, name: 'Weg', status: 'entlassen', releaseDate: '2026-05-02', intakeDate: '2026-05-01', meds: [m('Alt')] }));
+    });
+    const dose = (n) => p.locator('#dash .dose', { hasText: n });
+    assert.equal(await sum(p), '0 von 4 Aufgaben erledigt'); assert.doesNotMatch(await p.textContent('[data-group=meds]'), /Vorbei|Kommt|Alt/); assert.equal(await count(p, 'meds'), '4 offen');
+    await dose('Morgens').click(); await p.waitForSelector('#dash .dose[aria-pressed=true]'); assert.equal(await sum(p), '1 von 4 Aufgaben erledigt'); assert.equal(await p.getAttribute('#dash [role=progressbar]', 'aria-valuenow'), '1');
+    await p.waitForFunction(() => /1 von 4 erledigt/.test(document.querySelector('#dash-live').textContent));
+    await go(p, 'medikamente'); assert.match(await p.textContent('.med-summary'), /1 von 4/); await p.click('.dose:has-text("Mittags")'); await p.waitForFunction(() => /2 von 4/.test(document.querySelector('.med-summary').textContent));
+    await go(p, 'taube-eins'); assert.equal(await p.locator('.dose[aria-pressed=true]').count(), 2); await go(p, 'pflege'); assert.equal(await sum(p), '2 von 4 Aufgaben erledigt');
+    // Doppelt getippt, bevor sich die Anzeige erneuert: gilt einmal
+    await p.evaluate(() => { const b = document.querySelector('#dash .dose[data-slot="2"]'); b.click(); b.click(); b.click(); }); await p.waitForFunction(() => /3 von 4/.test(document.querySelector('.dash-sum').textContent));
+    assert.deepEqual(await p.evaluate(async () => (await TK.store.get('birds', 'eins')).meds[0].given), ['2026-05-04:0', '2026-05-04:1', '2026-05-04:2']);
+    await dose('Gegeben').click(); await p.waitForSelector('.dash-all-done:has-text("Alles geschafft für heute")'); assert.equal(await count(p, 'meds'), 'Erledigt'); await dose('Gegeben').click(); await p.waitForSelector('.dash-all-done', { state: 'detached' });
+    assert.match(await p.textContent('[data-dash=achtung]'), /Behandlung endet heute[\s\S]*Letzter/); await p.context().close();
+  });
+
+  const pigeon = async () => { await TK.store.saveBird(TK.cleanBird({ id: 'w', nr: 1, name: 'Waage', status: 'pflege', intakeDate: '2026-05-01', diary: [{ at: '2026-05-02T08:00', weight: 300 }], weigh: { every: 1, from: '2026-05-04' } })); };
+  const diary = (p) => p.evaluate(async () => (await TK.store.get('birds', 'w')).diary.map((e) => `${e.at} ${e.weight}`));
+
+  await step('Wiegen: Eintrag im Tagebuch erledigt die Erinnerung, Verschieben und Auslassen erfinden kein Gewicht', async () => {
+    const p = await at('2026-05-04T09:00', pigeon); assert.match(await row(p, 'Waage').first().textContent(), /Zuletzt 300 g am 02\.05\.2026/); assert.equal(await count(p, 'weigh'), '1 offen');
+    // Auslassen, zurücknehmen
+    await p.click('[data-act=weigh-menu]'); await choose(p, 'Heute auslassen'); await p.waitForSelector('#dash .flag:has-text("ausgelassen")'); assert.equal(await sum(p), '1 ausgelassen'); assert.deepEqual(await diary(p), ['2026-05-02T08:00 300']);
+    await p.click('[data-act=weigh-menu]'); await choose(p, 'Doch noch wiegen'); await p.waitForFunction(() => /0 von 1/.test(document.querySelector('.dash-sum').textContent));
+    // Schnelleintrag: ein Tipp, Zahl, Speichern
+    await p.click('[data-act=weigh-now]'); assert.equal(await p.evaluate(() => document.activeElement.id), 'd-weight'); await sheet(p, 'Speichern'); assert.match(await p.textContent('.form-error'), /Bitte das Gewicht eintragen/);
+    await p.fill('#d-weight', '305,5'); await sheet(p, 'Speichern'); await gone(p); await p.waitForSelector('.dash-all-done'); assert.equal(await sum(p), '1 von 1 Aufgabe erledigt'); assert.match(await row(p, 'Waage').textContent(), /Heute 305,5 g/);
+    assert.deepEqual(await diary(p), ['2026-05-02T08:00 300', '2026-05-04T09:00 305.5']);
+    // Gelöschter Messwert öffnet die Erinnerung wieder, ein normaler Tagebucheintrag erledigt sie auch
+    await p.evaluate(async () => { const b = await TK.store.fresh('w'); await TK.store.saveBird({ ...b, diary: b.diary.slice(0, 1) }); await TK.refresh(); }); assert.equal(await sum(p), '0 von 1 Aufgabe erledigt');
+    await p.click('[data-act=weigh-menu]'); await choose(p, 'Verschieben'); await p.fill('#t-to', '2026-05-04'); await sheet(p, 'Verschieben'); assert.match(await p.textContent('.form-error'), /ab morgen/); await p.locator('.chip', { hasText: 'Übermorgen' }).click(); await sheet(p, 'Verschieben'); await gone(p);
+    await p.waitForSelector('[data-group=weigh]', { state: 'detached' }); assert.match(flat(await p.innerText('[data-dash=demnaechst]')), /Übermorgen Wiegen · Waage/); assert.deepEqual(await diary(p), ['2026-05-02T08:00 300']);
+    await go(p, 'taube-w'); await p.click('[data-act=diary-add]'); await p.fill('#d-weight', '301'); await sheet(p, 'Speichern'); await gone(p);
+    const st = (day) => p.evaluate((d) => { const { state, due, next, late } = TK.weighState(TK.store.bird('w'), d); return [state, due, next, late].join(' ').trim(); }, day);
+    assert.equal(await st('2026-05-05'), 'offen 2026-05-05  0'); assert.equal(await st('2026-05-08'), 'offen 2026-05-05  3'); // tatsächlich gewogen: das Verschieben ist hinfällig
+    // Rhythmus ändern und abschalten
+    await p.click('[data-act=weigh-plan]'); await p.locator('.chip', { hasText: 'Eigener Abstand' }).click(); await p.fill('#w-days', '0'); await sheet(p, 'Speichern'); assert.match(await p.textContent('.form-error'), /1 bis 365/); await p.fill('#w-days', '5'); await sheet(p, 'Speichern'); await gone(p);
+    assert.match(await p.textContent('.weigh-line'), /alle 5 Tage/); assert.equal(await st('2026-05-09'), 'offen 2026-05-09  0'); await p.click('[data-act=weigh-plan]'); await p.locator('.chip', { hasText: 'Aus' }).first().click(); await sheet(p, 'Speichern'); await gone(p);
+    assert.equal(await p.evaluate(() => TK.weighState(TK.store.bird('w'))), null); await p.context().close();
+  });
+
+  await step('Gewichtsverlauf: Betrag, Prozent, Zeitraum und einstellbare Schwelle', async () => {
+    const r = await a.evaluate(() => {
+      const f = (rows, dash, day = '2026-05-10') => { const t = TK.weightTrend({ diary: rows.map(([d, w], i) => ({ id: `e${i}`, at: d.length > 10 ? d : `${d}T08:00`, weight: w })) }, TK.cleanDash(dash), day); return t && `${t.diff} ${t.pct} ${t.days} ${t.alert}`; };
+      return [
+        f([['2026-05-09', 285], ['2026-05-10', 262]]), f([['2026-05-09', 285], ['2026-05-10', 262]], { weightPct: 9 }), f([['2026-05-09', 300], ['2026-05-10', 290]]), f([['2026-05-09', 300], ['2026-05-10', 290]], { weightPct: 3 }),
+        f([['2026-04-01', 400], ['2026-05-10', 262]]), f([['2026-04-01', 400], ['2026-04-02', 262]]), f([['2026-05-10', 262]]), f([]), // zu weit auseinander, zu lange her, zu wenig Werte
+        f([['2026-05-10T08:00', 300], ['2026-05-10T18:00', 260]]), // am selben Tag nicht vergleichbar
+        f([['2026-05-05', 300], ['2026-05-07', 290], ['2026-05-08', 280], ['2026-05-10', 270]]), // langsames Abnehmen
+        f([['2026-05-09', 250], ['2026-05-10', 300]]), f([['2026-05-09', 250], ['2026-05-10', 300]], { weightGain: true }), f([['2026-05-09', null], ['2026-05-10', 300]]),
+        TK.cleanDash({ weightPct: 'x', weightDays: 999, ahead: 5, gapHours: -1, order: ['demnaechst', 'quatsch'], hidden: 'heute' }),
+      ];
+    });
+    assert.deepEqual(r.slice(0, -1), ['-23 -8.1 1 true', '-23 -8.1 1 false', '-10 -3.3 1 false', '-10 -3.3 1 true', null, null, null, null, null, '-30 -10 5 true', '50 20 1 false', '50 20 1 true', null]);
+    const c = r.at(-1); assert.deepEqual([c.weightPct, c.weightDays, c.ahead, c.gapHours, c.order.join(), c.hidden.length], [8, 7, 7, 0, 'demnaechst,heute,achtung', 0]);
+  });
+
+  await step('Übersicht anpassen: Schwelle, Reihenfolge, Abschnitte und fehlende Einträge, bleibt nach dem Neuladen', async () => {
+    const p = await at('2026-05-04T09:00', async () => { await TK.store.saveBird(TK.cleanBird({ id: 'w', nr: 1, name: 'Waage', status: 'pflege', intakeDate: '2026-05-01', diary: [{ at: '2026-05-01T08:00', weight: 300 }, { at: '2026-05-02T08:00', weight: 285 }] })); });
+    const open = async () => { await p.click('[data-act=dash-settings]'); await p.waitForSelector('#o-pct'); };
+    assert(await p.locator('[data-dash=achtung]').isHidden()); await open(); await p.fill('#o-pct', '0'); await sheet(p, 'Speichern'); assert.match(await p.textContent('.form-error'), /1 bis 50 Prozent/);
+    assert.match(await p.textContent('dialog'), /kein medizinischer Grenzwert/); await p.fill('#o-pct', '5'); await p.selectOption('#o-gap', '48'); await p.click('[data-sec=demnaechst] [data-move="-1"]'); await p.click('[data-sec=demnaechst] [data-move="-1"]'); await p.selectOption('#o-ahead', '14'); await sheet(p, 'Speichern'); await gone(p);
+    assert.match(flat(await p.innerText('[data-dash=achtung]')), /−15 g \(−5 %\) vom 01\.05\. bis 02\.05\. 300 g → 285 g Seit 2 Tagen kein Eintrag/);
+    const order = () => p.evaluate(() => [...document.querySelectorAll('[data-dash]')].map((x) => x.dataset.dash).join()); assert.equal(await order(), 'demnaechst,heute,achtung');
+    await p.reload(); await p.waitForSelector('#dash'); assert.equal(await order(), 'demnaechst,heute,achtung'); assert.match(await p.textContent('[data-dash=achtung]'), /−5 %/);
+    await open(); await p.selectOption('#o-gap', 'eigen'); await p.fill('#o-hours', '50'); await p.locator('[data-sec=demnaechst] [name=show]').uncheck(); await p.locator('[data-sec=heute] [name=open]').uncheck(); await sheet(p, 'Speichern'); await gone(p);
+    assert.equal(await order(), 'heute,achtung'); assert(await p.locator('#dash-in-heute').isHidden()); assert.doesNotMatch(await p.textContent('[data-dash=achtung]'), /kein Eintrag/); // 49 von 50 Stunden
+    await p.clock.fastForward(61 * 60000); await p.evaluate(() => TK.render()); assert.match(await p.textContent('[data-dash=achtung]'), /Seit 2 Tagen kein Eintrag/);
+    await open(); await p.locator('[name=weight]').uncheck(); await p.selectOption('#o-gap', '0'); await sheet(p, 'Speichern'); await gone(p); assert(await p.locator('[data-dash=achtung]').isHidden()); await p.context().close();
+  });
+
+  await step('Fehlende Einträge: Stunden wie auf der Uhr, auch über die Zeitumstellung, Haustauben auf Wunsch', async () => {
+    const r = await a.evaluate(() => {
+      const b = (o) => TK.cleanBird({ id: 'x', nr: 1, status: 'pflege', intakeDate: '2026-03-20', diary: [{ at: '2026-03-28T12:00', note: 'x' }], ...o });
+      const f = (bird, now, o) => TK.attentionAlerts([bird], [], TK.cleanDash({ gapHours: 24, ...o }), now.slice(0, 10), now).map((x) => x.title).join();
+      return [f(b(), '2026-03-29T11:59'), f(b(), '2026-03-29T12:00'), f(b(), '2026-03-30T12:00', { gapHours: 72 }), f(b({ status: 'haustaube' }), '2026-03-31T12:00'), f(b({ status: 'haustaube' }), '2026-03-31T12:00', { pets: false }), f(b({ status: 'entlassen' }), '2026-03-31T12:00'), f(b({ diary: [] }), '2026-03-31T12:00'), f(b(), '2026-03-31T12:00', { gapHours: 0 })];
+    });
+    assert.deepEqual(r, ['', 'Seit 24 Stunden kein Eintrag', '', 'Seit 3 Tagen kein Eintrag', '', '', 'Noch kein Tagebucheintrag', '']);
+  });
+
+  await step('Eigene Aufgaben: anlegen, prüfen, erledigen, wieder öffnen, verschieben, auslassen, in den Kalender', async () => {
+    const p = await at('2026-05-04T09:00', async () => { await TK.store.saveBird(TK.cleanBird({ id: 'k', nr: 7, name: 'Kira', status: 'pflege', intakeDate: '2026-05-01' })); });
+    await p.click('[data-act=task-add]'); await sheet(p, 'Speichern'); assert.match(await p.textContent('.form-error'), /was zu tun ist/); await p.fill('#t-title', '<b>Verband</b>'); await p.fill('#t-date', ''); await sheet(p, 'Speichern'); assert.match(await p.textContent('.form-error'), /gültiges Datum/);
+    await p.fill('#t-date', '2026-05-04'); await p.fill('#t-time', '10:30'); await p.selectOption('#t-bird', 'k'); await p.selectOption('#t-plan', 'eigen'); await p.fill('#t-every', '2'); await p.fill('#t-until', '2026-05-01'); await sheet(p, 'Speichern'); assert.match(await p.textContent('.form-error'), /Ende liegt vor/);
+    await p.fill('#t-until', '2026-05-20'); await p.locator('dialog [name=important]').check(); await p.fill('#t-notes', 'Schere mitnehmen'); await p.evaluate(() => { const b = document.querySelector('dialog footer .primary'); b.click(); b.click(); }); await gone(p); // doppelt getippt
+    assert.equal((await p.evaluate(() => TK.state.tasks.length)), 1); assert.match(flat(await row(p, 'Verband').innerText()), /<b>Verband<\/b> Wichtig 10:30 Uhr · Kira · alle 2 Tage bis 20\.05\.2026 Schere mitnehmen/);
+    await tick(p, 'Verband').click(); await p.waitForSelector('.done-btn[aria-pressed=true]'); assert.equal(await sum(p), '1 von 1 Aufgabe erledigt'); assert.match(await p.getAttribute('.done-btn', 'aria-label'), /Verband.*Kira: erledigt/);
+    assert.match(flat(await p.innerText('[data-dash=demnaechst]')), /Übermorgen 10:30 Uhr · <b>Verband<\/b> · Kira/);
+    await tick(p, 'Verband').click(); await p.waitForSelector('.done-btn[aria-pressed=false]'); assert.equal(await sum(p), '0 von 1 Aufgabe erledigt');
+    const menu = async (name) => { await p.locator('[data-dash=heute] [data-act=task-menu]').click(); if (name) await choose(p, name); };
+    await menu('Auslassen'); await p.waitForSelector('#dash .flag:has-text("ausgelassen")'); assert.equal(await sum(p), '1 ausgelassen'); assert.equal(await p.locator('.dash-all-done').count(), 0); // nie als erledigt gezählt
+    await menu('Wieder öffnen'); await p.waitForSelector('[data-dash=heute] .flag:has-text("ausgelassen")', { state: 'detached' });
+    await menu(); const ics = fs.readFileSync(await download(p, () => choose(p, 'In den Kalender')), 'utf8'); assert.match(ics, /BEGIN:VCALENDAR[\s\S]*20260504T103000[\s\S]*Kira/);
+    await menu('Verschieben'); await p.locator('.chip', { hasText: 'Morgen' }).first().click(); await sheet(p, 'Verschieben'); await gone(p); await p.waitForSelector('[data-group=tasks]', { state: 'detached' }); assert.equal(await sum(p), 'Für heute steht nichts an.');
+    assert.match(flat(await p.innerText('[data-dash=demnaechst]')), /Morgen 10:30 Uhr · <b>Verband/); assert.equal((await task(p, '<b>Verband</b>')).log['2026-05-04'].to, '2026-05-05');
+    await go(p, 'taube-k'); assert.match(flat(await p.innerText('.panel.tasks')), /Verband.*Morgen/); await p.context().close();
+  });
+
+  await step('Serien: nur ein Termin oder alle, Löschen in drei Stufen, Verlauf bleibt', async () => {
+    const p = await at('2026-05-06T09:00', async () => {
+      await TK.store.editTask('f', () => ({ title: 'Fütterung', date: '2026-05-04', unit: 'tag', every: 1, log: { '2026-05-04': { s: 'erledigt', on: '2026-05-04', at: 1 }, '2026-05-05': { s: 'ausgelassen', at: 1 } } }));
+    });
+    const menu = async (name) => { await p.locator('[data-dash=heute] [data-act=task-menu]').first().click(); await choose(p, name); };
+    await menu('Nur diesen Termin ändern'); assert.equal(await p.locator('#t-plan, #t-bird').count(), 0); await p.fill('#t-title', 'Fütterung mit Brei'); await sheet(p, 'Speichern'); await gone(p);
+    assert.match(await p.textContent('[data-group=tasks]'), /Fütterung mit Brei/); assert.match(flat(await p.innerText('[data-dash=demnaechst]')), /Morgen Fütterung(?! mit)/); let t = await task(p, 'Fütterung'); assert.equal(t.log['2026-05-06'].edit.title, 'Fütterung mit Brei');
+    await tick(p, 'Brei').click(); await p.waitForSelector('.done-btn.on');
+    // Ganze Serie: neuer Titel und Rhythmus gelten ab heute, Erledigtes behält den damaligen Titel
+    await menu('Ganze Serie ändern'); await p.fill('#t-title', 'Handfütterung'); await p.selectOption('#t-plan', 'woche'); await sheet(p, 'Speichern'); await gone(p);
+    await go(p, 'aufgaben'); await p.click('summary'); const past = flat(await p.innerText('details')); assert.match(past, /Verlauf \([23]\)/); assert.match(past, /Fütterung ausgelassen/); assert.match(flat(await p.innerText('#view')), /Demnächst Handfütterung Montag, 11\. Mai/);
+    t = await task(p, 'Handfütterung'); assert.deepEqual(Object.entries(t.log).map(([k, l]) => `${k} ${l.s}`), ['2026-05-04 erledigt', '2026-05-05 ausgelassen', '2026-05-06 erledigt']); assert.equal(t.log['2026-05-04'].edit.title, 'Fütterung');
+    // Löschen: nur ein Termin, ab heute beenden, alles
+    const del = async (title, how) => { await p.locator('.dash-main', { hasText: title }).first().click(); await choose(p, 'Löschen'); await choose(p, how); };
+    await del('Handfütterung', /Nur den Termin am 11\.05\.2026/); await p.waitForSelector('.dash-item:has-text("Montag, 18. Mai")'); assert.equal((await task(p, 'Handfütterung')).log['2026-05-11'].s, 'weg');
+    await del('Handfütterung', /Serie ab heute beenden/); await p.waitForSelector('#toast:has-text("Serie beendet")'); assert.equal(await p.locator('.panel:has(h2:has-text("Demnächst"))').count(), 0); assert.equal(Object.values((await task(p, 'Handfütterung')).log).filter((l) => l.s === 'erledigt').length, 2);
+    await del('Fütterung', /Ganze Serie samt Verlauf/); await p.waitForSelector('text=Noch keine Aufgaben'); assert.equal(await p.evaluate(async () => (await TK.store.all('tasks')).length), 0);
+    await p.context().close();
+  });
+
+  await step('Fortschritt: einzelne Gaben zählen, Überfälliges getrennt, Nachgeholtes als erledigt', async () => {
+    const p = await at('2026-05-06T09:00', async () => {
+      await TK.store.saveBird(TK.cleanBird({ id: 'b', nr: 1, name: 'Berta', status: 'pflege', intakeDate: '2026-05-01', diary: [{ at: '2026-05-02T08:00', weight: 300 }], weigh: { every: 2, from: '2026-05-02' }, meds: [{ id: 'm', name: 'Mittel', times: 2, from: '2026-05-06' }] }));
+      const T = (id, o) => TK.store.editTask(id, () => ({ title: id, date: '2026-05-06', ...o })); await T('Heute'); await T('Alt', { date: '2026-05-03' }); await T('Lassen', { log: { '2026-05-06': { s: 'ausgelassen', at: 1 } } }); await T('Bald', { date: '2026-05-08' });
+    });
+    assert.equal(await sum(p), '0 von 3 Aufgaben erledigt 2 überfällig · 1 ausgelassen'); assert.match(await p.getAttribute('#dash [role=progressbar]', 'aria-valuetext'), /0 von 3 Aufgaben erledigt, 2.überfällig/);
+    assert.match(flat(await p.innerText('[data-dash=achtung]')), /Alt seit 3 Tagen überfällig.*Wiegen seit 2 Tagen überfällig/); assert.equal(await p.locator('[data-dash=demnaechst] li').count(), 1); // nichts doppelt
+    await tick(p, 'Alt').click(); await p.waitForFunction(() => /1 von 4/.test(document.querySelector('.dash-sum').textContent)); assert.equal(await sum(p), '1 von 4 Aufgaben erledigt 1 überfällig · 1 ausgelassen'); assert.equal((await task(p, 'Alt')).log['2026-05-03'].on, '2026-05-06');
+    assert.doesNotMatch(await p.textContent('[data-dash=achtung]'), /Alt seit/); await tick(p, 'Heute').click(); await p.waitForFunction(() => /2 von 4/.test(document.querySelector('.dash-sum').textContent));
+    for (const s of [0, 2]) { await p.click(`#dash .dose[data-slot="${s}"]`); await p.waitForSelector(`#dash .dose[data-slot="${s}"][aria-pressed=true]`); }
+    await p.waitForSelector('.dash-all-done:has-text("Was heute dran war, ist geschafft.")'); await p.context().close();
+  });
+
+  await step('Impfungen: überfällig, heute und bald, Folgetermin direkt eintragen', async () => {
+    const p = await at('2026-05-06T09:00', async () => {
+      const v = (id, name, nextDate) => TK.store.saveBird(TK.cleanBird({ id, nr: id.length, name, status: 'pflege', intakeDate: '2026-04-01', vaccines: [{ id: `v-${id}`, against: 'PMV', date: '2026-04-10', nextDate, nextKind: 'zweit' }] }));
+      await v('a', 'Anna', '2026-05-01'); await v('bb', 'Bert', '2026-05-06'); await v('ccc', 'Cora', '2026-05-09'); await v('dddd', 'Dora', '2026-08-01');
+    });
+    assert.equal(await count(p, 'vaccines'), '1 fällig · 1 überfällig'); assert.match(flat(await p.innerText('.vac-note')), /Anna \(PMV, überfällig\).*Bert \(PMV, heute\).*Demnächst: Cora \(PMV, in 3 Tagen\)/); assert.doesNotMatch(await p.textContent('#dash'), /Dora/);
+    assert.match(await p.textContent('[data-dash=achtung]'), /Impfung PMV seit 5 Tagen überfällig/); assert.match(flat(await p.innerText('[data-dash=demnaechst]')), /Samstag, 9\. Mai Zweitimpfung PMV · Cora/);
+    const ics = fs.readFileSync(await download(p, () => p.click('[data-dash=demnaechst] [data-act=vac-ics]')), 'utf8'); assert.match(ics, /20260509/);
+    await p.click('[data-act=vac-followup][data-bird=a]'); assert.equal(await p.inputValue('#v-against'), 'PMV'); assert.equal(await p.inputValue('#v-date'), '2026-05-06'); await sheet(p, 'Speichern'); await gone(p);
+    await p.waitForFunction(() => /1 von 2/.test(document.querySelector('.dash-sum').textContent)); assert.equal(await count(p, 'vaccines'), '1 fällig'); assert(await p.locator('[data-dash=achtung]').isHidden()); assert.equal(await p.evaluate(() => TK.store.bird('a').vaccines.length), 2); await p.context().close();
+  });
+
+  await step('Hinweise ausblenden: bis morgen oder bis sich etwas ändert, die Einträge bleiben unberührt', async () => {
+    const p = await at('2026-05-06T09:00', async () => { await TK.store.saveBird(TK.cleanBird({ id: 'h', nr: 1, name: 'Hella', status: 'pflege', intakeDate: '2026-05-01', diary: [{ at: '2026-05-05T08:00', weight: 300 }, { at: '2026-05-06T08:00', weight: 260 }] })); });
+    const box = p.locator('[data-dash=achtung]'); const before = await p.evaluate(async () => JSON.stringify(await TK.store.get('birds', 'h')));
+    await p.click('[data-act=alert-hide]'); await choose(p, 'Bis morgen ausblenden'); await p.waitForSelector('[data-dash=achtung]', { state: 'hidden' }); await p.reload(); await p.waitForSelector('#dash'); assert(await box.isHidden());
+    await p.clock.fastForward(24 * 36e5); await p.evaluate(() => TK.render()); assert(await box.isVisible()); await p.click('[data-act=alert-hide]'); await choose(p, 'Zur Kenntnis genommen'); await p.waitForSelector('[data-dash=achtung]', { state: 'hidden' });
+    assert.equal(await p.evaluate(async () => JSON.stringify(await TK.store.get('birds', 'h'))), before); await p.evaluate(async () => { const b = await TK.store.fresh('h'); await TK.store.saveBird({ ...b, diary: [...b.diary, { at: '2026-05-07T08:00', weight: 250 }] }); await TK.refresh(); });
+    assert.match(await box.textContent(), /260 g → 250 g|300 g → 250 g/); await p.context().close();
+  });
+
+  await step('Mitternacht: neuer Tag ohne Neuladen, eine alte Gabe landet nie ungefragt auf dem falschen Tag', async () => {
+    const p = await at('2026-03-28T23:59:00+01:00', async () => { // in dieser Nacht beginnt die Sommerzeit
+      await TK.store.saveBird(TK.cleanBird({ id: 'n', nr: 1, name: 'Nacht', status: 'pflege', intakeDate: '2026-03-20', weigh: { every: 1, from: '2026-03-28' }, meds: [{ id: 'm', name: 'Mittel', times: 1, from: '2026-03-20' }] })); await TK.store.editTask('t', () => ({ title: 'Täglich', date: '2026-03-20', unit: 'tag', every: 1 }));
+    }, { timezoneId: 'Europe/Berlin' });
+    const given = () => p.evaluate(async () => (await TK.store.get('birds', 'n')).meds[0].given.join());
+    await tick(p, 'Täglich').click(); await p.click('#dash .dose'); await p.waitForFunction(() => /2 von 3/.test(document.querySelector('.dash-sum').textContent)); assert.match(await p.textContent('.hero'), /Samstag, 28\. März/);
+    await p.clock.runFor(90000); await p.waitForFunction(() => /Sonntag, 29\. März/.test(document.querySelector('.hero').textContent)); assert.equal(await sum(p), '0 von 2 Aufgaben erledigt 1 überfällig'); assert.match(await p.textContent('#toast'), /Ein neuer Tag/);
+    assert.equal(await given(), '2026-03-28:0'); await p.click('#dash .dose'); await p.waitForSelector('#dash .dose[aria-pressed=true]'); assert.equal(await given(), '2026-03-28:0,2026-03-29:0');
+    // Getippt, bevor sich die Anzeige erneuert hat
+    await p.evaluate(() => { TK.today = () => '2026-03-30'; document.querySelector('#dash .dose').click(); }); await p.waitForSelector('dialog:has-text("noch vom 29.03.2026")'); await sheet(p, 'Abbrechen'); await gone(p); await p.waitForSelector('#dash .dose[data-day="2026-03-30"][aria-pressed=false]'); assert.equal(await given(), '2026-03-28:0,2026-03-29:0');
+    // Menü vor Mitternacht geöffnet, danach getippt: Ausgelassen ist der gezeigte Tag
+    await p.click('[data-act=weigh-menu]'); await p.evaluate(() => { TK.today = () => '2026-03-31'; }); await choose(p, 'Heute auslassen'); await p.waitForFunction(async () => (await TK.store.get('birds', 'n')).weigh.skip); assert.equal(await p.evaluate(() => TK.store.bird('n').weigh.skip), '2026-03-30'); await p.evaluate(() => { TK.today = () => '2026-03-30'; TK.render(); });
+    // Aufgabe von gestern: der Termin bleibt der von gestern, erledigt ist sie heute
+    await p.evaluate(() => { TK.today = () => '2026-03-31'; document.querySelector('#dash [data-act=task-done]').click(); }); await p.waitForFunction(async () => (await TK.store.get('tasks', 't')).log['2026-03-30']); assert.equal((await task(p, 'Täglich')).log['2026-03-30'].on, '2026-03-31'); assert(!(await task(p, 'Täglich')).log['2026-03-31']);
+    await p.context().close();
+  });
+
+  await step('Zwei Tabs: gleichzeitige Häkchen, Aufgaben und Einstellungen überschreiben sich nicht', async () => {
+    const p = await device(); const q = await p.context().newPage(); q.on('pageerror', (e) => problems.push(e.message)); await q.goto(URL_); await q.waitForSelector('.hero');
+    await p.evaluate(async () => { await TK.store.removeDemo(); await TK.store.saveBird(TK.cleanBird({ id: 'z', nr: 1, name: 'Zwei', status: 'pflege', intakeDate: TK.daysAgo(3), meds: [{ id: 'm', name: 'Mittel', times: 3, from: TK.today() }] })); await TK.store.editTask('t', () => ({ title: 'Serie', date: TK.daysAgo(5), unit: 'tag', every: 1 })); });
+    for (const x of [p, q]) await x.evaluate(async () => { await TK.store.reload(); TK.render(); });
+    await Promise.all([p.click('#dash .dose[data-slot="0"]'), q.click('#dash .dose[data-slot="1"]')]); for (const x of [p, q]) await x.waitForSelector('#dash .dose[aria-pressed=true]');
+    await Promise.all([p, q].map((x, i) => x.evaluate((n) => Promise.all([1, 2].map((k) => TK.store.editTask('t', (t) => TK.taskSetState(t, TK.daysAgo(n * 2 + k), 'erledigt', TK.today())))), i)));
+    await Promise.all([p.evaluate(() => TK.store.saveSettings((s) => ({ dash: TK.cleanDash({ ...s.dash, weightPct: 12 }) }))), q.evaluate(() => TK.store.saveSettings({ remindDays: 30 }))]);
+    assert.deepEqual(await p.evaluate(async () => { const s = await TK.store.get('kv', 'settings'); return [(await TK.store.get('birds', 'z')).meds[0].given.length, Object.keys((await TK.store.get('tasks', 't')).log).length, s.dash.weightPct, s.remindDays]; }), [2, 4, 12, 30]);
+    // Dort gelöscht, hier noch zu sehen: verständliche Meldung statt stiller Neuanlage
+    await q.evaluate(() => TK.store.deleteTask('t')); await tick(p, 'Serie').first().click(); await p.waitForSelector('#toast:has-text("gibt es nicht mehr")'); assert.equal(await p.evaluate(async () => (await TK.store.all('tasks')).length), 0);
+    assert(problems.some((m) => /gibt es nicht mehr/.test(m))); problems.splice(0, problems.length, ...problems.filter((m) => !/gibt es nicht mehr/.test(m))); await p.context().close();
+  });
+
+  await step('Fehlgeschlagenes Speichern sieht nie wie ein Erfolg aus', async () => {
+    const p = await at('2026-05-06T09:00', async () => { await TK.store.saveBird(TK.cleanBird({ id: 'v', nr: 1, name: 'Voll', status: 'pflege', intakeDate: '2026-05-01', weigh: { every: 1, from: '2026-05-06' }, meds: [{ id: 'm', name: 'Mittel', times: 1, from: '2026-05-01' }] })); await TK.store.editTask('t', () => ({ title: 'Putzen', date: '2026-05-06' })); });
+    // Voller Speicher: Der Browser bricht den Vorgang ab, nachdem put schon angenommen war
+    await p.evaluate(() => { const put = IDBObjectStore.prototype.put; window.heil = () => { IDBObjectStore.prototype.put = put; }; IDBObjectStore.prototype.put = function (...x) { const r = put.apply(this, x); this.transaction.abort(); return r; }; });
+    await p.click('#dash .dose'); await p.waitForSelector('#toast:has-text("Speichern fehlgeschlagen")'); assert.equal(await p.getAttribute('#dash .dose', 'aria-pressed'), 'false');
+    await tick(p, 'Putzen').click(); await p.waitForTimeout(200); assert.equal(await p.getAttribute('[data-act=task-done]', 'aria-pressed'), 'false');
+    await p.click('[data-act=weigh-now]'); await p.fill('#d-weight', '300'); await sheet(p, 'Speichern'); await p.waitForSelector('.form-error:has-text("Speichern fehlgeschlagen")'); assert.equal(await p.inputValue('#d-weight'), '300');
+    await p.evaluate(() => window.heil()); await sheet(p, 'Speichern'); await gone(p); await tick(p, 'Putzen').click(); await p.click('#dash .dose'); await p.waitForSelector('.dash-all-done'); assert.equal(await sum(p), '3 von 3 Aufgaben erledigt');
+    assert(problems.length); problems.splice(0, problems.length, ...problems.filter((m) => !/Speichern fehlgeschlagen/.test(m))); await p.context().close();
+  });
+
+  await step('Entlassen, verstorben, zurück in Pflege, gelöscht: Aufgaben ruhen, leben auf, verschwinden', async () => {
+    const p = await at('2026-05-06T09:00', async () => {
+      await TK.store.saveBird(TK.cleanBird({ id: 'e', nr: 1, name: 'Emil', status: 'pflege', intakeDate: '2026-05-01', weigh: { every: 1, from: '2026-05-02' }, meds: [{ id: 'm', name: 'Mittel', times: 1, from: '2026-05-01' }], vaccines: [{ against: 'PMV', date: '2026-04-01', nextDate: '2026-05-04' }] })); await TK.store.editTask('t', () => ({ title: 'Nachsorge', birdId: 'e', date: '2026-05-06', unit: 'tag', every: 1 }));
+    });
+    const set = (o) => p.evaluate(async (x) => { await TK.store.saveBird({ ...await TK.store.fresh('e'), ...x }); TK.render(); }, o);
+    assert.equal(await p.locator('.dash-group').count(), 4); for (const o of [{ status: 'entlassen', releaseDate: '2026-05-06' }, { status: 'verstorben', deathDate: '2026-05-06' }]) { await set(o); assert.equal(await sum(p), 'Für heute steht nichts an.'); assert.equal(await p.locator('.dash-group, [data-dash=achtung] *, [data-dash=demnaechst] *').count(), 0); }
+    await go(p, 'aufgaben'); assert.match(await p.textContent('#view'), /Ruhende Aufgaben \(1\)/); await go(p, 'pflege'); await set({ status: 'haustaube', homeDate: '2026-05-06' });
+    assert.match(await p.textContent('.hero'), /1.Haustaube/); assert.match(await p.textContent('#dash'), /Nachsorge/); assert.equal(await count(p, 'weigh'), '1 offen'); // beginnt heute neu, nicht mit vier Tagen Rückstand
+    await go(p, 'taube-e'); await p.click('[data-act=delete-bird]'); assert.match(await p.textContent('dialog'), /Aufgabe/); await sheet(p, 'Löschen'); await gone(p); assert.deepEqual(await p.evaluate(async () => [(await TK.store.all('birds')).length, (await TK.store.all('tasks')).length]), [0, 0]); await p.context().close();
+  });
+
+  const full = async () => {
+    await TK.store.removeDemo(); await TK.store.saveBird(TK.cleanBird({ id: 's', nr: 1, name: 'Sicher', status: 'pflege', intakeDate: '2026-05-01', weigh: { every: 3, from: '2026-05-02' }, privacy: { level: 'statistik' } }));
+    await TK.store.editTask('t', () => ({ title: 'GEHEIMAUFGABE', birdId: 's', date: '2026-05-04', unit: 'woche', every: 1, notes: 'GEHEIMNOTIZ', log: { '2026-05-04': { s: 'erledigt', on: '2026-05-05', at: 10 } } })); await TK.store.saveSettings({ dash: TK.cleanDash({ weightPct: 11, order: ['achtung'], gapHours: 77 }) });
+  };
+  const state = (p) => p.evaluate(async () => { await TK.store.reload(); const [t] = TK.state.tasks; const d = TK.state.settings.dash; return [TK.state.tasks.length, t?.title, t?.birdId, t && Object.entries(t.log).map(([k, l]) => `${k}:${l.s}`).join(), TK.store.bird('s')?.weigh?.every, d.weightPct, d.order[0], d.gapHours]; });
+  const all = [1, 'GEHEIMAUFGABE', 's', '2026-05-04:erledigt', 3, 11, 'achtung', 77];
+
+  await step('Backup mit und ohne Passwort: Aufgaben, Wiegen und Einstellungen kommen mit, Zusammenführen verliert kein Häkchen', async () => {
+    const p = await device(); await p.evaluate(full); const [plain, locked] = await p.evaluate(async () => [await (await TK.makeBackup('')).data.text(), await (await TK.makeBackup('gurr gurr')).data.text()]);
+    assert.doesNotMatch(locked, /GEHEIM/); const n = await device();
+    const load = (d, t, mode, pass) => d.evaluate(async ([x, m, w]) => { let o = await TK.readFile(new Blob([x])); if (w) o = await TK.openBackup(o, w); await TK.restoreBackup(o, m); await TK.store.reload(); return o.tasksChanged; }, [t, mode, pass]);
+    await load(n, plain, 'replace'); assert.deepEqual(await state(n), all); await n.evaluate(() => TK.store.deleteTask('t')); await load(n, locked, 'replace', 'gurr gurr'); assert.deepEqual(await state(n), all);
+    // Beide Geräte haken Verschiedenes ab. Zusammengeführt ist beides da, zweimal einspielen ändert nichts
+    await n.evaluate(() => TK.store.editTask('t', (t) => TK.taskSetState(t, '2026-05-11', 'erledigt', '2026-05-11'))); await p.evaluate(() => TK.store.editTask('t', (t) => ({ ...TK.taskSetState(t, '2026-05-18', 'ausgelassen'), title: 'Neuer Titel' })));
+    const newer = await p.evaluate(async () => (await TK.makeBackup('')).data.text()); assert.equal(await load(n, newer, 'merge'), 1); assert.deepEqual((await state(n)).slice(0, 4), [1, 'Neuer Titel', 's', '2026-05-04:erledigt,2026-05-11:erledigt,2026-05-18:ausgelassen']); assert.equal(await load(n, newer, 'merge'), 0);
+    // Ältere Backups: ohne Aufgaben. Zusammenführen lässt die hiesigen in Ruhe, Ersetzen räumt sie weg
+    const [head, ...rest] = plain.split('\n'); const { tasks, ...o } = JSON.parse(head); assert.equal(tasks.length, 1); delete o.settings.dash; o.birds.forEach((b) => { delete b.weigh; });
+    for (const version of [1, 2]) {
+      const old = [JSON.stringify({ ...o, version }), ...rest].join('\n'); const d = await device(); await d.evaluate(full); await load(d, old, 'merge'); assert.deepEqual((await state(d)).slice(0, 5), all.slice(0, 5)); await load(d, old, 'replace'); assert.deepEqual(await state(d), [0, undefined, undefined, undefined, undefined, 8, 'heute', 0]); await d.context().close();
+    }
+    // Kaputte Angaben schaden nicht
+    await n.evaluate(async () => { await TK.restoreBackup({ birds: [], tasks: [null, 5, { title: 'ohne Datum' }, { id: '../x', title: 'Gut', date: '2026-05-05', birdId: 'fehlt' }] }, 'replace'); }); assert.deepEqual((await state(n)).slice(0, 3), [1, 'Gut', '']);
+    // Alles löschen
+    await go(p, 'backup'); await p.click('[data-act=wipe]'); await sheet(p, 'Alles löschen'); await p.waitForSelector('text=Noch keine Taube im Kodex'); assert.deepEqual(await p.evaluate(async () => [(await TK.store.all('tasks')).length, TK.state.settings.dash.weightPct]), [0, 8]);
+    await p.context().close(); await n.context().close();
+  });
+
+  await step('Umstieg von 0.12: vorhandene Datenbank bekommt den neuen Bereich, alles andere bleibt', async () => {
+    const c = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'de-DE' }); await c.routeWebSocket(/^wss:/, mockRelay); const p = await c.newPage(); p.on('pageerror', (e) => problems.push(e.message)); await p.goto(`${URL_}css/style.css`);
+    await p.evaluate(() => new Promise((res, rej) => {
+      const r = indexedDB.open('taubenkodex', 3); r.onupgradeneeded = () => { for (const [s, k] of [['birds', 'id'], ['photos', 'id'], ['files', 'id'], ['kv', 'k'], ['groups', 'id'], ['events', 'key']]) r.result.createObjectStore(s, { keyPath: k }); };
+      r.onerror = () => rej(r.error); r.onsuccess = () => { const t = r.result.transaction(['birds', 'kv'], 'readwrite'); t.objectStore('birds').put({ id: 'alt', nr: 4, name: 'Altbestand', status: 'pflege', intakeDate: '2024-01-01', tags: [], meds: [{ id: 'm', name: 'Seit Langem', from: '2024-01-01' }], diary: [{ id: 'd', at: '2024-01-02T08:00', weight: 300, droppings: [] }], updatedAt: 1, createdAt: 1 }); t.objectStore('kv').put({ k: 'settings', seeded: true, remindDays: 7, memberName: 'Vorher' }); t.oncomplete = () => { r.result.close(); res(); }; };
+    }));
+    await p.goto(URL_); await p.waitForSelector('#dash'); assert.equal(await sum(p), '0 von 1 Aufgabe erledigt'); assert(await p.locator('[data-dash=achtung]').isHidden()); // zwei Jahre ohne Eintrag und Häkchen: trotzdem keine Mahnungen
+    assert.deepEqual(await p.evaluate(() => [TK.state.settings.memberName, TK.state.settings.remindDays, TK.store.bird('alt').weigh, TK.store.bird('alt').diary[0].weight]), ['Vorher', 7, null, 300]);
+    await p.evaluate(() => TK.store.editTask('t', () => ({ title: 'Geht', date: TK.today() }))); await p.reload(); await p.waitForSelector('#dash:has-text("Geht")'); await c.close();
+  });
+
+  await step('Gruppen sehen nichts davon, und nichts wird übertragen', async () => {
+    const p = await device(); const sent = []; p.on('request', (r) => { if (!r.url().startsWith(URL_) && !/^(data|blob):/.test(r.url())) sent.push(r.url()); }); await p.evaluate(full);
+    const text = await p.evaluate(async () => {
+      const b = TK.store.bird('s'); await TK.store.saveBird({ ...b, diary: [{ at: '2026-05-04T08:00', weight: 287, note: 'GEHEIMTAGEBUCH' }] }); await TK.store.saveSettings({ memberName: 'Ich', privacy: TK.cleanPrivacy({ level: 'statistik' }) }); const g = await TK.foundGroup('Nord'); const n = TK.store.bird('s');
+      return JSON.stringify([TK.shareView(n, TK.cleanPrivacy({ level: 'gruppe' })), TK.anonView(n), TK.shareSets(), await TK.groupFile(TK.state.groups.find((x) => x.id === g.id))]);
+    });
+    assert.match(text, /anon/); assert.doesNotMatch(text, /GEHEIM|"weigh|gapHours|"dash"|"tasks"/); await p.waitForTimeout(300); assert.deepEqual(sent, []);
+    const relayText = [...relays.values()].flatMap((r) => r.log).join(''); assert.doesNotMatch(relayText, /GEHEIM/); await p.context().close();
+  });
+
+  await step('Offline: Übersicht, Häkchen und Aufgaben ohne Netz', async () => {
+    const p = await device(); await p.evaluate(() => navigator.serviceWorker.ready); await p.waitForFunction(async () => (await Promise.all((await caches.keys()).map(async (k) => (await (await caches.open(k)).keys()).map((r) => r.url)))).flat().filter((u) => /(tasks|dashboard)\.js$/.test(u)).length === 4);
+    await p.reload(); await p.waitForSelector('#dash'); await p.context().setOffline(true); await p.reload(); await p.waitForSelector('#dash .dose'); await p.click('#dash .dose'); await p.waitForSelector('#dash .dose[aria-pressed=true]');
+    await p.click('[data-act=task-add]'); await p.fill('#t-title', 'Ohne Netz'); await sheet(p, 'Speichern'); await gone(p); await p.reload(); await p.waitForSelector('#dash:has-text("Ohne Netz")'); assert.equal(await p.locator('#dash .dose[aria-pressed=true]').count(), 1);
+    await p.context().setOffline(false); await p.context().close();
+  });
+
+  await step('320, 360 und 390 px, hell und dunkel: nichts läuft über, alles groß genug und beschriftet', async () => {
+    await Promise.all([[320, 'light'], [320, 'dark'], [360, 'light'], [390, 'dark'], [1280, 'light']].map(async ([width, colorScheme]) => {
+      const p = await at('2026-05-06T09:00', async () => {
+        await TK.store.saveBird(TK.cleanBird({ id: 'l', nr: 1234, name: 'Donaudampfschifffahrtsgesellschaftskapitänstaube', status: 'pflege', intakeDate: '2026-05-01', diary: [{ at: '2026-05-02T08:00', weight: 300 }, { at: '2026-05-03T08:00', weight: 250 }], weigh: { every: 1, from: '2026-05-02' }, meds: [{ id: 'm', name: 'Mittel', dose: 'laut Praxis', times: 3, from: '2026-05-01', to: '2026-05-07' }], vaccines: [{ against: 'PMV + Rota', date: '2026-04-01', nextDate: '2026-05-04' }] }));
+        const T = (id, o) => TK.store.editTask(id, () => ({ title: id, date: '2026-05-06', ...o })); await T('Sammelkotprobenröhrchenbeschriftung', { birdId: 'l', important: true, notes: 'x'.repeat(200) }); await T('Verspätet', { date: '2026-05-01' }); await T('Kommt', { date: '2026-05-08', time: '14:30' });
+      }, { viewport: { width, height: 800 }, colorScheme, isMobile: width < 500, hasTouch: width < 500 });
+      const check = async (where) => {
+        const r = await p.evaluate(() => {
+          const box = document.querySelector('dialog') || document.querySelector('#view'); const vis = (e) => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden'; const lum = (c) => { const [r, g, b] = c.match(/[\d.]+/g).map((v) => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+          const bg = (e) => { for (let x = e; x; x = x.parentElement) { const c = getComputedStyle(x).backgroundColor; if (!/, 0\)|transparent/.test(c)) return c; } return 'rgb(255, 255, 255)'; };
+          return {
+            wide: document.documentElement.scrollWidth - innerWidth, out: [...box.querySelectorAll('button, a, .flag, .dash-item')].filter(vis).filter((e) => { const q = e.getBoundingClientRect(); return q.right > innerWidth + 1 || q.left < -1; }).map((e) => e.outerHTML.slice(0, 90)),
+            small: [...box.querySelectorAll('#dash button, #dash .round, .dash-item button, dialog button')].filter(vis).filter((e) => { const q = e.getBoundingClientRect(); return q.height < 43.5 || q.width < 43.5; }).map((e) => `${e.outerHTML.slice(0, 90)} ${e.getBoundingClientRect().width}x${e.getBoundingClientRect().height}`),
+            mute: [...box.querySelectorAll('button, input, select, textarea')].filter(vis).filter((e) => !(e.getAttribute('aria-label') || e.textContent.trim() || e.labels?.length)).map((e) => e.outerHTML.slice(0, 90)),
+            pale: [...box.querySelectorAll('.dash b, .dash small, .dash-n, .flag, .dash-sum, .dash-sum span, .alert-line, .dash-day h3')].filter(vis).filter((e) => { const x = lum(getComputedStyle(e).color); const y = lum(bg(e)); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05) < 4.5; }).map((e) => e.outerHTML.slice(0, 90)),
+          };
+        });
+        assert.deepEqual(r, { wide: 0, out: [], small: [], mute: [], pale: [] }, `${width} ${colorScheme} ${where}`);
+      };
+      await check('Startseite'); for (const x of ['dash-settings', 'task-add', 'task-menu', 'weigh-now', 'weigh-menu', 'alert-hide']) { await p.locator(`[data-act=${x}]`).first().click(); await p.waitForSelector('dialog'); await check(x); await p.keyboard.press('Escape'); await gone(p); }
+      await go(p, 'aufgaben'); await check('Aufgaben'); await go(p, 'taube-l'); assert(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth)); await p.context().close();
+    }));
+  });
+
+  await step('Tastatur und Vorlesen: Aufklappen, Abhaken und Fokus, die Stelle auf dem Bildschirm bleibt', async () => {
+    const p = await at('2026-05-06T09:00', async () => {
+      for (let i = 1; i < 8; i++) await TK.store.saveBird(TK.cleanBird({ id: `b${i}`, nr: i, name: `Taube ${i}`, status: 'pflege', intakeDate: '2026-05-01' })); for (let i = 1; i < 7; i++) await TK.store.editTask(`t${i}`, () => ({ title: `Aufgabe ${i}`, date: '2026-05-06' }));
+    });
+    const active = () => p.evaluate(() => { const e = document.activeElement; return [e.dataset.act, e.dataset.key || e.dataset.task].join(); });
+    const head = p.locator('[data-act=dash-toggle][data-key=tasks]'); await head.focus(); await p.keyboard.press('Enter'); assert.equal(await head.getAttribute('aria-expanded'), 'false'); assert(await p.locator('#dash-in-tasks').isHidden()); assert.equal(await active(), 'dash-toggle,tasks'); await p.keyboard.press('Space'); assert(await p.locator('#dash-in-tasks').isVisible());
+    assert.equal(await p.locator('[data-group=tasks] .dash-item').count(), 4); await p.click('[data-act=dash-all][data-key=tasks]'); assert.equal(await p.locator('[data-group=tasks] .dash-item').count(), 6);
+    // Abhaken verschiebt nichts unter dem Finger, baut die Seite nicht neu auf und behält den Fokus
+    await p.evaluate(() => { document.querySelector('#results').dataset.gleich = 'ja'; document.querySelector('[data-task=t3][data-act=task-done]').scrollIntoView({ block: 'center' }); }); const y = () => p.evaluate(() => Math.round(document.querySelector('[data-task=t3][data-act=task-done]').getBoundingClientRect().top)); const y0 = await y();
+    await p.locator('[data-task=t3][data-act=task-done]').focus(); await p.keyboard.press('Space'); await p.waitForSelector('[data-task=t3][aria-pressed=true]'); assert(Math.abs(await y() - y0) <= 1); assert.equal(await active(), 'task-done,t3'); assert.equal(await p.getAttribute('#results', 'data-gleich'), 'ja');
+    assert.equal(await p.textContent('#dash-live'), '1 von 6 erledigt'); assert.equal(await p.getAttribute('#dash-live', 'role'), 'status');
+    await p.locator('[data-task=t2][data-act=task-menu]').focus(); await p.keyboard.press('Enter'); await p.waitForSelector('dialog'); await p.keyboard.press('Escape'); await gone(p); await p.waitForFunction(() => document.activeElement.dataset.task === 't2');
+    // Zurück aus dem Steckbrief: gleiche Stelle
+    await p.evaluate(() => scrollTo(0, 500)); await p.waitForTimeout(100); await p.evaluate(() => { location.hash = 'taube-b1'; }); await p.waitForSelector('.portrait'); await p.goBack(); await p.waitForSelector('#dash'); await p.waitForFunction(() => Math.abs(scrollY - 500) < 5);
+    // Zwei Häkchen kurz nacheinander: Wird das erste gespeichert, während der Finger auf dem zweiten liegt, zählen beide
+    await p.evaluate(() => scrollTo(0, 0)); const q = await p.locator('[data-task=t5][data-act=task-done]').boundingBox(); await p.mouse.move(q.x + 20, q.y + 20); await p.mouse.down();
+    await p.evaluate(async () => { await TK.store.editTask('t4', (t) => TK.taskSetState(t, '2026-05-06', 'erledigt', '2026-05-06')); await TK.refresh(); }); assert.equal(await p.textContent('#dash-live'), '2 von 6 erledigt'); await p.mouse.up(); await p.waitForSelector('[data-task=t5][aria-pressed=true]');
+    // Reihenfolge in den Einstellungen geht ohne Ziehen
+    await p.locator('[data-act=dash-settings]').focus(); await p.keyboard.press('Enter'); await p.locator('[data-sec=heute] [data-move="1"]').focus(); await p.keyboard.press('Enter'); assert.equal(await p.evaluate(() => [...document.querySelectorAll('[data-sec]')].map((x) => x.dataset.sec).join()), 'achtung,heute,demnaechst'); assert.equal(await p.evaluate(() => document.activeElement.dataset.move), '1');
+    await p.context().close();
+  });
   } else if (PART === 'schutz') {
   // Zwei Tabs desselben Geräts
   const twoTabs = async (opts) => {

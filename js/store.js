@@ -1,13 +1,13 @@
 // Persistenz in IndexedDB plus Zustand im Speicher.
 {
-  const STORES = { birds: 'id', photos: 'id', files: 'id', kv: 'k', groups: 'id', events: 'key' };
+  const STORES = { birds: 'id', photos: 'id', files: 'id', kv: 'k', groups: 'id', events: 'key', tasks: 'id' };
   let db = null;
   const mem = Object.fromEntries(Object.keys(STORES).map((s) => [s, new Map()])); // Fallback, z. B. strenger Privatmodus
 
   // Die Daten sind da, aber gerade nicht zugänglich: Dann nie mit einem leeren Speicher weitermachen.
   const unusable = (text) => Object.assign(new Error(text), { unusable: true });
   const open = () => new Promise((resolve, reject) => {
-    const r = indexedDB.open('taubenkodex', 3);
+    const r = indexedDB.open('taubenkodex', 4);
     r.onupgradeneeded = () => {
       for (const [name, keyPath] of Object.entries(STORES)) {
         if (!r.result.objectStoreNames.contains(name)) r.result.createObjectStore(name, { keyPath });
@@ -28,6 +28,9 @@
 
   // Alle Operationen in einer Transaktion: entweder ganz oder gar nicht.
   // ops: [store, 'put', wert] | [store, 'delete', schlüssel] | [store, 'clear']
+  //    | [store, 'update', schlüssel, fn]  liest und schreibt im selben Vorgang, kein anderer Tab kommt dazwischen.
+  //                                        fn(alter Stand) → neuer Stand, undefined = nichts tun; ein Fehler darin bricht alles ab
+  //    | [store, 'purge', prüfung]         löscht alle Einträge, auf die die Prüfung zutrifft
   // base: Tauben-ID → Stand (updatedAt), auf dem die Änderung aufbaut, null = gab es noch nicht. Hat ein anderer Tab
   // inzwischen etwas gespeichert, wird nichts geschrieben.
   const clash = () => Object.assign(new Error('Diese Taube wurde gerade in einem anderen Tab geändert. Bitte noch einmal speichern.'), { clash: true });
@@ -36,28 +39,37 @@
     const fits = (b, at) => (b?.updatedAt ?? null) === (at ?? null);
     if (!db) {
       for (const [id, at] of base) if (!fits(mem.birds.get(id), at)) return Promise.reject(clash());
-      for (const [s, op, v] of ops) {
-        if (op === 'put') mem[s].set(v[STORES[s]], v); else if (op === 'delete') mem[s].delete(v); else mem[s].clear();
-      }
+      const before = new Map(ops.map(([s]) => [s, new Map(mem[s])]));
+      try {
+        for (const [s, op, v, fn] of ops) {
+          if (op === 'put') mem[s].set(v[STORES[s]], v); else if (op === 'delete') mem[s].delete(v); else if (op === 'clear') mem[s].clear();
+          else if (op === 'purge') { for (const [k, x] of mem[s]) if (v(x)) mem[s].delete(k); } else { const n = fn(mem[s].get(v)); if (n) mem[s].set(v, n); }
+        }
+      } catch (e) { for (const [s, m] of before) mem[s] = m; return Promise.reject(e); }
       return Promise.resolve();
     }
     return new Promise((resolve, reject) => {
       const t = db.transaction([...new Set([...ops.map((o) => o[0]), ...(base.size ? ['birds'] : [])])], 'readwrite');
       let stale = false;
+      let broke = null; // Fehler aus einer update-Funktion
       const photos = ops.some((o) => o[0] === 'photos' && o[1] === 'put');
       const files = ops.some((o) => o[0] === 'files' && o[1] === 'put');
-      const fail = () => reject(stale ? clash() : t.error?.name === 'QuotaExceededError'
+      const fail = () => reject(broke || (stale ? clash() : t.error?.name === 'QuotaExceededError'
         ? new Error('Der Speicher dieses Browsers ist voll. Bitte ein Backup sichern und Platz schaffen.')
         : photos ? new Error('Das Foto lässt sich nicht speichern. Im privaten Modus erlauben manche Browser das nicht. Ohne Foto klappt es.')
         : files ? new Error('Die Datei lässt sich nicht speichern. Im privaten Modus erlauben manche Browser das nicht.')
-        : new Error(`Speichern fehlgeschlagen${t.error ? `: ${t.error.message}` : ''}`));
+        : new Error(`Speichern fehlgeschlagen${t.error ? `: ${t.error.message}` : ''}`)));
       t.oncomplete = () => resolve();
       t.onabort = fail;
       t.onerror = fail;
       const run = () => {
-        for (const [s, op, v] of ops) {
+        const safe = (step) => (e) => { try { step(e.target.result); } catch (x) { broke = x; t.abort(); } };
+        for (const [s, op, v, fn] of ops) {
           const os = t.objectStore(s);
-          if (op === 'clear') os.clear(); else os[op](v);
+          if (op === 'clear') os.clear();
+          else if (op === 'update') os.get(v).onsuccess = safe((old) => { const n = fn(old); if (n) os.put(n); });
+          else if (op === 'purge') os.getAll().onsuccess = safe((l) => { for (const x of l) if (v(x)) os.delete(x[STORES[s]]); });
+          else os[op](v);
         }
       };
       let open = base.size;
@@ -83,7 +95,7 @@
     }
     return out;
   };
-  const DEFAULTS = () => ({ k: 'settings', sk: TK.newSecret(), memberName: '', privacy: TK.cleanPrivacy(null), remindDays: 14, lastBackup: 0, driveClientId: '', seeded: false, since: 0, areas: [] });
+  const DEFAULTS = () => ({ k: 'settings', sk: TK.newSecret(), memberName: '', privacy: TK.cleanPrivacy(null), remindDays: 14, lastBackup: 0, driveClientId: '', seeded: false, since: 0, areas: [], dash: TK.cleanDash(null) });
   const cleanSettings = (s) => {
     const d = DEFAULTS();
     return {
@@ -97,6 +109,7 @@
       seeded: s?.seeded === true,
       since: ts(s?.since), // seit wann dieses Gerät den Schlüssel aus einem Backup benutzt
       areas: cleanAreas(s?.areas),
+      dash: TK.cleanDash(s?.dash),
     };
   };
   const cleanPackage = (p) => {
@@ -106,7 +119,7 @@
       senderName: TK.str(p.senderName, 60) || 'Unbenannte Pflegestelle', createdAt: ts(p.createdAt),
       birds: (Array.isArray(p.birds) ? p.birds : []).slice(0, TK.MAX_SHARE).map((b) => {
         const c = TK.cleanBird(b || {});
-        c.photoId = null; c.privacy = null; c.demo = false;
+        c.photoId = null; c.privacy = null; c.demo = false; c.weigh = null;
         const photo = typeof b?.photo === 'string' ? TK.dataURLToBlob(b.photo) && b.photo : null;
         return { ...c, photo };
       }),
@@ -115,7 +128,7 @@
   };
   Object.assign(TK, { cleanSettings, cleanPackage });
 
-  const S = TK.state = { birds: [], groups: [], packages: [], asks: {}, me: '', settings: null, auto: null, persistent: true };
+  const S = TK.state = { birds: [], tasks: [], groups: [], packages: [], asks: {}, me: '', settings: null, auto: null, persistent: true };
   const urls = new Map(); // photoId -> { thumb, full, fullBlob } Objekt-URLs (full erst bei Bedarf)
   let settingsChain = Promise.resolve();
 
@@ -123,6 +136,7 @@
     ['birds', 'delete', b.id],
     ...(b.photoId ? [['photos', 'delete', b.photoId]] : []),
     ...(b.files || []).map((f) => ['files', 'delete', f.id]),
+    ['tasks', 'purge', (t) => t.birdId === b.id], // auch, was ein anderer Tab gerade angelegt hat
   ];
   // Freigegebenes in den Gruppen nachziehen
   const changed = () => { TK.touchGroups().catch((e) => console.warn('Abgleich nicht möglich', e)); };
@@ -130,7 +144,7 @@
   const readBird = (b) => ({
     ...b, diary: b.diary || [], vaccines: b.vaccines || [], files: b.files || [],
     meds: (b.meds || []).map((m) => ({ times: 1, given: [], ...m })),
-    ageClass: TK.cleanAge(b.ageClass), ...(b.privacy && { privacy: TK.cleanPrivacy(b.privacy) }),
+    weigh: TK.cleanWeigh(b.weigh), ageClass: TK.cleanAge(b.ageClass), ...(b.privacy && { privacy: TK.cleanPrivacy(b.privacy) }),
   });
   const later = (b) => Math.max(Date.now(), (b?.updatedAt || 0) + 1); // jede Änderung ist am Stand zu erkennen, auch bei verstellter Uhr
   // Kleine Änderungen an einer Taube: Kam ein anderer Tab dazwischen, auf dem neuen Stand noch einmal
@@ -145,6 +159,8 @@
     }
   };
 
+  const limits = (b) => { for (const [k, max, what] of TK.LIMITS) if (b[k]?.length > max) throw new Error(`Mehr als ${TK.num(max)} ${what} je Taube sind nicht möglich.`); };
+
   const store = TK.store = {
     all, get, write, keys,
     // Alles für ein Backup aus einem einzigen Zeitpunkt, egal was dieser oder ein anderer Tab gerade ändert.
@@ -155,7 +171,7 @@
       const rows = await Promise.all(names.map((s) => (t ? req(t.objectStore(s).getAll()) : [...mem[s].values()])));
       const o = Object.fromEntries(names.map((s, i) => [s, rows[i]]));
       return {
-        birds: o.birds.map(readBird), groups: o.groups.map(TK.cleanGroup).filter(Boolean), events: o.events,
+        birds: o.birds.map(readBird), groups: o.groups.map(TK.cleanGroup).filter(Boolean), events: o.events, tasks: o.tasks.map(TK.cleanTask).filter(Boolean),
         settings: o.kv.find((x) => x.k === 'settings') || S.settings,
         photos: new Map(o.photos.map((x) => [x.id, x])), files: new Map(o.files.map((x) => [x.id, x])),
       };
@@ -177,11 +193,13 @@
       changed();
     },
     async reload() {
-      const [birds, settings] = await Promise.all([all('birds'), get('kv', 'settings')]);
+      const [birds, settings, tasks] = await Promise.all([all('birds'), get('kv', 'settings'), all('tasks')]);
       S.birds = birds.map(readBird);
+      S.tasks = tasks.map(TK.cleanTask).filter(Boolean);
       S.settings = settings || S.settings || DEFAULTS();
       S.settings.privacy = TK.cleanPrivacy(S.settings.privacy);
       S.settings.areas = cleanAreas(S.settings.areas);
+      S.settings.dash = TK.cleanDash(S.settings.dash);
       if (!TK.validSecret(S.settings.sk)) { // erster Start oder Vorversion
         S.settings = cleanSettings(S.settings);
         await write([['kv', 'put', S.settings]]);
@@ -219,8 +237,10 @@
     async saveBird(b, photo) {
       const old = store.bird(b.id);
       const ops = [];
-      for (const [k, max, what] of TK.LIMITS) if (b[k]?.length > max) throw new Error(`Mehr als ${TK.num(max)} ${what} je Taube sind nicht möglich.`);
+      limits(b);
       const bird = TK.cleanBird({ ...b, updatedAt: later(old) });
+      // Zurück in Pflege: Die Wiege-Erinnerung beginnt neu, statt Wochen der Abwesenheit als überfällig zu melden
+      if (bird.weigh && old && !TK.isHere(old) && TK.isHere(bird)) bird.weigh = { ...bird.weigh, from: TK.today(), skip: '', laterOn: '', laterTo: '' };
       if (photo !== undefined) {
         if (old?.photoId) ops.push(['photos', 'delete', old.photoId]);
         bird.photoId = photo ? TK.uuid() : null;
@@ -239,6 +259,31 @@
       navigator.storage?.persist?.().catch(() => {}); // schützt vor automatischem Aufräumen
       return bird;
     },
+    // Kleine Änderung, die nie an einem anderen Tab scheitert: make(aktueller Stand) → neuer Stand, null = nichts zu tun
+    editBird: (id, make) => change(id, (old) => {
+      const n = make(old);
+      if (!n) return [[], old];
+      limits(n);
+      const b = TK.cleanBird({ ...n, id, updatedAt: later(old) });
+      return [[['birds', 'put', b]], b];
+    }),
+    // Legt eine Aufgabe an oder ändert sie. make(aktueller Stand oder undefined) → neuer Stand. Lesen und Schreiben sind ein Vorgang:
+    // Zwei Tabs oder schnelles Tippen überschreiben sich nicht.
+    async editTask(id, make) {
+      let task = null;
+      const known = new Set((await keys('birds')));
+      await write([['tasks', 'update', id, (old) => {
+        const n = make(old && TK.cleanTask(old));
+        if (!n) return undefined;
+        task = TK.cleanTask({ ...n, id, updatedAt: later(old) });
+        if (!task) throw new Error('Bitte Titel und Datum angeben.');
+        if (task.birdId && task.birdId !== old?.birdId && !known.has(task.birdId)) throw new Error('Diese Taube gibt es nicht mehr.');
+        return task;
+      }]]);
+      await store.reload();
+      return task;
+    },
+    async deleteTask(id) { await write([['tasks', 'delete', id]]); await store.reload(); },
     async addFile(birdId, meta, blob) {
       const f = TK.cleanFile(meta);
       const bird = await change(birdId, (old) => {
@@ -269,10 +314,13 @@
     },
     saveSettings(patch) {
       const p = settingsChain.then(async () => {
-        const now = { ...S.settings, ...await get('kv', 'settings') }; // ein anderer Tab kann sie geändert haben
-        const part = typeof patch === 'function' ? patch(now) : patch;
-        const next = { ...now, ...part };
-        await write([['kv', 'put', next]]);
+        let next; let part;
+        await write([['kv', 'update', 'settings', (cur) => { // ein anderer Tab kann sie geändert haben
+          const now = { ...S.settings, ...cur };
+          part = typeof patch === 'function' ? patch(now) : patch;
+          next = { ...now, ...part };
+          return next;
+        }]]);
         if (next.sk !== S.settings.sk) S.me = TK.publicKey(next.sk); // dort wurde inzwischen ein Backup eingespielt
         S.settings = next;
         if ('privacy' in part || 'memberName' in part) changed();

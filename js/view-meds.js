@@ -10,7 +10,7 @@
   // Gemeinsame Abhak-Schalter für Checkliste (#medikamente) und Steckbrief (#taube-...)
   TK.medDoseButtons = (bird, med, day = TK.today()) => {
     return h`<div class="dose-row">${TK.medSlots(med, day).map(({ slot, label, on }) => {
-      return h`<button type="button" class="chip dose ${on && 'on'}" data-act="med-toggle" data-bird="${bird.id}" data-med="${med.id}" data-day="${day}" ${day === TK.today() && raw('data-today')} data-slot="${slot}" aria-pressed="${on ? 'true' : 'false'}" aria-label="${med.name}: ${label} am ${TK.fmt(day)}">${icon('check')}${label}</button>`;
+      return h`<button type="button" class="chip dose ${on && 'on'}" data-act="med-toggle" data-bird="${bird.id}" data-med="${med.id}" data-day="${day}" ${day === TK.today() && raw('data-today')} data-slot="${slot}" aria-pressed="${on ? 'true' : 'false'}" aria-label="${TK.birdName(bird)}, ${med.name}: ${label} am ${TK.fmt(day)}">${icon('check')}${label}</button>`;
     })}</div>`;
   };
 
@@ -76,22 +76,13 @@
       if ('today' in el.dataset && day !== TK.today()
         && !await TK.confirm('Ein neuer Tag hat begonnen', `Die Liste war noch vom ${TK.fmt(day)}. Soll die Änderung für diesen Tag gelten? Für heute hakst du danach in der neuen Liste ab.`, `Für den ${TK.fmt(day)}`, false)) { TK.render(); return; }
       queue = queue.catch(() => {}).then(async () => {
-        const b = await TK.store.fresh(bid).catch(() => null);
-        if (!b) { TK.render(); return; }
         const key = `${day}:${slot}`;
-        let changed = false;
-        const meds = b.meds.map((m) => {
-          if (m.id !== mid) return m;
-          changed = true;
-          const cur = Array.isArray(m.given) ? m.given : [];
-          const given = [...cur.filter((x) => x !== key), ...(give ? [key] : [])];
-          return { ...m, given };
-        });
-        if (!changed) { TK.render(); return; }
-        await TK.store.saveBird({ ...b, meds });
-        await TK.render();
-        const same = TK.$$('[data-act=med-toggle]').find((x) => x.dataset.bird === bid && x.dataset.med === mid && x.dataset.day === day && x.dataset.slot === slot);
-        same?.focus({ preventScroll: true });
+        if (TK.store.bird(bid)) {
+          // Taube oder Mittel können in einem anderen Tab gelöscht worden sein: Dann zeigt die Ansicht das gleich
+          await TK.store.editBird(bid, (b) => (b.meds.some((m) => m.id === mid) ? { ...b, meds: b.meds.map((m) => (m.id !== mid ? m : { ...m, given: [...(m.given || []).filter((x) => x !== key), ...(give ? [key] : [])] })) } : null))
+            .catch((e) => { if (TK.store.bird(bid)) throw e; });
+        }
+        await TK.refresh(el);
       });
       await queue;
     },
