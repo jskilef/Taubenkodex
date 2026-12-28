@@ -30,39 +30,42 @@
   // So hängt die Größe nicht an der Höchstlänge eines Textes im Browser, und es liegt nie alles zugleich im Arbeitsspeicher.
   TK.makeBackup = async (pass) => {
     const lock = pass ? await TK.makeLock(pass) : null;
-    await TK.store.reload(); // auch, was ein anderer Tab gerade eingetragen hat
-    const { birds } = S;
+    const snap = await TK.store.snapshot(); // auch, was ein anderer Tab gerade eingetragen hat
+    const { birds, settings, groups, events } = snap;
     const photoFiles = {};
     const docFiles = {};
     const lines = [];
-    let last = null;
-    let lastDoc = null;
-    for (const id of new Set(birds.map((b) => b.photoId).filter(Boolean))) {
-      const p = await TK.store.get('photos', id);
-      if (!p) continue;
-      lines.push(new Blob(['\n', await TK.photoText(p, lock)]));
-      photoFiles[id] = lines.length;
-      last = { id, size: p.full.size };
+    const lost = []; // was dieses Gerät selbst nicht mehr lesen kann. Das darf nicht alle künftigen Backups verhindern.
+    const add = async (index, id, what, usable, text) => {
+      let line = null;
+      try { line = usable && await text(); } catch (e) { console.warn('Nicht lesbar:', what, e); }
+      if (!line) { lost.push(what); return; }
+      lines.push(new Blob(['\n', line]));
+      index[id] = lines.length;
+    };
+    for (const b of birds) {
+      if (b.photoId) {
+        const p = snap.photos.get(b.photoId);
+        await add(photoFiles, b.photoId, `Foto von ${TK.birdName(b)}`, p?.full?.size > 0, () => TK.photoText(p, lock));
+      }
+      for (const f of b.files) {
+        const d = snap.files.get(f.id);
+        await add(docFiles, f.id, `„${f.name}“ von ${TK.birdName(b)}`, d?.blob?.size > 0 && Object.hasOwn(TK.FILE_TYPES, d.blob.type), () => TK.docText(d, lock));
+      }
     }
-    for (const id of new Set(birds.flatMap((b) => (b.files || []).map((f) => f.id)))) {
-      const d = await TK.store.get('files', id);
-      if (!d?.blob) continue;
-      lines.push(new Blob(['\n', await TK.docText(d, lock)]));
-      docFiles[id] = lines.length;
-      lastDoc = { id, size: d.blob.size };
-    }
-    const parts = { birds, photoFiles, ...(Object.keys(docFiles).length && { docFiles }) };
+    const parts = { birds, photoFiles, ...(Object.keys(docFiles).length && { docFiles }), settings, groups, events };
     const data = new Blob([await TK.dataText(parts, lock), ...lines], { type: 'application/json' });
     // Gegenprobe: Als gesichert gilt nur, was sich auch wieder öffnen lässt.
     let ok = false;
     try {
       const o = await TK.openBackup(await TK.readFile(data), lock);
-      ok = o.birds.length === birds.length
-        && (!last || (TK.dataURLToBlob((await photoOf(o, last.id))?.full)?.size || 0) === last.size)
-        && (!lastDoc || (await docBlobOf(o, lastDoc.id))?.size === lastDoc.size);
+      const ids = (l, k) => l.map((x) => x[k]).join();
+      ok = ids(o.birds, 'id') === ids(birds, 'id') && ids(o.groups, 'id') === ids(groups, 'id') && ids(o.events, 'key') === ids(events, 'key');
+      for (const id of Object.keys(photoFiles)) ok &&= TK.dataURLToBlob((await photoOf(o, id))?.full)?.size === snap.photos.get(id).full.size;
+      for (const id of Object.keys(docFiles)) ok &&= (await docBlobOf(o, id))?.size === snap.files.get(id).blob.size;
     } catch (e) { console.warn('Gegenprobe:', e.message); }
     if (!ok) throw new Error('Das Backup ist unvollständig und wurde nicht gespeichert. Bitte noch einmal versuchen.');
-    return { name: `taubenkodex-backup-${stamp()}.json`, data };
+    return { name: `taubenkodex-backup-${stamp()}${lost.length ? '-unvollstaendig' : ''}.json`, data, lost };
   };
   // Abgeleiteter Schlüssel für das automatische Backup. Das Passwort selbst wird nicht aufbewahrt.
   TK.makeLock = async (pass) => {
@@ -75,9 +78,8 @@
     if (!lock) return JSON.stringify({ ...head, ...body });
     return JSON.stringify({ ...head, enc: { alg: 'AES-256-GCM', kdf: 'PBKDF2-SHA256', iterations: lock.iterations, salt: lock.salt }, ...await seal(lock.key, body, aad) });
   };
-  TK.dataText = async (parts, lock) => {
-    const { k, seeded, ...settings } = S.settings;
-    return wrap('backup', { createdAt: Date.now(), ...parts, settings, groups: S.groups, events: await TK.store.all('events') }, lock, 'backup');
+  TK.dataText = async ({ settings: { k, seeded, ...settings }, ...parts }, lock) => {
+    return wrap('backup', { createdAt: Date.now(), ...parts, settings }, lock, 'backup');
   };
   TK.photoText = async (p, lock) => wrap('foto', { id: p.id, full: await TK.blobToDataURL(p.full), thumb: await TK.blobToDataURL(p.thumb) }, lock, `foto:${p.id}`);
   TK.docText = async (d, lock) => wrap('datei', { id: d.id, type: d.blob.type, data: TK.toB64(new Uint8Array(await d.blob.arrayBuffer())) }, lock, `datei:${d.id}`);
@@ -165,8 +167,17 @@
     }
     return moved.filter((b) => !ids.has(b.id));
   };
+  // Angaben zur selben Datei auf zwei Geräten. Bis 0.12.0 bekam sie bei jedem Einspielen eine neue ID, der Zeitpunkt des Anhängens blieb.
+  const sameFile = (list, f) => {
+    const hit = list.find((x) => x.id === f.id);
+    if (hit) return hit;
+    const near = list.filter((x) => x.addedAt === f.addedAt && x.type === f.type);
+    return near.length === 1 ? near[0] : near.find((x) => x.name === f.name);
+  };
   // mode 'merge': je Taube gewinnt der neuere Stand · 'replace': alles Bisherige wird ersetzt
-  TK.restoreBackup = async (o, mode) => {
+  // Fehlen im Backup Fotos oder Dateien, entscheidet ask (nichts ist bis dahin geändert). Rückgabe null: nicht eingespielt.
+  // Ohne ask gilt: zusammenführen ja, denn Vorhandenes bleibt dabei erhalten, ersetzen nein.
+  TK.restoreBackup = async (o, mode, ask = () => mode === 'merge') => {
     if (!Array.isArray(o.birds)) throw new Error('Das Backup enthält keine Tauben.');
     await TK.store.reload();
     const ops = [];
@@ -177,45 +188,82 @@
     o.renumbered = 0;
     const seen = new Set();
     const todo = [];
+    const base = new Map(); // Stand, auf dem das Zusammenführen aufbaut
+    const [havePhotos, haveFiles] = (await Promise.all(['photos', 'files'].map(TK.store.keys))).map((l) => new Set(l));
+    const taken = new Set(mode === 'merge' ? haveFiles : []);
+    const newFileId = (id) => { const r = taken.has(id) ? TK.uuid() : id; taken.add(r); return r; };
+    const readPhoto = async (id) => {
+      const p = await photoOf(o, id);
+      const full = await TK.cleanPhoto(TK.dataURLToBlob(p?.full), 1280);
+      return full && { full, thumb: await TK.cleanPhoto(TK.dataURLToBlob(p.thumb), 480) || full };
+    };
+    const readDoc = async (f) => { const raw = await docBlobOf(o, f.id); return raw && TK.cleanDocBlob(raw, f.type); };
+    // Die Taube ist hier schon auf diesem oder einem neueren Stand: nur ergänzen, was ihr an Fotos und Dateien fehlt.
+    const repair = async (mine, b) => {
+      const same = mine.updatedAt === b.updatedAt;
+      const next = { ...mine, files: [...mine.files] };
+      const before = ops.length;
+      const noPhoto = mine.photoId ? !havePhotos.has(mine.photoId) && (same || mine.photoId === b.photoId) : same;
+      const photo = b.photoId && noPhoto && await readPhoto(b.photoId);
+      if (photo) { next.photoId = TK.uuid(); ops.push(['photos', 'put', { id: next.photoId, ...photo }]); }
+      for (const f of b.files) {
+        const m = sameFile(mine.files, f);
+        if (m ? haveFiles.has(m.id) : !same) continue;
+        const doc = await readDoc(f);
+        if (!doc) continue;
+        const id = m?.id || newFileId(f.id);
+        ops.push(['files', 'put', { id, blob: doc.blob }]);
+        const n = { ...(m || f), id, type: doc.type, size: doc.size };
+        if (m) next.files[mine.files.indexOf(m)] = n; else next.files.push(n);
+      }
+      if (ops.length === before) return;
+      base.set(mine.id, mine.updatedAt);
+      ops.push(['birds', 'put', TK.cleanBird(next)]);
+      n++;
+    };
     for (const raw of o.birds) {
       if (!raw || typeof raw !== 'object') continue;
       const b = TK.cleanBird(raw);
       if (seen.has(b.id)) continue;
       seen.add(b.id);
       const mine = mode === 'merge' && TK.store.bird(b.id);
-      if (mine && mine.updatedAt >= b.updatedAt) continue;
+      if (mine && mine.updatedAt >= b.updatedAt) { await repair(mine, b); continue; }
       todo.push(b);
+      if (mode === 'merge') base.set(b.id, mine ? mine.updatedAt : null);
     }
-    if (mode === 'merge') for (const b of settleNumbers(o, todo)) ops.push(['birds', 'put', b]);
+    if (mode === 'merge') for (const b of settleNumbers(o, todo)) { ops.push(['birds', 'put', b]); base.set(b.id, b.updatedAt); }
     for (const b of todo) {
+      const gaps = o.missing + o.missingFiles;
       const mine = mode === 'merge' && TK.store.bird(b.id);
-      const p = b.photoId ? await photoOf(o, b.photoId) : null;
-      const full = await TK.cleanPhoto(TK.dataURLToBlob(p?.full), 1280);
-      if (b.photoId && !full) { // fehlt oder ist beschädigt: vorhandenes Foto nicht verlieren
+      const photo = b.photoId ? await readPhoto(b.photoId) : null;
+      if (b.photoId && !photo) { // fehlt oder ist beschädigt: vorhandenes Foto nicht verlieren
         o.missing++;
-        b.photoId = (mine && mine.photoId) || null;
+        b.photoId = mine?.photoId || (mode === 'merge' && havePhotos.has(b.photoId) ? null : b.photoId); // der Verweis bleibt, so lässt sich das Foto später ergänzen
       } else {
         if (mine?.photoId) ops.push(['photos', 'delete', mine.photoId]);
-        b.photoId = full ? TK.uuid() : null;
-        if (full) ops.push(['photos', 'put', { id: b.photoId, full, thumb: await TK.cleanPhoto(TK.dataURLToBlob(p.thumb), 480) || full }]);
+        b.photoId = photo ? TK.uuid() : null;
+        if (photo) ops.push(['photos', 'put', { id: b.photoId, ...photo }]);
       }
-      const mineById = new Map((mine?.files || []).map((f) => [f.id, f]));
       const keepMine = new Set();
       const keptFiles = [];
       for (const f of b.files || []) {
-        const rawBlob = await docBlobOf(o, f.id);
-        const clean = rawBlob && await TK.cleanDocBlob(rawBlob, f.type);
-        if (!clean) {
+        const m = sameFile((mine?.files || []).filter((x) => !keepMine.has(x.id)), f);
+        const doc = await readDoc(f);
+        if (!doc) {
           o.missingFiles++;
-          if (mineById.has(f.id)) { keepMine.add(f.id); keptFiles.push(mineById.get(f.id)); }
+          const id = m?.id || newFileId(f.id);
+          keepMine.add(id);
+          keptFiles.push({ ...f, id, ...(m && { type: m.type, size: m.size }) }); // auch ohne Inhalt: Man sieht, was fehlt, und kann es ergänzen oder löschen
         } else {
-          const newId = TK.uuid();
-          ops.push(['files', 'put', { id: newId, blob: clean.blob }]);
-          keptFiles.push({ ...f, id: newId, type: clean.type, size: clean.size });
+          const id = m?.id || newFileId(f.id);
+          keepMine.add(id);
+          ops.push(['files', 'put', { id, blob: doc.blob }]);
+          keptFiles.push({ ...f, id, type: doc.type, size: doc.size });
         }
       }
       for (const oldF of mine?.files || []) if (!keepMine.has(oldF.id)) ops.push(['files', 'delete', oldF.id]);
       b.files = keptFiles;
+      if (o.missing + o.missingFiles > gaps) b.updatedAt = Math.max(1, b.updatedAt - 1); // gilt als etwas älter: Das vollständige Backup ergänzt später den Rest
       ops.push(['birds', 'put', b]);
       n++;
     }
@@ -229,7 +277,8 @@
       ops.push(...rows.map((r) => ['events', 'put', r]));
       if (o.settings) ops.push(['kv', 'put', { ...TK.cleanSettings(o.settings), seeded: true, since: Date.now() }]);
     }
-    await TK.store.write(ops);
+    if (o.missing + o.missingFiles && !await ask(o)) return null;
+    await TK.store.write(ops, base);
     await TK.store.reload();
     if (mode === 'replace') { TK.clearGroupCaches(); await TK.loadGroups(); }
     await TK.touchGroups();
@@ -245,7 +294,11 @@
     }
     // Neutral sortieren: Die Eingabereihenfolge soll nichts verraten.
     anon.sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
-    return { full, anon };
+    // Über der Obergrenze zählen überall dieselben, nämlich die zuletzt aufgenommenen. anon beginnt mit dem Aufnahmemonat.
+    const over = Math.max(0, full.length + anon.length - TK.MAX_SHARE);
+    const old = Math.min(over, anon.length);
+    if (over > old) full.sort((a, b) => a.intakeDate.localeCompare(b.intakeDate));
+    return { full: full.slice(over - old), anon: anon.slice(old), over };
   };
   TK.groupFile = async (g) => {
     await TK.touchGroups();
@@ -253,6 +306,16 @@
       name: `taubengruppe-${slug(g.name)}-${slug(S.settings.memberName)}-${S.me.slice(0, 6)}.json`,
       text: JSON.stringify({ app: APP, kind: 'gruppe', version: 1, groupId: g.id, events: TK.groupEvents(g) }),
     };
+  };
+  // Abmeldung für Gruppen, die sie nicht über einen Server bekommen. Ist ein Ordner verbunden, landet sie dort statt der Zahlen.
+  TK.saveGoodbye = async (g, events) => {
+    const name = `taubengruppe-${slug(g.name)}-${slug(S.settings.memberName)}-${S.me.slice(0, 6)}.json`;
+    const text = JSON.stringify({ app: APP, kind: 'gruppe', version: 1, groupId: g.id, events });
+    const key = TK.groupFolderKey(g);
+    if (await TK.folderName(key)) { await put(await folder(key), name, text); return true; }
+    if (TK.canShareFiles()) return TK.shareFile(name, text);
+    await TK.saveFile(name, text);
+    return true;
   };
   TK.importGroupFile = async (o) => {
     const g = S.groups.find((x) => x.id === o.groupId);

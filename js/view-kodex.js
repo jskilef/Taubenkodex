@@ -99,8 +99,18 @@
       results();
     },
     'remove-demo': async () => {
-      if (!await TK.confirm('Beispieltauben entfernen?', 'Nur die mitgelieferten Beispiele werden gelöscht. Deine eigenen Einträge bleiben.', 'Entfernen')) return;
-      await TK.store.removeDemo();
+      await TK.store.reload();
+      const used = TK.store.usedDemos();
+      let keep = [];
+      if (!await TK.sheet({
+        title: 'Beispieltauben entfernen?', submit: 'Entfernen', danger: true,
+        body: h`<p>Die mitgelieferten Beispiele werden gelöscht. Deine eigenen Tauben bleiben.</p>
+          ${used.length > 0 && h`<fieldset><legend>Hier hast du selbst etwas eingetragen</legend>
+            ${used.map((b) => h`<label class="check"><input type="checkbox" name="keep" value="${b.id}" checked>${TK.birdName(b)} behalten${b.files.length > 0 && ` (${b.files.length === 1 ? '1 Datei' : `${b.files.length} Dateien`})`}</label>`)}
+            <p class="hint">Behaltene werden zu eigenen Tauben, die nur du siehst. Ohne Häkchen wird die Taube mit deinen Ergänzungen gelöscht.</p></fieldset>`}`,
+        onSubmit: (fd) => { keep = fd.getAll('keep'); },
+      })) return;
+      await TK.store.removeDemo(keep);
       TK.toast('Beispiele entfernt');
       TK.render();
     },

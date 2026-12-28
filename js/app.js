@@ -6,6 +6,7 @@
   const TITLE = { kodex: 'Kodex', medikamente: 'Medikamente', beitritt: 'Einladung', neu: 'Neue Taube', statistik: 'Statistik', gruppen: 'Gruppen', privatsphaere: 'Privatsphäre', backup: 'Backup' };
   let route = '';
   let drawn = 0;
+  let drawnDay = ''; // Tag, an dem die Ansicht gezeichnet wurde
   const listScroll = { pflege: 0, kodex: 0, medikamente: 0 };
 
   const parse = () => {
@@ -29,6 +30,7 @@
     if (tip) tip.hidden = true;
     const [name, a, b] = parse();
     const n = ++drawn;
+    drawnDay = TK.today();
     const live = () => n === drawn; // asynchrone Ansichten dürfen eine neuere nicht überschreiben
     const el = $('#view');
     document.title = TITLE[name] ? `${TITLE[name]} · Taubenkodex` : 'Taubenkodex';
@@ -111,8 +113,16 @@
     if ($('dialog') || EDIT_ROUTES.includes(parse()[0])) return;
     await TK.store.reload();
     await TK.loadGroups();
-    if (!$('dialog') && !EDIT_ROUTES.includes(parse()[0]) && document.activeElement?.id !== 'q') TK.render();
+    if (free()) redraw();
   });
+  const free = () => !$('dialog') && !EDIT_ROUTES.includes(parse()[0]) && document.activeElement?.id !== 'q';
+  const redraw = () => {
+    const newDay = drawnDay !== TK.today() && $('.dose[data-today]');
+    TK.render();
+    if (newDay) TK.toast(`Ein neuer Tag hat begonnen. Abgehakt wird jetzt für heute, den ${TK.fmt(TK.today())}.`);
+  };
+  // Bleibt die App über Mitternacht offen, zeigt sie danach den neuen Tag
+  setInterval(() => { if (drawn && !broken && document.visibilityState === 'visible' && drawnDay !== TK.today() && free()) redraw(); }, 5000);
 
   (async () => {
     try {

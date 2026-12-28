@@ -10,7 +10,7 @@
   // Gemeinsame Abhak-Schalter für Checkliste (#medikamente) und Steckbrief (#taube-...)
   TK.medDoseButtons = (bird, med, day = TK.today()) => {
     return h`<div class="dose-row">${TK.medSlots(med, day).map(({ slot, label, on }) => {
-      return h`<button type="button" class="chip dose ${on && 'on'}" data-act="med-toggle" data-bird="${bird.id}" data-med="${med.id}" data-day="${day}" data-slot="${slot}" aria-pressed="${on ? 'true' : 'false'}" aria-label="${med.name}: ${label} am ${TK.fmt(day)}">${icon('check')}${label}</button>`;
+      return h`<button type="button" class="chip dose ${on && 'on'}" data-act="med-toggle" data-bird="${bird.id}" data-med="${med.id}" data-day="${day}" ${day === TK.today() && raw('data-today')} data-slot="${slot}" aria-pressed="${on ? 'true' : 'false'}" aria-label="${med.name}: ${label} am ${TK.fmt(day)}">${icon('check')}${label}</button>`;
     })}</div>`;
   };
 
@@ -68,10 +68,13 @@
       }
       TK.render();
     },
-    'med-toggle': (el) => {
+    'med-toggle': async (el) => {
       const { bird: bid, med: mid, day, slot } = el.dataset;
       if (!TK.isDate(day) || !/^[0-2]$/.test(slot)) return;
       const give = el.getAttribute('aria-pressed') !== 'true'; // was man sieht, zählt: nicht umschalten, falls ein anderer Tab schneller war
+      // Als „heute“ angezeigt, aber inzwischen ist Mitternacht vorbei
+      if ('today' in el.dataset && day !== TK.today()
+        && !await TK.confirm('Ein neuer Tag hat begonnen', `Die Liste war noch vom ${TK.fmt(day)}. Soll die Änderung für diesen Tag gelten? Für heute hakst du danach in der neuen Liste ab.`, `Für den ${TK.fmt(day)}`, false)) { TK.render(); return; }
       queue = queue.catch(() => {}).then(async () => {
         const b = await TK.store.fresh(bid).catch(() => null);
         if (!b) { TK.render(); return; }
@@ -90,7 +93,7 @@
         const same = TK.$$('[data-act=med-toggle]').find((x) => x.dataset.bird === bid && x.dataset.med === mid && x.dataset.day === day && x.dataset.slot === slot);
         same?.focus({ preventScroll: true });
       });
-      return queue;
+      await queue;
     },
   });
 }
