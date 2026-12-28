@@ -1,6 +1,6 @@
 {
-  "name": "Taubenkodex",
-  "short_name": "Taubenkodex",
+  "name": "Taubenkodex Beta",
+  "short_name": "Kodex Beta",
   "description": "Pflegebuch für Taubenschützer:innen. Alle Daten bleiben im eigenen Browser.",
   "lang": "de",
   "start_url": "./index.html",

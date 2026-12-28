@@ -33,7 +33,7 @@
     drawnDay = TK.today();
     const live = () => n === drawn; // asynchrone Ansichten dürfen eine neuere nicht überschreiben
     const el = $('#view');
-    document.title = TITLE[name] ? `${TITLE[name]} · Taubenkodex` : 'Taubenkodex';
+    document.title = TITLE[name] ? `${TITLE[name]} · Taubenkodex Beta` : 'Taubenkodex Beta';
     TK.$$('#nav a').forEach((x) => (x.dataset.nav === (NAV[name] || TK.home) ? x.setAttribute('aria-current', 'page') : x.removeAttribute('aria-current')));
     document.body.dataset.route = name;
     TK.stale = false;

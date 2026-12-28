@@ -570,3 +570,6 @@ span.done-btn { width: 40px; height: 40px; margin: 4px; }
   .dash { break-inside: avoid; margin-bottom: 16px; }
   .hero .brand:only-child { flex: 1; }
 }
+
+/* Nur auf dem Zweig „beta“ */
+.beta { display: inline-block; padding: 3px 9px; border: 1.5px solid currentColor; border-radius: 10px; font-size: 13px; line-height: 1.2; font-weight: 700; letter-spacing: 0; vertical-align: middle; }

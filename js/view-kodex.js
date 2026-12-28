@@ -63,7 +63,7 @@
     const vacDue = home === 'kodex' ? TK.dueVaccines(S.birds) : []; // auf der Startseite Teil der Übersicht
     const anyOver = vacDue.some((x) => x.overdue || x.left === 0);
     el.innerHTML = h`<header class="hero"><div class="wrap">
-        <div class="brand"><span class="lens" aria-hidden="true"></span><div><h1>${home === 'pflege' ? 'Taubenkodex' : 'Gesamter Kodex'}</h1>
+        <div class="brand"><span class="lens" aria-hidden="true"></span><div><h1>${home === 'pflege' ? 'Taubenkodex' : 'Gesamter Kodex'} <span class="beta">Beta</span></h1>
           ${home === 'pflege' && h`<p>${new Date().toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' })}</p><p>${n('pflege') === 1 ? '1 Taube' : `${n('pflege')} Tauben`} in Pflege${treated > 0 && `, ${treated} mit laufender Behandlung`}${n('haustaube') > 0 && ` · ${n('haustaube')}\u00a0${n('haustaube') === 1 ? 'Haustaube' : 'Haustauben'}`}</p>`}</div>
           ${dash && h`<button type="button" class="round hero-btn" data-act="dash-settings" aria-label="Übersicht anpassen">${icon('gear')}</button>`}</div>
         ${home === 'kodex' && h`<div class="status-row" role="group" aria-label="Nach Status filtern">
