@@ -144,6 +144,7 @@
         onSubmit: async (fd) => {
           if (!fd.get('date')) return 'Bitte ein Datum angeben.';
           const b = await fresh(id);
+          if (b.status !== b0.status) return 'Der Status wurde inzwischen in einem anderen Tab geändert. Bitte dieses Fenster schließen und noch einmal ansehen.';
           const n = { ...b, status: to, situation: fd.get('situation'), [c.date]: fd.get('date'), [c.text]: fd.get('text') };
           const err = endError(n);
           if (err) return err;
@@ -182,6 +183,17 @@
   });
 
   // --- Formular ---
+  // Angaben, die zusammengehören: Bezeichnung, Felder im Formular, Felder der Taube
+  const PARTS = [
+    ['Nummer', /^nr$/, ['nr']], ['Name', /^name$/, ['name']],
+    ['Status', /^(status|s_\w+|releaseDate|releasePlace|homeDate|homePlace|vHomeDate|deathDate|deathReason)$/, ['status', 'situation', 'releaseDate', 'releasePlace', 'homeDate', 'homePlace', 'deathDate', 'deathReason']],
+    ['Aufnahmedatum', /^intakeDate$/, ['intakeDate']], ['Fundort', /^(area|exact)$/, ['area', 'exact']], ['Alter', /^age(Class|Est)$/, ['ageClass', 'ageEst']],
+    ['Gefieder', /^plumage$/, ['plumage']], ['Befunde', /^tags$/, ['tags']], ['Beschreibung der Befunde', /^findings$/, ['findings']],
+    ['Merkmale', /^traits$/, ['traits']], ['Charakter', /^character$/, ['character']], ['Fußring', /^ring$/, ['ring']], ['Notizen', /^notes$/, ['notes']],
+    ['Freigabe', /^(own_privacy|p_\w+)$/, ['privacy']],
+  ];
+  const inForm = (fd, re) => JSON.stringify([...fd].filter(([k]) => re.test(k)));
+  const inBird = (b, keys) => JSON.stringify(keys.map((k) => b[k]));
   TK.views.form = (el, id) => {
     const old = id && TK.store.bird(id);
     if (id && !old) { TK.go(TK.home, true); return; }
@@ -241,7 +253,8 @@
     const showPhoto = () => {
       const plumage = new FormData(form).get('plumage'); const ageClass = new FormData(form).get('ageClass');
       $('#photo-view').innerHTML = photoURL ? h`<img src="${photoURL}" alt="Aktuelles Foto">` : TK.pigeon({ plumage, ageClass });
-      $('#photo-del').hidden = $('#photo-crop').hidden = !photoURL;
+      $('#photo-crop').hidden = !photoURL;
+      $('#photo-del').hidden = !photoURL && !(old?.photoId && photo === undefined); // auch ein Foto, dessen Inhalt fehlt, lässt sich entfernen
     };
     const showMeds = () => { $('#form-meds').innerHTML = meds.length ? h`${meds.map((m) => medItem(m, 'form-med'))}` : h`<li class="hint">Keine Behandlung eingetragen.</li>`; };
     const editMed = (m) => medSheet(m, (n, mid) => { medEdits.push([n, mid]); meds = mergeMed(meds, n, mid); dirty(); showMeds(); });
@@ -333,6 +346,7 @@
       if (name === 'own_privacy') $('#privacy-box').hidden = !e.target.checked;
       if ((name === 'plumage' || name === 'ageClass') && !photoURL) showPhoto();
     });
+    const start = new FormData(form);
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       const btn = $('.savebar .btn', form);
@@ -340,13 +354,16 @@
       addTag();
       const fd = new FormData(form);
       const error = (msg, sel) => { btn.disabled = false; $('.savebar .form-error', form).textContent = msg; if (sel) $(sel)?.focus(); return null; };
+      // Nur was hier geändert wurde, zählt. Alles andere kommt aus dem gespeicherten Stand, er kann neuer sein als dieses Formular.
+      const touched = PARTS.filter(([, re]) => !old || inForm(fd, re) !== inForm(start, re));
+      const untouched = PARTS.filter((x) => !touched.includes(x)).flatMap(([, , keys]) => keys);
       // Prüft die Eingaben und setzt sie auf einen gespeicherten Stand. null: Es gab eine Fehlermeldung
       const build = (cur) => {
-        const nr = fd.get('nr').replace(/^#/, '').trim();
+        const nr = untouched.includes('nr') ? String(cur.nr || '') : fd.get('nr').replace(/^#/, '').trim();
         if (nr && !/^\d{1,6}$/.test(nr)) return error('Die Nummer darf nur aus Ziffern bestehen.', '#f-nr');
         const twin = nr && S.birds.find((x) => x.nr === Number(nr) && x.id !== b.id);
         if (twin) return error(`Die Nummer ${TK.nr(twin.nr)} gehört schon zu ${TK.birdName(twin)}.`, '#f-nr');
-        const inDate = fd.get('intakeDate');
+        const inDate = untouched.includes('intakeDate') ? cur.intakeDate : fd.get('intakeDate');
         if (!inDate || !TK.isDate(inDate)) return error('Bitte ein gültiges Aufnahmedatum angeben.', '#f-in');
         if (inDate > TK.today()) return error('Das Aufnahmedatum liegt in der Zukunft.', '#f-in');
         const next = { ...cur, demo: false, ...Object.fromEntries([...fd].filter(([k]) => !/^[ps]_/.test(k) && k !== 'own_privacy' && k !== 'vHomeDate')), nr: Number(nr) || TK.store.nextNr(), situation: fd.get(`s_${fd.get('status')}`), tags: fd.getAll('tags'), meds: medEdits.reduce((l, [m, mid]) => mergeMed(l, m, mid), cur.meds), privacy: fd.has('own_privacy') ? TK.readPrivacy(fd, b.privacy) : null };
@@ -358,6 +375,7 @@
           next.homePlace = vh ? cur.homePlace : '';
         }
         if (next.status !== 'verstorben') next.deathDate = next.deathReason = '';
+        for (const k of untouched) if (k !== 'nr') next[k] = cur[k];
         const err = endError(next);
         if (err) return error(err, { entlassen: '#f-rel', haustaube: '#f-home' }[next.status] || ((earlyHome(next) || futureHome(next)) && $('#f-vhome') ? '#f-vhome' : '#f-dea'));
         return next;
@@ -365,8 +383,20 @@
       if (!build(b)) return;
       btn.disabled = true;
       let next;
-      // Tagebuch, Impfungen, Dateien und Gaben kommen aus dem gespeicherten Stand: Er kann neuer sein als dieses Formular.
-      try { if (old) next = build(await TK.store.fresh(b.id)); else { await TK.store.reload(); next = build(b); } } catch (x) { error(x.message); }
+      try {
+        if (old) {
+          const now = await TK.store.fresh(b.id);
+          const cur = { ...now, ...(now.demo && { privacy: null }) }; // wie oben bei b
+          next = build(cur);
+          if (!next) return;
+          const both = touched.filter(([, , keys]) => inBird(cur, keys) !== inBird(b, keys) && inBird(cur, keys) !== inBird(next, keys)).map(([label]) => label);
+          if (photo !== undefined && cur.photoId !== b.photoId) both.unshift('Foto');
+          if (both.length && !await TK.confirm('In einem anderen Tab geändert', `Seit du dieses Formular geöffnet hast, wurde auch dort geändert: ${both.join(', ')}. Sollen deine Eingaben von hier gelten?`, 'Meine Eingaben speichern', false)) {
+            error('Noch nicht gespeichert.');
+            return;
+          }
+        } else { await TK.store.reload(); next = build(b); }
+      } catch (x) { error(x.message); return; }
       if (!next) return;
       try {
         const saved = await TK.store.saveBird(next, photo);

@@ -63,6 +63,7 @@
   TK.str = str;
   // Obergrenzen je Taube. Beim Speichern gibt es eine Meldung, statt dass Einträge still verschwinden.
   TK.MAX_FILES = 200;
+  TK.MAX_SHARE = 5000; // so viele Tauben zählen je Pflegestelle in einer Gruppe, beim Senden wie beim Empfangen
   TK.LIMITS = [['diary', 5000, 'Tagebucheinträge'], ['vaccines', 500, 'Impfungen'], ['files', TK.MAX_FILES, 'Dateien'], ['meds', 200, 'Mittel'], ['tags', 40, 'Befunde']];
 
   TK.cleanPrivacy = (p) => ({
@@ -251,12 +252,13 @@
     return { items, done, total };
   };
   // Offene Folgetermine einer Taube. Erledigt, sobald spätere Impfungen alles abdecken: „PMV + Rota“ erledigt auch „PMV“.
+  // Am selben Tag Eingetragenes erledigt nichts, es sei denn, der Folgetermin lag schon auf diesem Tag.
   const vacParts = (v) => { const all = v.against.toLowerCase(); const l = all.split(/\s*(?:[+,/&]|\bund\b)\s*/).filter(Boolean); return l.length ? l : [all]; };
   TK.openVaccines = (b) => {
     const l = b.vaccines || [];
-    return l.filter((v, i) => {
+    return l.filter((v) => {
       if (!v.nextDate) return false;
-      const later = new Set(l.filter((o, j) => o.date > v.date || (o.date === v.date && j > i)).flatMap(vacParts));
+      const later = new Set(l.filter((o) => o !== v && (o.date > v.date || o.date >= v.nextDate)).flatMap(vacParts));
       return !vacParts(v).every((x) => later.has(x));
     }).sort((a, b) => a.nextDate.localeCompare(b.nextDate));
   };

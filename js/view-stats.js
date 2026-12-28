@@ -11,6 +11,9 @@
     return [...full.map(TK.cleanBird), ...anon.map(TK.cleanAnon).filter(Boolean),
       ...S.packages.filter((p) => p.groupId === scope).flatMap((p) => (p.left ? [] : [...p.birds, ...p.anon]))];
   };
+  // Hat jemand die Obergrenze erreicht, kann die Summe zu klein sein. Wer, bleibt offen.
+  const capNote = (scope) => scope && (TK.shareSets().over > 0 || S.packages.some((p) => p.groupId === scope && !p.left && p.birds.length + p.anon.length >= TK.MAX_SHARE))
+    && h`<p class="note">Je Pflegestelle zählen höchstens ${TK.num(TK.MAX_SHARE)} Tauben. Hier ist diese Grenze erreicht, die Summen können deshalb zu klein sein.</p>`;
   const pct = (x) => `${TK.num(x * 100)} %`;
   const taube = (n) => (n === 1 ? '1 Taube' : `${n} Tauben`);
 
@@ -43,7 +46,7 @@
   TK.groupSummary = (gid) => {
     const s = TK.stats(birdsFor(gid));
     if (!s.total) return h`<p class="hint">Noch hat niemand Zahlen beigetragen.</p>`;
-    return h`<div class="sums"><div><b>${s.total}</b><span>aufgenommen</span></div><div><b>${s.inCare}</b><span>gerade in Pflege</span></div></div>
+    return h`<div class="sums"><div><b>${s.total}</b><span>aufgenommen</span></div><div><b>${s.inCare}</b><span>gerade in Pflege</span></div></div>${capNote(gid)}
       <h3>Ausgänge und Situationen</h3>${outcome(s)}${s.tags.length > 0 && h`<h3>Was die Tauben haben</h3>${bars(s)}`}
       <button class="btn small" data-act="group-stats">${TK.icon('stats')}Ausführliche Statistik</button>`;
   };
@@ -65,7 +68,7 @@
         ${areas.length > 0 && h`<label class="field">Stadtteil<select id="s-area" data-f="area"><option value="">Alle Stadtteile</option>${areas.map((a) => h`<option value="${a.name}" ${sel(f.area.toLowerCase(), a.name.toLowerCase())}>${a.name} (${a.n})</option>`)}</select></label>`}
         <label class="field">Jahr<select id="s-year" data-f="year"><option value="">Alle Jahre</option>${years.map((y) => h`<option ${sel(f.year, y)}>${y}</option>`)}</select></label>
         <label class="field">Monat<select id="s-month" data-f="month" ${!f.year && raw('disabled')}><option value="">Ganzes Jahr</option>${TK.MONTHS.map((m, i) => { const v = String(i + 1).padStart(2, '0'); return h`<option value="${v}" ${sel(f.month, v)}>${m}</option>`; })}</select></label></div>
-      <div class="kpis">
+      ${capNote(f.scope)}<div class="kpis">
         <div class="kpi main"><span>Aktuell in Pflege</span><b>${s.inCare}</b><small>${s.avgCurrent == null ? 'Alle Plätze frei' : `im Schnitt seit ${TK.sinceDays(s.avgCurrent)}`}</small></div>
         <div class="kpi"><span>Aufgenommen</span><b>${s.total}</b><small>${f.area ? `${period} · ${f.area}` : period}</small></div>
         <div class="kpi"><span>Mittlere Pflegedauer</span><b>${s.avgDays == null ? '–' : TK.num(s.avgDays)}${s.avgDays != null && h`<em>Tage</em>`}</b><small>${s.avgReleased == null ? 'Bis Entlassung oder Tod' : `bis zur Entlassung ${TK.num(s.avgReleased)} Tage`}</small></div></div>

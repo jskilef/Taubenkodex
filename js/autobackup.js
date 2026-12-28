@@ -38,15 +38,16 @@
   const upload = async (rec) => {
     const cloud = TK.openCloud(rec);
     const mark = await print();
-    const birds = S.birds; // Stand von jetzt; spätere Änderungen lösen einen neuen Lauf aus
+    const { birds, settings, groups, events, photos, files } = await TK.store.snapshot(); // Stand von jetzt; spätere Änderungen lösen einen neuen Lauf aus
+    let lost = 0; // auf diesem Gerät nicht mehr vorhanden
     const there = new Set(await cloud.list());
     const photoFiles = {};
     const docFiles = {};
     for (const id of new Set(birds.map((b) => b.photoId).filter(Boolean))) {
       const name = `taubenkodex-${device()}-foto-${id}-${rec.lock?.id || 'offen'}.json`;
       if (!there.has(name)) {
-        const p = await TK.store.get('photos', id);
-        if (!p) continue;
+        const p = photos.get(id);
+        if (!p) { lost++; continue; }
         await cloud.write(name, await TK.photoText(p, rec.lock));
       }
       photoFiles[id] = name;
@@ -54,18 +55,18 @@
     for (const id of new Set(birds.flatMap((b) => (b.files || []).map((f) => f.id)))) {
       const name = `taubenkodex-${device()}-datei-${id}-${rec.lock?.id || 'offen'}.json`;
       if (!there.has(name)) {
-        const d = await TK.store.get('files', id);
-        if (!d?.blob) continue;
+        const d = files.get(id);
+        if (!d?.blob) { lost++; continue; }
         await cloud.write(name, await TK.docText(d, rec.lock));
       }
       docFiles[id] = name;
     }
     const today = TK.today();
-    const parts = { birds, photoFiles, ...(Object.keys(docFiles).length && { docFiles }) };
+    const parts = { birds, photoFiles, ...(Object.keys(docFiles).length && { docFiles }), settings, groups, events };
     await cloud.write(`taubenkodex-${device()}-${today}.json`, await TK.dataText(parts, rec.lock));
-    Object.assign(rec, { print: mark, last: Date.now(), need: false, error: '' });
+    Object.assign(rec, { print: mark, last: Date.now(), need: false, error: lost ? `Unvollständig gesichert: ${lost === 1 ? 'Ein Foto oder eine Datei fehlt' : `${lost} Fotos oder Dateien fehlen`} auf diesem Gerät.` : '' });
     await save(rec);
-    await TK.store.saveSettings({ lastBackup: rec.last });
+    if (!lost) await TK.store.saveSettings({ lastBackup: rec.last });
 
     // Aufräumen, nur eigene Dateien dieses Geräts. Fotos und Anhänge erst, wenn kein behaltener Stand sie mehr braucht.
     try {

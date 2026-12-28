@@ -116,23 +116,39 @@ window.TK = {};
     let result = null;
     let busy = false;
     d.addEventListener('cancel', (e) => { if (busy) e.preventDefault(); });
-    d.addEventListener('keydown', (e) => { if (busy && e.key === 'Escape') e.preventDefault(); }); // ein zweites Esc ließe sich mit cancel nicht aufhalten
+    // Ein zweites Esc ließe sich mit cancel nicht aufhalten. Am Dokument, falls der Fokus nicht mehr im Fenster ist.
+    const noEsc = (e) => { if (e.key === 'Escape' && TK.$$('dialog[open]').every((x) => x === d)) e.preventDefault(); };
     // Daneben tippen schließt. Wer Text markiert und erst daneben loslässt, soll seine Eingabe behalten.
     let outside = false;
     d.addEventListener('pointerdown', (e) => { outside = e.target === d; });
     d.addEventListener('click', (e) => { if (!busy && ((e.target === d && outside) || e.target.closest('[data-close]'))) d.close(); });
-    d.addEventListener('close', () => { d.remove(); resolve(result); if (TK.stale) TK.onSync(); });
+    d.addEventListener('close', () => {
+      // Trotzdem geschlossen, etwa mit der Zurück-Geste: offen halten, sonst ginge bei einem Fehler die Eingabe verloren
+      if (busy && !d.open) d.showModal();
+      if (d.open) return;
+      d.remove(); resolve(result); if (TK.stale) TK.onSync();
+    });
     d.firstChild.addEventListener('submit', async (e) => {
       e.preventDefault();
       if (busy) return;
       busy = true;
       const btns = TK.$$('footer .btn, [data-close]', d);
+      const focused = document.activeElement;
+      document.addEventListener('keydown', noEsc, true);
+      d.tabIndex = -1;
+      d.focus(); // ein gesperrter Knopf verliert den Fokus
       btns.forEach((b) => { b.disabled = true; });
       let err = null;
       try { err = onSubmit ? await onSubmit(new FormData(e.target), d) : null; } catch (x) { err = x.message; }
       busy = false;
+      document.removeEventListener('keydown', noEsc, true);
       btns.forEach((b) => { b.disabled = false; });
-      if (typeof err === 'string') { TK.$('.form-error', d).textContent = err; return; }
+      if (typeof err === 'string') {
+        TK.$('.form-error', d).textContent = err;
+        if (!d.open) d.showModal();
+        if (d.contains(focused) && (document.activeElement === d || !d.contains(document.activeElement))) focused.focus();
+        return;
+      }
       result = err ?? true;
       d.close();
     });

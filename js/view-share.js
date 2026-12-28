@@ -61,8 +61,8 @@
   TK.views.gruppen = async (el, _, live) => {
     const folders = await Promise.all(S.groups.map((g) => TK.folderName(TK.groupFolderKey(g))));
     if (!live()) return;
-    const { full, anon } = TK.shareSets();
-    const hidden = S.birds.filter((b) => !b.demo).length - full.length - anon.length;
+    const { full, anon, over } = TK.shareSets();
+    const hidden = S.birds.filter((b) => !b.demo).length - full.length - anon.length - over;
     const opened = TK.$$('.group details[open], [data-group] details[open]').map((d) => d.closest('[data-group]').dataset.group);
     el.innerHTML = frame('gruppen', h`<h1>Gruppen</h1>
       ${!S.groups.length && h`<p class="lead">Seht gemeinsam, wie viele Tauben ihr aufgenommen habt und was ihnen fehlte. Eine Person gründet die Gruppe und verschickt einen Link. Danach gleichen sich die Geräte von selbst ab, ohne Konto und ohne zentralen Server.</p>`}
@@ -70,6 +70,7 @@
       <div class="btns"><button class="btn ${!S.groups.length && 'primary'}" data-act="new-group">${icon('plus')}Gruppe gründen</button><button class="btn" data-act="join-group">${icon('group')}Einladung annehmen</button></div>
       <section class="panel"><header><h2>Was du teilst</h2><a class="btn small" href="#privatsphaere">Ändern</a></header>
         <ul class="share-sum">${TK.FEATURES.steckbriefe && h`<li>${icon('group')}<b>${full.length}</b> mit Steckbrief</li>`}<li>${icon('chart')}<b>${anon.length}</b> in der Gruppenstatistik</li><li>${icon('lock')}<b>${hidden}</b> privat</li></ul>
+        ${over > 0 && h`<p class="note">Je Pflegestelle zählen höchstens ${TK.num(TK.MAX_SHARE)} Tauben, die zuletzt aufgenommenen zuerst. ${over === 1 ? 'Eine ältere fehlt' : `${TK.num(over)} ältere fehlen`} deshalb in der Gruppenstatistik.</p>`}
         <p class="hint">Gilt für alle deine Gruppen. Namen, Fotos und Fundorte deiner Tauben bleiben auf deinem Gerät. Beispieltauben zählen nicht mit.</p></section>`);
     TK.$$('[data-group]', el).forEach((p) => { if (opened.includes(p.dataset.group)) p.querySelector('details')?.setAttribute('open', ''); });
     TK.$$('[data-auto]', el).forEach((x) => x.addEventListener('change', () => run(async () => { await TK.updateGroup(group(x).id, { auto: x.checked }); x.blur(); TK.render(); })));
@@ -176,13 +177,17 @@
     restoring = true;
     try {
       TK.toast('Backup wird eingespielt, bitte die App offen lassen');
-      const done = await TK.restoreBackup(data, mode);
+      const gaps = () => [
+        data.missing && (data.missing === 1 ? 'ein Foto fehlt' : `${data.missing} Fotos fehlen`),
+        data.missingFiles && (data.missingFiles === 1 ? 'eine Datei fehlt' : `${data.missingFiles} Dateien fehlen`),
+      ].filter(Boolean).join(' und ');
+      const done = await TK.restoreBackup(data, mode, () => TK.confirm('Das Backup ist unvollständig',
+        `In der Datei ist nicht alles lesbar: ${gaps()}. ${TK.FEATURES.autoBackup ? 'Bei automatischen Backups liegen Fotos und Dateien einzeln daneben.' : 'Vielleicht wurde sie nur teilweise übertragen.'} ${mode === 'merge'
+          ? 'Fotos und Dateien, die schon auf diesem Gerät sind, bleiben erhalten. Spielst du später das vollständige Backup ein, kommt der Rest dazu.'
+          : 'Beim Ersetzen wird trotzdem alles auf diesem Gerät gelöscht, auch Fotos und Dateien, die hier noch in Ordnung sind. Besser zuerst ein vollständiges Backup besorgen.'}`, 'Trotzdem einspielen', mode === 'replace'));
+      if (done === null) { TK.toast('Nicht eingespielt. Auf diesem Gerät ist alles wie vorher.'); return null; }
       if (data.missing || data.missingFiles) {
-        const parts = [
-          data.missing && (data.missing === 1 ? 'ein Foto fehlt' : `${data.missing} Fotos fehlen`),
-          data.missingFiles && (data.missingFiles === 1 ? 'eine Datei fehlt' : `${data.missingFiles} Dateien fehlen`),
-        ].filter(Boolean).join(' und ');
-        TK.toast(`Übernommen, aber ${parts}. ${TK.FEATURES.autoBackup ? 'Bei automatischen Backups liegen Fotos und Dateien einzeln daneben.' : 'Vielleicht wurde die Datei nur teilweise übertragen.'}`, true);
+        TK.toast(`Übernommen, aber ${gaps()}.`, true);
       } else TK.toast(done ? `${done === 1 ? '1 Taube' : `${done} Tauben`} übernommen${data.renumbered ? `, ${data.renumbered} mit neuer Nummer, weil die alte schon vergeben war` : ''}` : 'Alles war schon auf dem neuesten Stand');
       TK.render();
       const lid = [...Object.values(data.photoFiles || {}), ...Object.values(data.docFiles || {})].map((f) => /-(?:foto|datei)-.+-([0-9a-f]{8})\.json$/.exec(String(f))?.[1]).find(Boolean);
@@ -191,12 +196,12 @@
   };
 
   const onlyAdmin = (g) => { const st = TK.groupState(g); return st?.admins.length === 1 && st.admins[0] === S.me && st.members.size > 1; };
-  // Zieht die eigenen Zahlen zurück und meldet ab. false, wenn gerade kein Server erreichbar ist
+  // Zieht die eigenen Zahlen zurück und meldet ab. ok: false, wenn gerade kein Server erreichbar ist
   const withdraw = async (g) => {
     const bye = await TK.sayGoodbye(g.id);
     const ok = !bye.length || await TK.sync.farewell(g, bye);
     if (!ok) TK.stay(g.id);
-    return ok;
+    return { ok, bye };
   };
 
   Object.assign(TK.actions, {
@@ -273,7 +278,7 @@
       if (!g) return;
       const manual = !g.auto ? 'Der automatische Abgleich ist aus; die anderen erfahren hierdurch nicht von deinem Austritt. ' : '';
       if (!await TK.confirm(`„${g.name}“ verlassen?`, `${onlyAdmin(g) ? 'Du bist die einzige Admin-Person. Ohne dich kann niemand mehr aufnehmen oder ausschließen, ernenne besser vorher jemanden. ' : ''}${manual}Deine Zahlen werden aus der Gruppenstatistik zurückgezogen. Deine eigenen Tauben bleiben hier erhalten.`, 'Verlassen')) return;
-      if (!await withdraw(g) && g.auto && !await TK.confirm('Keine Verbindung', 'Die anderen können gerade nicht informiert werden. Deine Zahlen bleiben dann bei ihnen in der Statistik.', 'Trotzdem verlassen')) return;
+      if (!(await withdraw(g)).ok && g.auto && !await TK.confirm('Keine Verbindung', 'Die anderen können gerade nicht informiert werden. Deine Zahlen bleiben dann bei ihnen in der Statistik.', 'Trotzdem verlassen')) return;
       await TK.dropGroup(g.id);
       TK.render();
     },
@@ -316,7 +321,8 @@
     $('#privacy-form').addEventListener('submit', (e) => e.preventDefault());
     $('#privacy-form').addEventListener('change', (e) => run(async () => {
       const fd = new FormData(e.currentTarget);
-      await TK.store.saveSettings({ memberName: TK.str(fd.get('me'), 60), privacy: TK.readPrivacy(fd, S.settings.privacy) });
+      // Nur was gerade geändert wurde: Das andere kann ein zweiter Tab inzwischen umgestellt haben
+      await TK.store.saveSettings(e.target.name === 'me' ? { memberName: TK.str(fd.get('me'), 60) } : (s) => ({ privacy: TK.readPrivacy(fd, s.privacy) }));
       TK.toast('Gespeichert');
     }));
   };
@@ -383,7 +389,14 @@
   });
 
   const marked = async () => { await TK.store.saveSettings({ lastBackup: Date.now() }); TK.render(); };
-  const file = () => TK.makeBackup($('#b-pass').value);
+  // null: abgebrochen. Fehlt auf dem Gerät selbst etwas, lässt sich der Rest trotzdem sichern.
+  const file = async () => {
+    const f = await TK.makeBackup($('#b-pass').value);
+    if (!f.lost.length) return f;
+    const names = f.lost.length > 5 ? `${f.lost.slice(0, 5).join(', ')} und ${f.lost.length - 5} weitere` : f.lost.join(', ');
+    return await TK.confirm('Im Backup fehlt etwas', `Auf diesem Gerät nicht mehr lesbar: ${names}. Alles andere wird gesichert. Hast du ein älteres Backup, spiele es zuerst mit „Zusammenführen“ ein, das ergänzt die Lücken. Fehlt es auch dort, lösche den Eintrag bei der Taube. Bis dahin gilt das Backup als unvollständig.`, 'Trotzdem sichern', false) ? f : null;
+  };
+  const kept = async (f, text) => { if (f.lost.length) TK.toast('Unvollständiges Backup gesichert. Die App erinnert dich weiter daran.', true); else { await marked(); if (text) TK.toast(text); } };
   TK.views.backup = async (el, _, live) => {
     const est = await navigator.storage?.estimate?.().catch(() => null);
     const kept = await navigator.storage?.persisted?.().catch(() => false);
@@ -404,8 +417,8 @@
   };
   const busy = (fn) => (el) => run(async () => { el.disabled = true; try { await fn(el); } finally { el.disabled = false; } });
   Object.assign(TK.actions, {
-    'b-save': busy(async () => { const f = await file(); await TK.saveFile(f.name, f.data); await marked(); TK.toast('Backup heruntergeladen'); }),
-    'b-share': busy(async () => { const f = await file(); if (await TK.shareFile(f.name, f.data)) await marked(); }),
+    'b-save': busy(async () => { const f = await file(); if (!f) return; await TK.saveFile(f.name, f.data); await kept(f, 'Backup heruntergeladen'); }),
+    'b-share': busy(async () => { const f = await file(); if (f && await TK.shareFile(f.name, f.data)) await kept(f); }),
     'cloud-connect': (el) => run(async () => { if (await TK.auto.connect(el.dataset.p)) await TK.afterLogin(); }),
     'cloud-again': () => run(async () => { if (await TK.auto.connect(S.auto.provider)) await TK.afterLogin(); }),
     'cloud-protect': () => protect(),
@@ -416,6 +429,7 @@
       await TK.auto.disconnect(); TK.render();
     },
     wipe: async () => {
+      await TK.store.reload(); await TK.loadGroups(); // auch Gruppen, die ein anderer Tab gerade angelegt hat
       const groups = S.groups.filter((g) => g.status !== 'draussen');
       const alone = groups.filter(onlyAdmin).map((g) => `„${g.name}“`);
       let choice;
@@ -431,8 +445,23 @@
       if (choice === 'austreten') {
         TK.toast('Deine Zahlen werden zurückgezogen …');
         const missed = [];
-        for (const g of groups) if (await withdraw(g)) await TK.dropGroup(g.id); else if (g.auto) missed.push(`„${g.name}“`);
-        if (missed.length && !await TK.confirm('Keine Verbindung', `${missed.join(', ')} lässt sich gerade nicht erreichen. Deine Zahlen bleiben dann bei den anderen in der Statistik.`, 'Trotzdem löschen')) { TK.render(); return; }
+        for (const g of groups) {
+          const { ok, bye } = await withdraw(g);
+          const byHand = !g.auto && TK.groupState(g)?.members.size > 1; // ohne automatischen Abgleich kommt nichts von selbst an
+          if (ok && !byHand) await TK.dropGroup(g.id); else if (g.auto || byHand) missed.push({ g, bye });
+        }
+        if (missed.length && !await TK.sheet({
+          title: 'Abmeldung noch nicht angekommen', submit: 'Trotzdem löschen', danger: true,
+          body: h`${missed.map(({ g }, i) => h`<p>${g.auto ? `Keine Verbindung: „${g.name}“ lässt sich gerade nicht erreichen.` : `„${g.name}“ gleichst du von Hand ab, die anderen erfahren nicht von selbst davon.`}</p>
+            <button type="button" class="btn" data-bye="${i}">${icon('down')}Abmeldung für „${g.name}“ sichern</button>`)}
+            <p class="hint">Bis die anderen deine Abmeldung einlesen, zählen sie deine Tauben weiter mit. Gib ihnen die Datei wie sonst die Gruppendatei. Nach dem Löschen lässt sie sich nicht mehr erstellen.</p>`,
+          onOpen: (d) => d.addEventListener('click', (e) => run(async () => {
+            const btn = e.target.closest('[data-bye]');
+            if (!btn) return;
+            const { g, bye } = missed[btn.dataset.bye];
+            if (await TK.saveGoodbye(g, bye)) TK.toast(`Abmeldung für „${g.name}“ gesichert`);
+          })),
+        })) { TK.render(); return; }
       }
       for (const g of [...S.groups]) await TK.dropGroup(g.id);
       await TK.store.write(['birds', 'photos', 'files', 'groups', 'events', 'kv'].map((s) => [s, 'clear']));

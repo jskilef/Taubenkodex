@@ -8,6 +8,19 @@ Versionen folgen dem Schema `HAUPT.NEBEN.FEHLER`:
 
 ## 0.12.1 (28.12.2026)
 
+- **Medikamente:** Bleibt die App über Mitternacht offen, zeigt sie danach den neuen Tag. Bisher ließ sich eine Gabe unbemerkt
+  für den Vortag abhaken.
+- **Zwei Tabs:** Speichern im Formular ändert nur noch, was dort geändert wurde. Bisher konnte eine Notiz die in einem anderen Tab
+  abgeschaltete Freigabe wieder einschalten. Wurde dasselbe Feld in beiden geändert, fragt die App nach.
+- **Unvollständige Backups:** Fehlen Fotos oder Dateien, fragt die App vor dem Einspielen. Beim Zusammenführen bleibt erhalten, was
+  schon da ist, und ein vollständiges Backup ergänzt später den Rest, auch nach einem halben Einspielen mit 0.12.0.
+- **Backup sichern:** Gruppen aus einem anderen Tab fehlen nicht mehr. Jedes Foto und jede Datei wird geprüft. Ist auf dem Gerät
+  etwas nicht mehr lesbar, nennt die App es, und der Rest lässt sich als unvollständiges Backup sichern.
+- **Impfungen:** Eine zweite Impfung vom selben Tag lässt einen Folgetermin nicht mehr verschwinden.
+- **Beispieltauben:** Beim Entfernen lässt sich behalten, was man an ihnen selbst eingetragen hat.
+- **Alles löschen:** Für Gruppen ohne automatischen Abgleich warnt die App und bietet die Abmeldung als Datei an.
+- Esc oder die Zurück-Geste schließen ein Fenster nicht mehr, während es speichert. Bei einem Fehler bleibt die Eingabe stehen.
+- Je Pflegestelle zählen in einer Gruppe höchstens 5.000 Tauben, jetzt auf allen Geräten dieselben und mit Hinweis.
 - Wer nach dem Löschen oder Speichern einer Taube oder nach einer Beitrittsanfrage schon eine andere Seite geöffnet hat, bleibt dort und wird nicht mehr zurückgeholt.
 
 ## 0.12.0 (28.12.2026)

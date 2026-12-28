@@ -1,5 +1,5 @@
-// End-to-End-Test im echten Browser. Aufruf: node tests/e2e.js [allein|cloud|zahlen|stoerung|gruppen] (braucht Playwright mit Chromium)
-// Teile: allein (Pflegebuch), cloud (automatisches Backup), zahlen (Gruppenstatistik),
+// End-to-End-Test im echten Browser. Aufruf: node tests/e2e.js [allein|schutz|cloud|zahlen|stoerung|gruppen] (braucht Playwright mit Chromium)
+// Teile: allein (Pflegebuch), schutz (kein Datenverlust bei Backups, zwei Tabs, Mitternacht), cloud (automatisches Backup), zahlen (Gruppenstatistik),
 // stoerung (große Gruppen, ablehnende Server, alles löschen), gruppen (Admins, Abgleich und die zurückgestellten
 // Steckbriefe). Zurückgestelltes (Steckbriefe, automatisches Backup) schaltet der Testserver dafür ein. Ohne Angabe laufen alle gleichzeitig.
 const { chromium } = require('playwright');
@@ -12,7 +12,7 @@ const assert = require('assert');
 const PART = process.argv[2];
 if (!PART) {
   const { spawn } = require('child_process');
-  const runs = ['allein', 'cloud', 'zahlen', 'stoerung', 'gruppen'].map((p) => new Promise((r) => {
+  const runs = ['allein', 'schutz', 'cloud', 'zahlen', 'stoerung', 'gruppen'].map((p) => new Promise((r) => {
     let out = '';
     const c = spawn(process.execPath, [__filename, p]);
     c.stdout.on('data', (x) => { out += x; }); c.stderr.on('data', (x) => { out += x; });
@@ -344,7 +344,7 @@ if (PART) (async () => {
     assert.doesNotMatch(r.text, /Geheimgasse|Frieda|data:image/);
     const b64 = await a.evaluate(() => [0, 1, 2, 3, 32765, 32766, 32767, 65533, 100000].every((n) => { const x = crypto.getRandomValues(new Uint8Array(Math.min(n, 65536))); const y = new Uint8Array(n); y.set(x); const z = TK.fromB64(TK.toB64(y)); return z.length === n && z.every((v, i) => v === y[i]); }));
     assert(b64);
-    const restored = async (text) => b.evaluate(async (t) => { const o = await TK.readFile(new Blob([t])); await TK.restoreBackup(o, 'replace'); return [TK.state.birds.length, (await TK.store.all('photos')).length, o.missing]; }, text);
+    const restored = async (text) => b.evaluate(async (t) => { const o = await TK.readFile(new Blob([t])); await TK.restoreBackup(o, 'replace', () => true); return [TK.state.birds.length, (await TK.store.all('photos')).length, o.missing]; }, text);
     const [head, line] = r.plain.split('\n'); const { photoFiles, ...old } = JSON.parse(head);
     const v090 = { ...old, photos: { [photoId]: JSON.parse(line) } };
     assert.deepEqual(await restored(JSON.stringify(v090)), [4, 1, 0]); // Aufbau bis 0.9.0
@@ -365,7 +365,7 @@ if (PART) (async () => {
     const evil = { app: 'taubenkodex', kind: 'backup', version: 1, createdAt: 1, birds: [{ id: '"><img src=x onerror=window.HACK=1>', name: '<img src=x onerror=window.HACK=1>', status: '__proto__', tags: ['<script>window.HACK=1</script>'], intakeDate: '2026-99-99', photoId: 'p', meds: 'x', nr: '1e9' }], photos: { p: { full: 'data:image/svg+xml;base64,PHN2Zy8+' } }, groups: [{ id: 'x', secret: 'kurz' }] };
     const f = path.join(tmp, 'evil.json'); fs.writeFileSync(f, JSON.stringify(evil));
     await go(c, 'backup'); await upload(c, () => c.click('[data-act=import]'), f);
-    await c.waitForSelector('[name=mode]', { state: 'attached' }); await sheet(c, 'Einspielen'); await gone(c); await c.waitForSelector('#toast:has-text("übernommen")');
+    await c.waitForSelector('[name=mode]', { state: 'attached' }); await sheet(c, 'Einspielen'); await sheet(c, 'Trotzdem einspielen'); await gone(c); await c.waitForSelector('#toast:has-text("Übernommen, aber ein Foto fehlt")');
     await go(c, 'kodex'); await c.waitForTimeout(200);
     assert.equal(await c.evaluate(() => window.HACK), undefined);
     assert.equal(await c.evaluate(() => TK.state.groups.length), 0);
@@ -1171,7 +1171,7 @@ if (PART) (async () => {
     await p.evaluate(() => { const o = TK.store.saveBird; TK.store.saveBird = async (...x) => { TK.store.saveBird = o; await new Promise((ok) => { window.weiter = ok; }); return o(...x); }; });
     await p.locator('dialog footer .primary').click(); await p.waitForFunction(() => window.weiter);
     for (let i = 0; i < 3; i++) await p.keyboard.press('Escape');
-    assert.equal(await p.locator('dialog').count(), 1); await p.evaluate(() => window.weiter()); await gone(p);
+    await p.waitForTimeout(300); assert.equal(await p.locator('dialog[open]').count(), 1); await p.evaluate(() => window.weiter()); await gone(p);
     assert.equal(await p.evaluate(() => TK.store.bird('tab').diary.length), 1);
 
     // Ein offenes Formular überschreibt nicht, was inzwischen in einem zweiten Tab eingetragen wurde
@@ -1225,6 +1225,172 @@ if (PART) (async () => {
     await next.click('[data-act=reload]'); await next.waitForSelector('.hero'); await c.close();
   });
 
+  } else if (PART === 'schutz') {
+  // Zwei Tabs desselben Geräts
+  const twoTabs = async (opts) => {
+    const p = await device(opts); const q = await p.context().newPage();
+    q.on('pageerror', (e) => problems.push(e.message)); await q.goto(URL_); await q.waitForSelector('.hero'); return [p, q];
+  };
+  const pick = (p, sel) => p.locator(sel).evaluate((x) => x.click());
+
+  await step('Unvollständiges Backup: fragt vorher, löscht nichts Gutes, das vollständige ergänzt den Rest', async () => {
+    const p = await device();
+    const [full, part] = await p.evaluate(async () => {
+      const cv = document.createElement('canvas'); cv.width = cv.height = 60; cv.getContext('2d').fillRect(5, 5, 30, 30); const img = await new Promise((z) => { cv.toBlob(z, 'image/jpeg'); });
+      await TK.store.removeDemo(); await TK.store.saveBird(TK.cleanBird({ id: 'l', nr: 1, name: 'Lücke' }), { full: img, thumb: img });
+      const b = new Blob(['hallo'], { type: 'text/plain' }); await TK.store.addFile('l', { id: 'f', name: 'Labor', type: b.type, size: b.size }, b);
+      const old = await (await TK.makeBackup('')).data.text(); window.alt = old;
+      await new Promise((z) => { setTimeout(z, 5); }); await TK.store.saveBird({ ...TK.store.bird('l'), notes: 'neuer' });
+      const text = await (await TK.makeBackup('')).data.text(); return [text, text.split('\n')[0]];
+    });
+    const files = path.join(tmp, 'voll.json'); const cut = path.join(tmp, 'halb.json'); fs.writeFileSync(files, full); fs.writeFileSync(cut, part);
+    const now = () => p.evaluate(async () => { const b = TK.store.bird('l'); const f = b?.files[0]; return [b?.notes, b?.photoId ? !!(await TK.store.get('photos', b.photoId)) : null, f ? await (await TK.store.get('files', f.id))?.blob.text() ?? null : null, (await TK.store.all('files')).length, (await TK.store.all('photos')).length]; });
+    const load = async (file, mode) => { await go(p, 'backup'); await upload(p, () => p.click('[data-act=import]'), file); await p.waitForSelector('dialog:has-text("Backup einspielen")'); if (mode) await pick(p, '[name=mode][value=replace]'); await sheet(p, 'Einspielen'); };
+    // Ersetzen: Abbrechen lässt alles, wie es war
+    await load(cut, 'replace'); await p.waitForSelector('dialog:has-text("Das Backup ist unvollständig")'); assert.match(await p.textContent('dialog[open]:last-of-type'), /ein Foto fehlt und eine Datei fehlt[\s\S]*wird trotzdem alles auf diesem Gerät gelöscht/);
+    await p.locator('dialog:has-text("Das Backup ist unvollständig") footer').getByRole('button', { name: 'Abbrechen' }).click(); await gone(p); await p.waitForSelector('#toast:has-text("Nicht eingespielt")'); assert.deepEqual(await now(), ['neuer', true, 'hallo', 1, 1]);
+    // Auch wenn die Datei hier wegen eines früheren Einspielens (bis 0.12.0) eine andere ID hat, bleibt sie erhalten
+    await p.evaluate(async () => { await TK.restoreBackup(await TK.readFile(new Blob([window.alt])), 'replace'); const b = TK.store.bird('l'); const f = b.files[0]; const { blob } = await TK.store.get('files', f.id);
+      await TK.store.write([['files', 'delete', f.id], ['files', 'put', { id: 'andere', blob }], ['birds', 'put', { ...b, files: [{ ...f, id: 'andere' }] }]]); });
+    await load(cut); await p.waitForSelector('dialog:has-text("bleiben erhalten")'); await sheet(p, 'Trotzdem einspielen'); await gone(p); await p.waitForSelector('#toast:has-text("Übernommen, aber")'); assert.deepEqual(await now(), ['neuer', true, 'hallo', 1, 1]);
+    // Neues Gerät: erst halb, dann vollständig. Danach ist alles da, ein drittes Mal ändert nichts
+    await p.evaluate(() => TK.store.deleteBird('l'));
+    await load(cut); await sheet(p, 'Trotzdem einspielen'); await gone(p); await p.waitForSelector('#toast:has-text("Übernommen, aber")'); assert.deepEqual(await now(), ['neuer', false, null, 0, 0]);
+    await load(files); await gone(p); await p.waitForSelector('#toast:has-text("1 Taube übernommen")'); assert.deepEqual(await now(), ['neuer', true, 'hallo', 1, 1]);
+    await load(files); await gone(p); await p.waitForSelector('#toast:has-text("schon auf dem neuesten Stand")');
+    // Auch wer nach dem halben Einspielen weiterschreibt, bekommt den Rest noch. Ein verlorenes Foto lässt sich entfernen
+    await p.evaluate(() => TK.store.deleteBird('l')); await load(cut); await sheet(p, 'Trotzdem einspielen'); await gone(p); await p.evaluate(async () => { await TK.store.saveBird({ ...await TK.store.fresh('l'), notes: 'weiter' }); });
+    await go(p, 'bearbeiten-l'); assert(await p.locator('#photo-del').isVisible()); await p.click('#photo-del'); assert(await p.locator('#photo-del').isHidden()); await p.evaluate(() => { TK.dirty = false; });
+    await load(files); await gone(p); await p.waitForSelector('#toast:has-text("1 Taube übernommen")'); assert.deepEqual(await now(), ['weiter', true, 'hallo', 1, 1]);
+    await p.evaluate(() => TK.store.deleteBird('l')); await load(files); await gone(p); await p.waitForSelector('#toast:has-text("1 Taube übernommen")');
+    // Schaden aus 0.12.0: gleicher Stand, aber Foto und Datei weg. Und: neuerer Stand, nur der Inhalt fehlt
+    const again = (f) => p.evaluate(async ([t]) => TK.restoreBackup(await TK.readFile(new Blob([t])), 'merge'), [f]);
+    await p.evaluate(async () => { const b = TK.store.bird('l'); await TK.store.write([['photos', 'clear'], ['files', 'clear'], ['birds', 'put', { ...b, photoId: null, files: [] }]]); await TK.store.reload(); });
+    assert.equal(await again(full), 1); assert.deepEqual(await now(), ['neuer', true, 'hallo', 1, 1]);
+    await p.evaluate(async () => { await TK.store.saveBird({ ...TK.store.bird('l'), notes: 'noch neuer' }); await TK.store.write([['files', 'clear']]); });
+    assert.equal(await again(full), 1); assert.deepEqual(await now(), ['noch neuer', true, 'hallo', 1, 1]);
+    // Bewusst gelöschte Dateien bringt ein älteres Backup nicht zurück
+    await p.evaluate(() => TK.store.deleteFile('l', TK.store.bird('l').files[0].id)); assert.equal(await again(full), 0); assert.equal((await now())[3], 0);
+    // Trägt ein fremdes Backup dieselbe Datei-ID bei einer anderen Taube, überschreibt es sie nicht
+    await p.evaluate(async () => { for (const [i, t] of [['x', 'eins'], ['y', 'zwei']]) { const d = TK.toB64(new TextEncoder().encode(t)); await TK.restoreBackup({ birds: [{ id: i, nr: i === 'x' ? 5 : 6, files: [{ id: 'gleich', name: t, type: 'text/plain', size: 4 }] }], files: { gleich: { type: 'text/plain', data: d } } }, 'merge'); } });
+    assert.deepEqual(await p.evaluate(async () => Promise.all(['x', 'y'].map(async (i) => (await TK.store.get('files', TK.store.bird(i).files[0].id)).blob.text()))), ['eins', 'zwei']);
+    await p.context().close();
+  });
+
+  await step('Backup: ein Zeitpunkt über alle Tabs, jede Datei geprüft, Lücken werden benannt', async () => {
+    const [p, q] = await twoTabs(); await go(p, 'backup');
+    // Gruppe im zweiten Tab gegründet, während hier das Backup schon offen ist
+    await q.evaluate(async () => { await TK.store.removeDemo(); await TK.store.saveSettings({ memberName: 'Zwei' }); const g = await TK.foundGroup('Nebenan'); await TK.updateGroup(g.id, { auto: false }); });
+    const file = await download(p, () => p.click('[data-act=b-save]')); const o = JSON.parse(fs.readFileSync(file, 'utf8').split('\n')[0]);
+    assert.deepEqual([o.groups.length, o.birds.length, o.settings.memberName], [1, 0, 'Zwei']); assert(o.events.length > 0 && o.events.every((e) => e.gid === o.groups[0].id));
+    const n = await device(); await n.evaluate(async (t) => { await TK.restoreBackup(await TK.readFile(new Blob([t])), 'replace'); }, fs.readFileSync(file, 'utf8'));
+    assert.deepEqual(await n.evaluate(async () => [TK.state.groups[0].name, TK.state.groups[0].status, TK.groupState(TK.state.groups[0]).members.has(TK.state.me)]), ['Nebenan', 'aktiv', true]); await n.context().close();
+    // Fehlt der Inhalt einer Datei: benennen, Abbrechen möglich, gilt nie als gesichert
+    await p.waitForSelector('#toast:has-text("Backup heruntergeladen")');
+    await p.evaluate(async () => { await TK.store.saveBird(TK.cleanBird({ id: 'v', nr: 1, name: 'Verlust' })); for (const i of ['eins', 'zwei']) await TK.store.addFile('v', { id: i, name: i, type: 'text/plain', size: 3 }, new Blob(['abc'], { type: 'text/plain' })); await TK.store.write([['files', 'delete', 'eins']]); await TK.store.saveSettings({ lastBackup: 5 }); });
+    await p.click('[data-act=b-save]'); await p.waitForSelector('dialog:has-text("Im Backup fehlt etwas")'); assert.match(await p.textContent('dialog'), /nicht mehr lesbar: „eins“ von Verlust\./); await sheet(p, 'Abbrechen'); await gone(p);
+    const cut = await download(p, async () => { await p.click('[data-act=b-save]'); await sheet(p, 'Trotzdem sichern'); }); assert.match(cut, /-unvollstaendig\.json$/); await p.waitForSelector('#toast:has-text("Unvollständiges Backup")');
+    assert.equal(await p.evaluate(() => TK.state.settings.lastBackup), 5); assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(cut, 'utf8').split('\n')[0]).docFiles), ['zwei']);
+    // Geht beim Schreiben eine mittlere Datei kaputt, wird nichts gespeichert (früher zählte nur die letzte)
+    assert.match(await p.evaluate(async () => { await TK.store.deleteFile('v', 'eins'); await TK.store.addFile('v', { id: 'drei', name: 'drei', type: 'text/plain', size: 3 }, new Blob(['abc'], { type: 'text/plain' }));
+      const d = TK.docText; let k = 0; TK.docText = async (...x) => (k++ ? d(...x) : '{}'); const err = await TK.makeBackup('').then(() => '', (e) => e.message); TK.docText = d; return err; }), /unvollständig und wurde nicht gespeichert/);
+    await p.context().close();
+  });
+
+  await step('Zwei Tabs: Speichern ändert nur, was im Formular geändert wurde, Widersprüche fragen nach', async () => {
+    const [p, q] = await twoTabs();
+    await p.evaluate(async () => { await TK.store.removeDemo(); await TK.store.saveBird(TK.cleanBird({ id: 'z', nr: 1, name: 'Zwei', status: 'pflege', intakeDate: TK.daysAgo(9), area: 'Nord', tags: ['PMV'], privacy: { level: 'statistik' } })); });
+    const get = () => p.evaluate(async () => { const b = await TK.store.get('birds', 'z'); return [b.notes, b.privacy?.level, b.status, b.releaseDate, b.area, b.tags.join(), b.name]; });
+    const day = await p.evaluate(() => TK.today());
+    await go(p, 'bearbeiten-z'); await p.fill('#f-notes', 'Notiz');
+    await q.evaluate(() => TK.store.reload()); await go(q, 'bearbeiten-z'); await pick(q, '[name=p_level][value=privat]'); await pick(q, '[name=status][value=entlassen]'); await q.fill('#f-area', 'Süd'); await pick(q, '[name=tags][value=PMV]'); await q.click('.savebar .btn'); await q.waitForSelector('.portrait');
+    await p.click('.savebar .btn'); await p.waitForSelector('.portrait');
+    assert.deepEqual(await get(), ['Notiz', 'privat', 'entlassen', day, 'Süd', '', 'Zwei']); assert.equal(await p.evaluate(() => TK.shareSets().anon.length), 0);
+    // Dasselbe Feld in beiden Tabs: nachfragen
+    await go(p, 'bearbeiten-z'); await p.fill('#f-name', 'Von hier'); await q.evaluate(async () => { await TK.store.saveBird({ ...await TK.store.fresh('z'), name: 'Von dort', ring: 'R1' }); });
+    await p.click('.savebar .btn'); await p.waitForSelector('dialog:has-text("auch dort geändert: Name.")'); await sheet(p, 'Abbrechen'); await gone(p); assert.equal((await get())[6], 'Von dort'); assert.equal(await p.inputValue('#f-name'), 'Von hier');
+    await p.click('.savebar .btn'); await sheet(p, 'Meine Eingaben speichern'); await p.waitForSelector('.portrait'); assert.equal((await get())[6], 'Von hier'); assert.equal(await p.evaluate(() => TK.store.bird('z').ring), 'R1');
+    // Kommt ein anderer Tab genau zwischen Lesen und Schreiben, geht nichts verloren
+    assert.deepEqual(await p.evaluate(async () => {
+      const b = await TK.store.fresh('z'); await TK.store.saveBird({ ...b, notes: 'schneller' }); const err = await TK.store.saveBird({ ...b, notes: 'zu alt' }).then(() => '', (e) => e.message);
+      await Promise.all([1, 2, 3].map((i) => TK.store.addFile('z', { id: `p${i}`, name: `p${i}`, type: 'text/plain', size: 3 }, new Blob(['abc'], { type: 'text/plain' }))));
+      return [/anderen Tab geändert/.test(err), TK.store.bird('z').notes, TK.store.bird('z').files.length];
+    }), [true, 'schneller', 3]);
+    // Profil: Name ändern stellt die Freigabe nicht zurück
+    await go(p, 'privatsphaere'); await q.evaluate(() => TK.store.saveSettings({ privacy: TK.cleanPrivacy({ level: 'privat' }) })); await p.fill('#p-me', 'Neuer Name'); await p.locator('#p-me').blur(); await p.waitForSelector('#toast:has-text("Gespeichert")');
+    assert.deepEqual(await p.evaluate(async () => { const s = await TK.store.get('kv', 'settings'); return [s.memberName, s.privacy.level]; }), ['Neuer Name', 'privat']);
+    await p.context().close();
+  });
+
+  await step('Mitternacht: Die offene Liste zeigt den neuen Tag, eine alte Anzeige bucht nicht ungefragt', async () => {
+    const p = await device(); await p.clock.install({ time: new Date('2026-03-15T23:59:30') }); await p.reload(); await p.waitForSelector('.hero');
+    const id = await p.evaluate(async () => { await TK.store.removeDemo(); return (await TK.store.saveBird(TK.cleanBird({ nr: 1, name: 'Nacht', status: 'pflege', intakeDate: '2026-03-10', meds: [{ id: 'n', name: 'Mittel', times: 1, from: '2026-03-10' }] }))).id; });
+    const given = () => p.evaluate(async (i) => (await TK.store.get('birds', i)).meds[0].given.join(), id);
+    await go(p, 'medikamente'); assert.match(await p.textContent('.med-day-label'), /Heute\s*15\.03\.2026/);
+    await p.clock.runFor(60000); await p.waitForSelector('.med-day-label:has-text("16.03.2026")'); assert.match(await p.textContent('.med-day-label'), /Heute/); assert.match(await p.textContent('#toast'), /Ein neuer Tag/);
+    await p.click('.dose'); await p.waitForSelector('.dose[aria-pressed=true]'); assert.equal(await given(), '2026-03-16:0');
+    // Steckbrief, getippt bevor sich die Ansicht erneuert hat
+    await go(p, `taube-${id}`); await p.evaluate(() => { TK.today = () => '2026-03-17'; }); await p.click('.dose'); await p.waitForSelector('dialog:has-text("noch vom 16.03.2026")');
+    await sheet(p, 'Abbrechen'); await gone(p); assert.equal(await given(), '2026-03-16:0'); await p.waitForSelector('.dose[data-day="2026-03-17"][aria-pressed=false]');
+    await p.evaluate(() => { TK.today = () => '2026-03-18'; }); await p.click('.dose'); await sheet(p, 'Für den 17.03.2026'); await gone(p); await p.waitForSelector('.dose[data-day="2026-03-18"]'); assert.equal(await given(), '2026-03-16:0,2026-03-17:0');
+    // Bewusst gewählte frühere Tage bleiben ohne Nachfrage bearbeitbar
+    await go(p, 'medikamente'); await p.click('[data-act=med-day][data-dir="-1"]'); await p.click('.dose'); await p.waitForSelector('.dose[aria-pressed=false]'); assert.equal(await p.locator('dialog').count(), 0); assert.equal(await given(), '2026-03-16:0');
+    await p.context().close();
+  });
+
+  await step('Beispiele entfernen behält auf Wunsch, was selbst ergänzt wurde; Impftermine hängen nicht an der Reihenfolge', async () => {
+    const p = await device();
+    const [x, y] = await p.evaluate(async () => { const [f, k] = ['Frieda', 'Krümel'].map((n) => TK.state.birds.find((b) => b.name === n).id); await TK.store.addFile(f, { name: 'Befund', type: 'text/plain', size: 3 }, new Blob(['abc'], { type: 'text/plain' })); await TK.store.saveBird({ ...TK.store.bird(k), vaccines: [{ against: 'PMV', date: TK.today() }] }); TK.render(); return [f, k]; });
+    await p.click('[data-act=remove-demo]'); assert.match(await p.textContent('dialog'), /Frieda behalten \(1 Datei\)[\s\S]*Krümel behalten/); assert.doesNotMatch(await p.textContent('dialog'), /Pünktchen/);
+    await p.locator(`dialog [name=keep][value="${y}"]`).uncheck(); await sheet(p, 'Entfernen'); await gone(p); await p.waitForSelector('[data-act=remove-demo]', { state: 'detached' });
+    assert.deepEqual(await p.evaluate(async () => [TK.state.birds.map((b) => [b.id, b.demo, b.privacy.level, b.files.length]), (await TK.store.all('files')).length, TK.shareSets().anon.length]), [[[x, false, 'privat', 1]], 1, 0]);
+    assert.deepEqual(await p.evaluate(async () => {
+      const t = TK.today(); const pmv = { against: 'PMV', date: t, nextDate: TK.addDays(t, 21) }; const kombi = { against: 'PMV + Rota', date: t }; const n = (...v) => TK.openVaccines(TK.cleanBird({ vaccines: v })).length;
+      const b = await TK.store.saveBird(TK.cleanBird({ nr: 9, vaccines: [pmv, kombi] })); const text = await (await TK.makeBackup('')).data.text(); await TK.restoreBackup(await TK.readFile(new Blob([text])), 'replace');
+      return [n(pmv, kombi), n(kombi, pmv), TK.openVaccines(TK.store.bird(b.id)).length, n(pmv, { ...kombi, date: TK.addDays(t, 21) }), n({ ...pmv, date: TK.daysAgo(1) }, kombi), n({ ...pmv, nextDate: t }, kombi)];
+    }), [1, 1, 1, 0, 0, 0]);
+    await p.context().close();
+  });
+
+  await step('Fenster beim Speichern: Esc und Zurück-Geste verlieren keine Eingabe, ein Fehler bleibt sichtbar', async () => {
+    const p = await device(); await p.evaluate(() => { location.hash = `taube-${TK.state.birds[0].id}`; }); await p.waitForSelector('[data-act=diary-add]');
+    const stuck = (fail) => p.evaluate((f) => { const o = TK.store.saveBird; window.weiter = null; TK.store.saveBird = async (...x) => { TK.store.saveBird = o; await new Promise((z) => { window.weiter = z; }); if (f) throw new Error('Speicher voll'); return o(...x); }; }, fail);
+    const begin = async (fail) => { await p.click('[data-act=diary-add]'); await p.fill('#d-weight', '285'); await stuck(fail); await p.click('dialog footer .primary'); await p.waitForFunction(() => window.weiter); };
+    for (const how of ['Esc', 'Geste']) {
+      await begin(true); for (let i = 0; i < 3; i++) { if (how === 'Esc') await p.keyboard.press('Escape'); else await p.evaluate(() => document.querySelector('dialog').close()); }
+      await p.waitForTimeout(250); assert.equal(await p.locator('dialog[open]').count(), 1, how);
+      await p.evaluate(() => window.weiter()); await p.waitForSelector('dialog[open] .form-error:has-text("Speicher voll")'); assert.equal(await p.inputValue('#d-weight'), '285');
+      assert(await p.evaluate((x) => document.activeElement.matches(x), how === 'Esc' ? 'dialog .primary' : 'dialog *'), how); await p.keyboard.press('Escape'); await gone(p); // danach schließt Esc wieder
+    }
+    // Geschlossen und im selben Moment fehlgeschlagen
+    await begin(true); await p.evaluate(() => { window.weiter(); document.querySelector('dialog').close(); }); await p.waitForSelector('dialog[open] .form-error:has-text("Speicher voll")'); await p.waitForTimeout(150); assert.equal(await p.locator('dialog[open]').count(), 1);
+    await sheet(p, 'Abbrechen'); await gone(p); const n = await p.evaluate(() => TK.state.birds[0].diary.length);
+    await begin(false); await p.keyboard.press('Escape'); await p.keyboard.press('Escape'); await p.evaluate(() => window.weiter()); await gone(p); assert.equal(await p.evaluate(() => TK.state.birds[0].diary.length), n + 1);
+    await p.context().close();
+  });
+
+  await step('Gruppe ohne automatischen Abgleich: Abmeldung als Datei beim Löschen, gleiche Obergrenze auf beiden Geräten', async () => {
+    const s = await device(); const r = await device();
+    const code = await s.evaluate(async () => { await TK.store.removeDemo(); await TK.store.saveSettings({ memberName: 'Sender', privacy: TK.cleanPrivacy({ level: 'statistik' }) }); const g = await TK.foundGroup('Von Hand'); await TK.updateGroup(g.id, { auto: false }); return TK.inviteCode(g); });
+    const pk = await r.evaluate(async (c) => { await TK.store.saveSettings({ memberName: 'Leser' }); const g = TK.readInvite(`TK2-${c}`); g.auto = false; await TK.askToJoin(g); return TK.state.me; }, code);
+    await s.evaluate((k) => TK.groupAct(TK.state.groups[0].id, { t: 'aufnahme', m: k, n: 'Leser' }), pk);
+    const count = (p) => p.evaluate(() => TK.state.packages.reduce((n, x) => n + (x.left ? 0 : x.anon.length), 0));
+    const give = async (n) => { // auf n Tauben auffüllen, die älteste ist aus 2019
+      const f = await s.evaluate(async (m) => { const have = (await TK.store.all('birds')).length; await TK.store.write(Array.from({ length: m - have }, (_, i) => ['birds', 'put', TK.cleanBird({ nr: have + i + 1, intakeDate: have + i ? '2026-01-05' : '2019-01-05' })])); await TK.store.reload(); return (await TK.groupFile(TK.state.groups[0])).text; }, n);
+      await r.evaluate((t) => TK.importGroupFile(TK.parseFile(t)), f); return [await s.evaluate(() => TK.shareSets().anon.length), await count(r)];
+    };
+    assert.deepEqual(await give(4999), [4999, 4999]); assert.deepEqual(await give(5000), [5000, 5000]); await go(s, 'gruppen'); assert.equal(await s.locator('text=fehlt deshalb').count(), 0);
+    assert.deepEqual(await give(5001), [5000, 5000]); assert(await r.evaluate(() => TK.state.packages.every((x) => x.anon.every((b) => b.month !== '2019-01'))));
+    await go(s, 'pflege'); await go(s, 'gruppen'); assert.match(await s.textContent('#view'), /höchstens 5\.000 Tauben, die zuletzt aufgenommenen zuerst\. Eine ältere fehlt[\s\S]*/); assert.match(await s.textContent('.share-sum'), /5000 in der Gruppenstatistik0 privat/);
+    await go(r, 'gruppen'); assert.match(await r.textContent('[data-group]'), /Hier ist diese Grenze erreicht/);
+    // Löschen warnt, Abbrechen behält alles, die Abmeldung wirkt beim Empfänger
+    const wipe = async () => { await go(s, 'backup'); await s.click('[data-act=wipe]'); await pick(s, '[name=groups][value=austreten]'); await sheet(s, 'Alles löschen'); await s.waitForSelector('dialog:has-text("Abmeldung noch nicht angekommen"):has-text("„Von Hand“ gleichst du von Hand ab")'); };
+    await wipe(); await sheet(s, 'Abbrechen'); await gone(s); assert.deepEqual(await s.evaluate(() => [TK.state.groups.length, TK.state.birds.length]), [1, 5001]);
+    await wipe(); const bye = await download(s, () => s.click('[data-bye]')); assert.equal(await count(r), 5000);
+    await sheet(s, 'Trotzdem löschen'); await s.waitForSelector('text=Noch keine Taube im Kodex'); assert.equal(await s.evaluate(() => TK.state.groups.length), 0);
+    await r.evaluate((t) => TK.importGroupFile(TK.parseFile(t)), fs.readFileSync(bye, 'utf8')); assert.equal(await count(r), 0);
+    await s.context().close(); await r.context().close();
+  });
   } else if (PART === 'cloud') {
   // Nachgebaute Anbieter: prüfen Anmeldung (PKCE, state) und Schlüssel, Dateien liegen je Anbieter in einer Map
   const crypto = require('crypto');
@@ -1515,9 +1681,9 @@ if (PART) (async () => {
     await wipe(c, 'Mitglied bleiben'); await c.waitForSelector('text=Noch keine Taube im Kodex'); await c.waitForTimeout(800);
     assert(await mine(pkC) > 1); assert.equal(await e.evaluate(() => TK.state.groups[0].status), 'aktiv'); assert(await a.evaluate((k) => TK.groupState(TK.state.groups[0]).members.has(k), pkC));
     // Ohne Verbindung wird nachgefragt, Abbrechen behält alles
-    await wait(e, () => TK.sync.status().online === 4); relays.forEach((_, u) => relayDown.add(u)); await e.evaluate(() => TK.state.groups.forEach((g) => { g.relays = ['wss://weg.example']; }));
+    await wait(e, () => TK.sync.status().online === 4); relays.forEach((_, u) => relayDown.add(u)); relayDown.add('wss://weg.example'); await e.evaluate(() => TK.updateGroup(TK.state.groups[0].id, { relays: ['wss://weg.example'] }));
     await wipe(e, 'Austreten'); await e.waitForSelector('dialog:has-text("Keine Verbindung")'); await sheet(e, 'Abbrechen'); await gone(e); assert(await e.evaluate(() => TK.state.birds.length && TK.state.groups.length));
-    relayDown.clear(); await e.reload(); await wait(e, () => TK.sync.status().online === 4);
+    relayDown.clear(); await e.evaluate(() => TK.updateGroup(TK.state.groups[0].id, { relays: TK.RELAYS })); await e.reload(); await wait(e, () => TK.sync.status().online === 4);
     relayMode.delay = 250; // andere tragen schon aus, während der Abschied noch läuft: Er darf nicht überschrieben werden
     await wipe(e, 'Austreten'); await e.waitForSelector('text=Noch keine Taube im Kodex'); relayMode.delay = 0;
     assert.deepEqual(await e.evaluate(async () => [TK.state.groups.length, (await TK.store.all('events')).length]), [0, 0]);
