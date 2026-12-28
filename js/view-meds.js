@@ -9,11 +9,8 @@
 
   // Gemeinsame Abhak-Schalter für Checkliste (#medikamente) und Steckbrief (#taube-...)
   TK.medDoseButtons = (bird, med, day = TK.today()) => {
-    const times = [1, 2, 3].includes(med.times) ? med.times : 1;
-    const labels = TK.MED_SLOTS[times];
-    return h`<div class="dose-row">${labels.map((label, i) => {
-      const on = TK.medGiven(med, day, i);
-      return h`<button type="button" class="chip dose ${on && 'on'}" data-act="med-toggle" data-bird="${bird.id}" data-med="${med.id}" data-day="${day}" data-slot="${i}" aria-pressed="${on ? 'true' : 'false'}" aria-label="${med.name}: ${label} am ${TK.fmt(day)}">${icon('check')}${label}</button>`;
+    return h`<div class="dose-row">${TK.medSlots(med, day).map(({ slot, label, on }) => {
+      return h`<button type="button" class="chip dose ${on && 'on'}" data-act="med-toggle" data-bird="${bird.id}" data-med="${med.id}" data-day="${day}" data-slot="${slot}" aria-pressed="${on ? 'true' : 'false'}" aria-label="${med.name}: ${label} am ${TK.fmt(day)}">${icon('check')}${label}</button>`;
     })}</div>`;
   };
 

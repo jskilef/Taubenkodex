@@ -820,14 +820,14 @@ if (PART) (async () => {
     await p.locator('.med-bird-link', { hasText: 'MedPflege' }).click();
     await p.waitForSelector('.portrait');
     assert.equal(await p.locator('[data-act=med-toggle][data-slot="0"]').getAttribute('aria-pressed'), 'true');
-    assert.equal(await p.locator('[data-act=med-toggle][data-slot="1"]').getAttribute('aria-pressed'), 'false');
-    await p.locator('[data-act=med-toggle][data-slot="1"]').click();
-    await p.waitForSelector('[data-act=med-toggle][data-slot="1"][aria-pressed=true]');
+    assert.equal(await p.locator('[data-act=med-toggle][data-slot="2"]').getAttribute('aria-pressed'), 'false');
+    await p.locator('[data-act=med-toggle][data-slot="2"]').click();
+    await p.waitForSelector('[data-act=med-toggle][data-slot="2"][aria-pressed=true]');
 
     // Bearbeiten des Mittels behält den Abhak-Verlauf bei
     await p.click('[data-act=med-edit]'); await p.fill('#m-notes', 'Nach dem Fressen'); await sheet(p, 'Speichern'); await gone(p);
     assert.equal(await p.locator('[data-act=med-toggle][data-slot="0"]').getAttribute('aria-pressed'), 'true');
-    assert.equal(await p.locator('[data-act=med-toggle][data-slot="1"]').getAttribute('aria-pressed'), 'true');
+    assert.equal(await p.locator('[data-act=med-toggle][data-slot="2"]').getAttribute('aria-pressed'), 'true');
 
     // Auf Startseite „Alles erledigt“
     await go(p, 'pflege');
@@ -844,6 +844,25 @@ if (PART) (async () => {
     await p.click('[data-act=med-day][data-dir="0"]');
     assert.match(await p.textContent('.med-day-label'), /Heute/);
     assert.match(await p.textContent('.med-summary'), /3 von 3 Gaben[\s\S]*Alles erledigt/);
+
+    // Ändert sich die Zahl der Gaben, bleibt der Verlauf vollständig und jede Gabe behält ihre Tageszeit
+    const t = await device(); const given = () => t.evaluate(() => TK.store.bird('mc-v').meds[0].given);
+    const old = await t.evaluate(async () => {
+      await TK.store.removeDemo(); const g = [3, 2, 1].flatMap((n) => [0, 1, 2].map((i) => `${TK.daysAgo(n)}:${i}`));
+      await TK.store.saveBird(TK.cleanBird({ id: 'mc-v', nr: 304, name: 'Verlauf', status: 'pflege', intakeDate: TK.daysAgo(5), meds: [{ id: 'm-v', name: 'Schleicht aus', times: 3, from: TK.daysAgo(5), given: g }] })); return g;
+    });
+    const times = async (n) => { await go(t, 'taube-mc-v'); await t.click('[data-act=med-edit]'); await t.locator('dialog .segment label', { hasText: `${n}× täglich` }).click(); await sheet(t, 'Speichern'); await gone(t); };
+    const labels = async () => (await t.locator('[data-act=med-toggle]').allTextContents()).join();
+    const yesterday = async () => { await go(t, 'medikamente'); await t.click('[data-act=med-day][data-dir="-1"]'); await t.waitForSelector('.med-day-label:has-text("Gestern")'); };
+    await times(2); assert.deepEqual(await given(), old); assert.equal(await labels(), 'Morgens,Abends');
+    await t.click('[data-act=med-toggle][data-slot="2"]'); await t.waitForSelector('[data-slot="2"][aria-pressed=true]'); const plus = await given(); assert.equal(plus.length, 10); // heute abends
+    await times(1); assert.deepEqual(await given(), plus); assert.equal(await labels(), 'Morgens,Abends'); // was heute schon abgehakt ist, bleibt sichtbar
+    await yesterday(); assert.equal(await labels(), 'Morgens,Mittags,Abends'); assert.match(await t.textContent('.med-summary'), /3 von 3 Gaben/);
+    await t.click('[data-act=med-toggle][data-slot="1"]'); await t.waitForSelector('.med-summary:has-text("2 von 2 Gaben")'); // auch altes lässt sich berichtigen
+    await times(3); assert.equal((await given()).length, 9); assert.equal(await labels(), 'Morgens,Mittags,Abends');
+    // Einmal täglich ohne Verlauf heißt schlicht „Gegeben“; mehrere Jahre Verlauf passen hinein
+    assert.deepEqual(await t.evaluate(() => { const g = Array.from({ length: 1200 }, (_, n) => [0, 1, 2].map((i) => `${TK.daysAgo(n)}:${i}`)).flat(); return [TK.medSlots(TK.cleanMed({ name: 'x' })).map((x) => x.label), TK.cleanMed({ name: 'x', times: 1, given: g }).given.length]; }), [['Gegeben'], 3600]);
+    await t.context().close();
 
     // Privatsphäre: given wird nicht in shareView geteilt, bleibt aber im Backup erhalten
     const shared = await p.evaluate(() => { const b = TK.store.bird('mc-pf'); const felder = new Proxy({}, { get: () => true }); return JSON.stringify(TK.shareView(b, { level: 'gruppe', ort: 'genau', felder })); });

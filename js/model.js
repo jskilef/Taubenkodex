@@ -71,21 +71,24 @@
   });
 
   // --- Medikation & tägliche Gaben-Checkliste ---
-  TK.MED_SLOTS = { 1: ['Gegeben'], 2: ['Morgens', 'Abends'], 3: ['Morgens', 'Mittags', 'Abends'] };
-  const cleanGiven = (v, times) => {
+  // Abgehakt wird als „Tag:Platz“. Ein Platz bedeutet immer dieselbe Tageszeit, egal wie oft das Mittel gerade gegeben wird.
+  // So bleibt der Verlauf richtig, wenn sich die Zahl der Gaben ändert.
+  const SLOT_NAMES = ['Morgens', 'Mittags', 'Abends'];
+  const MED_SLOTS = { 1: [0], 2: [0, 2], 3: [0, 1, 2] };
+  const cleanGiven = (v) => {
     const out = new Set();
     for (const x of Array.isArray(v) ? v : []) {
       const m = /^(\d{4}-\d{2}-\d{2}):([0-2])$/.exec(typeof x === 'string' ? x : '');
-      if (m && date(m[1]) && Number(m[2]) < times) out.add(x);
+      if (m && date(m[1])) out.add(x);
     }
-    return [...out].sort().slice(-500);
+    return [...out].sort().slice(-5000);
   };
   TK.cleanMed = (m) => {
     const times = [1, 2, 3].includes(Number(m?.times)) ? Number(m.times) : 1;
     return {
       id: id(m?.id), name: str(m?.name, 120), dose: str(m?.dose, 200),
       from: date(m?.from), to: date(m?.to), notes: str(m?.notes, 1000),
-      times, given: cleanGiven(m?.given, times),
+      times, given: cleanGiven(m?.given),
     };
   };
 
@@ -208,6 +211,12 @@
   };
   TK.medActive = (m, day) => { const d = typeof day === 'string' && day ? day : TK.today(); return (!m.from || m.from <= d) && (!m.to || m.to >= d); };
   TK.medGiven = (m, day = TK.today(), slot = 0) => Array.isArray(m.given) && m.given.includes(`${day}:${slot}`);
+  // Gaben eines Tages: die jetzt vorgesehenen und was an dem Tag darüber hinaus abgehakt wurde
+  TK.medSlots = (m, day = TK.today()) => {
+    const plan = MED_SLOTS[m.times] || MED_SLOTS[1];
+    const slots = [0, 1, 2].filter((i) => plan.includes(i) || TK.medGiven(m, day, i));
+    return slots.map((slot) => ({ slot, label: slots.length === 1 ? 'Gegeben' : SLOT_NAMES[slot], on: TK.medGiven(m, day, slot) }));
+  };
   TK.medChecklist = (birds, day = TK.today()) => {
     const items = [];
     let done = 0; let total = 0;
@@ -217,9 +226,9 @@
       if (!meds.length) continue;
       let bd = 0; let bt = 0;
       for (const m of meds) {
-        const times = m.times || 1;
-        bt += times;
-        for (let i = 0; i < times; i++) if (TK.medGiven(m, day, i)) bd++;
+        const slots = TK.medSlots(m, day);
+        bt += slots.length;
+        bd += slots.filter((x) => x.on).length;
       }
       done += bd; total += bt;
       items.push({ bird: b, meds, done: bd, total: bt, complete: bd === bt });
