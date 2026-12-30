@@ -73,7 +73,8 @@
   const { now } = TK;
   const when = (at) => `${day(at) === TK.today() ? 'heute, ' : ''}${TK.fmt(day(at))}, ${at.slice(11, 16)} Uhr`;
   // quick: von der Startseite aus nur das Gewicht, alles andere zum Ausklappen
-  const entrySheet = async (bird, old, quick = false) => {
+  // named: Taube im Titel nennen, weil sie im Hintergrund nicht zu sehen ist
+  const entrySheet = async (bird, old, quick = false, named = false) => {
     const e = old || { at: now(), weight: null, feeding: '', food: '', droppings: [], condition: '', note: '' };
     const last = bird.diary.filter((x) => x.weight != null && x !== old).at(-1);
     const foods = [...new Set(S.birds.flatMap((b) => b.diary.map((x) => x.food)).filter(Boolean))].slice(-30);
@@ -86,7 +87,7 @@
       TK.toast(text); TK.refresh();
     };
     await TK.sheet({
-      title: quick ? `${TK.birdName(bird)} wiegen` : old ? 'Eintrag bearbeiten' : 'Tagebuch: neuer Eintrag', submit: 'Speichern',
+      title: quick ? `${TK.birdName(bird)} wiegen` : old ? 'Eintrag bearbeiten' : named ? `${TK.birdName(bird)}: neuer Eintrag` : 'Tagebuch: neuer Eintrag', submit: 'Speichern',
       body: h`<label class="field">Gewicht in Gramm<input id="d-weight" name="weight" inputmode="decimal" autocomplete="off" maxlength="10" value="${e.weight == null ? '' : TK.num(e.weight, 1).replace(/\./g, '')}" placeholder="${last ? `zuletzt ${TK.num(last.weight, 1)}` : 'z. B. 285'}"></label>
         ${quick && h`<p class="hint">${last ? `Zuletzt ${grams(last.weight)} am ${TK.fmt(day(last.at))}` : 'Noch kein Gewicht eingetragen'}. Gespeichert wird für <b id="d-when">${when(e.at)}</b>.</p>`}
         ${quick ? raw('<details><summary>Weitere Angaben</summary><div class="more">') : ''}
@@ -118,7 +119,7 @@
           if (!pick) return 'Noch nicht gespeichert. Bitte den Tag wählen.';
           if (pick === 'new') n.at = at;
         }
-        await save((l) => [...l.filter((x) => x.id !== n.id), n], old ? 'Eintrag gespeichert' : 'Ins Tagebuch eingetragen');
+        await save((l) => [...l.filter((x) => x.id !== n.id), n], old ? 'Eintrag gespeichert' : named ? `Ins Tagebuch von ${TK.birdName(bird)} eingetragen` : 'Ins Tagebuch eingetragen');
       },
     });
   };
@@ -143,6 +144,45 @@
         TK.toast(every ? `Erinnerung ans Wiegen: ${TK.weighText({ every })}` : 'Keine Erinnerung ans Wiegen'); TK.refresh();
       },
     });
+  };
+  // --- Schnelleintrag von der Startseite: Taube antippen, eintragen, fertig ---
+  const present = () => S.birds.filter(TK.isHere).sort((a, b) => (a.status === 'haustaube') - (b.status === 'haustaube') || a.nr - b.nr);
+  TK.quickEntry = () => S.birds.some(TK.isHere) && h`<button type="button" class="btn quick-entry" data-act="diary-quick">${icon('edit')}Tagebucheintrag</button>`;
+  const lastEntry = (b) => {
+    const e = b.diary.filter((x) => x.at <= now()).at(-1);
+    if (!e) return 'Noch kein Eintrag';
+    const d = day(e.at);
+    return d === TK.today() ? h`${icon('check')}Heute um ${e.at.slice(11)} Uhr` : `Zuletzt ${d === TK.daysAgo(1) ? 'gestern' : `am ${TK.fmt(d)}`}`;
+  };
+  const birdText = (b) => `${TK.birdName(b)} ${TK.nr(b.nr)}`.toLowerCase();
+  const pickBird = async () => {
+    const birds = present();
+    if (birds.length < 2) return birds[0]?.id;
+    let id = '';
+    const left = (d) => TK.$$('[data-pick]:not([hidden])', d);
+    await TK.sheet({
+      title: 'Eintrag für welche Taube?',
+      body: h`${birds.length > 8 && h`<label class="field">Suchen<input type="search" id="d-find" autocomplete="off" placeholder="Name oder Nummer"></label>`}
+        <div class="choices birds">${birds.map((b) => h`<button type="button" class="btn" data-pick="${b.id}" data-text="${birdText(b)}"><span class="med-thumb">${TK.portrait(b)}</span><span><b>${TK.birdName(b)}</b> <small>${TK.nr(b.nr)}</small><small class="last">${lastEntry(b)}</small></span></button>`)}</div>
+        <p class="hint" id="d-none" role="status"></p>`,
+      onOpen: (d) => {
+        d.addEventListener('click', (e) => { const b = e.target.closest('[data-pick]'); if (b) { id = b.dataset.pick; d.close(); } });
+        $('#d-find', d)?.addEventListener('input', (e) => {
+          const q = e.target.value.trim().toLowerCase();
+          TK.$$('[data-pick]', d).forEach((b) => { b.hidden = !b.dataset.text.includes(q); });
+          $('#d-none', d).textContent = left(d).length ? '' : 'Keine Taube passt zur Suche.';
+          $('.form-error', d).textContent = '';
+        });
+      },
+      // Eingabetaste in der Suche: Ist nur noch eine Taube übrig, ist sie gemeint
+      onSubmit: (_, d) => {
+        const l = left(d);
+        if (l.length !== 1) return 'Bitte eine Taube antippen.';
+        id = l[0].dataset.pick;
+        return null;
+      },
+    });
+    return id;
   };
   const birdOf = (el) => { const b = TK.store.bird(el.dataset.bird); if (!b) TK.render(); return b; };
   Object.assign(TK.actions, {
@@ -174,6 +214,13 @@
         await edit({ laterOn: today, laterTo: to }); TK.toast(`Wiegen verschoben auf ${TK.fmt(to)}`);
       } else if (pick === 'skip') { await edit({ skip: today }); TK.toast('Wiegen heute ausgelassen'); } else if (pick === 'unskip') await edit({ skip: '' }); else return;
       TK.refresh();
+    },
+    'diary-quick': async () => {
+      const id = await pickBird();
+      if (!id) return;
+      const b = TK.store.bird(id);
+      if (!b) { TK.render(); TK.toast('Diese Taube gibt es nicht mehr.', true); return; }
+      return entrySheet(b, null, false, true);
     },
     'diary-add': (el) => { const b = TK.store.bird(el.dataset.bird); if (b) return entrySheet(b); },
     'diary-edit': (el) => {

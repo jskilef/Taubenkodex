@@ -549,6 +549,13 @@ span.done-btn { width: 40px; height: 40px; margin: 4px; }
 .hero-btn { background: var(--blue-deep); color: #fff; }
 .choices { display: grid; gap: 10px; }
 .choices .btn { justify-content: flex-start; text-align: left; }
+.choices.birds .btn { gap: 12px; padding: 8px 12px; font-weight: 400; overflow-wrap: anywhere; }
+.choices.birds .btn[hidden] { display: none; }
+.choices.birds b { font-weight: 600; }
+.choices.birds small { color: var(--soft); }
+.choices.birds .last { display: flex; align-items: center; gap: 4px; }
+.choices.birds .last .icon { width: 16px; height: 16px; color: var(--entlassen); }
+.quick-entry { width: 100%; margin-bottom: 14px; background: var(--card); }
 .ideas .chip { background: var(--sunk); }
 .weigh-line { display: flex; align-items: center; gap: 10px; min-height: 44px; text-decoration: none; }
 .weigh-line span { text-decoration: underline; }

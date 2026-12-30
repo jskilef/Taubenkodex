@@ -71,7 +71,7 @@
           ${Object.keys(TK.STATUS).map((k) => h`<button data-act="status" data-key="${k}"><b><i class="led s-${k}"></i>${n(k)}</b>${TK.STATUS[k].label}</button>`)}
         </div>`}</div></header>
       <div class="wrap">
-        ${dash && h`${TK.dashboard()}<h2 class="list-title">Meine Tauben</h2>`}
+        ${dash && h`${TK.quickEntry()}${TK.dashboard()}<h2 class="list-title">Meine Tauben</h2>`}
         <div class="searchbar"><label class="search">${icon('search')}<span class="sr">Suche</span><input id="q" type="search" placeholder="Name, Nummer, Ort, Befund" value="${f.q}" autocomplete="off"></label>
           <button class="round" id="filter-btn" data-act="filter" aria-label="Filter und Sortierung">${icon('filter')}</button></div>
         ${vacDue.length > 0 && h`<p class="note vac-note ${anyOver && 'warn'}">${icon('shield')}<span><b>${vacDue.length === 1 ? '1 Impfung steht an' : `${vacDue.length} Impfungen stehen an`}:</b> ${vacDue.slice(0, 4).map((x, i) => h`${i > 0 && ', '}${dueLink(x)}`)}${vacDue.length > 4 && ` und ${vacDue.length - 4} weitere`}</span></p>`}
