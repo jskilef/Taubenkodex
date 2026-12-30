@@ -32,16 +32,20 @@
     f.from && ['from', `ab ${TK.fmt(f.from)}`], f.to && ['to', `bis ${TK.fmt(f.to)}`],
   ].filter(Boolean);
 
+  let listed = ''; // gezeigte Karten
   const results = () => {
     const all = pool();
     const list = TK.filterBirds(all, f);
     const act = active();
-    $('#results').innerHTML = h`
+    const html = String(h`
       ${act.length > 0 && h`<div class="chips">${act.map(([k, l]) => h`<button class="chip on" data-act="unfilter" data-key="${k}" aria-label="Filter ${l} entfernen">${l}${icon('x')}</button>`)}</div>`}
       ${list.length ? h`<div class="cards">${list.map((b) => TK.card(b, `#taube-${b.id}`))}</div>`
         : all.length ? h`<div class="empty"><p>Keine Taube passt zu Suche und Filtern.</p><button class="btn" data-act="reset-filter">Filter zurücksetzen</button></div>`
           : S.birds.length ? h`<div class="empty">${TK.pigeon({ plumage: 'weiss', ageClass: 'adult' })}<h2>Gerade ist keine Taube in Pflege</h2><p>Alle bisherigen Tauben findest du im Kodex.</p><a class="btn primary" href="#neu">${icon('plus')}Taube aufnehmen</a><a class="btn" href="#kodex">Zum Kodex</a></div>`
-          : h`<div class="empty">${TK.pigeon({ plumage: 'blau', ageClass: 'adult' })}<h2>Noch keine Taube im Kodex</h2><p>Für den ersten Eintrag reicht ein Foto oder ein Name.</p><a class="btn primary" href="#neu">${icon('plus')}Erste Taube anlegen</a></div>`}`;
+          : h`<div class="empty">${TK.pigeon({ plumage: 'blau', ageClass: 'adult' })}<h2>Noch keine Taube im Kodex</h2><p>Für den ersten Eintrag reicht ein Foto oder ein Name.</p><a class="btn primary" href="#neu">${icon('plus')}Erste Taube anlegen</a></div>`}`);
+    // Unverändert: Fokus und Bilder bleiben. Gezeichnete Tauben tragen jedes Mal neue Kennungen (pg1, pg2 …), die zählen nicht
+    const key = html.replace(/(id="|url\(#)pg\d+/g, '$1');
+    if (key !== listed) { $('#results').innerHTML = html; listed = key; }
     $('#count').textContent = act.length || f.q || f.status ? `${list.length} von ${all.length}` : '';
     TK.$$('[data-act=status]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.key === f.status));
     $('#filter-btn').classList.toggle('on', act.length > 0);
@@ -82,14 +86,15 @@
         <p id="count" class="count" aria-live="polite"></p><div id="results"></div>
         ${home === 'pflege' && !dash && h`<div class="btns dash-extra">${TK.addTaskButton()}</div>`}</div>`;
     $('#q').addEventListener('input', (e) => { f.q = e.target.value; results(); });
+    listed = '';
     results();
     shownHead = headline();
   };
 
-  // Karten nachziehen, wenn sich durch eine kleine Änderung die Auswahl geändert hat. false: Kopfzeile stimmt nicht mehr
+  // Karten nachziehen, etwa nach einer Umbenennung in einem anderen Tab. false: Kopfzeile stimmt nicht mehr
   const headline = () => S.birds.map((b) => `${b.id}:${b.status}:${b.meds.some(TK.medActive)}`).join();
   let shownHead = '';
-  TK.updateList = () => { if (shownHead !== headline()) return false; if (f.vacDue) results(); return true; };
+  TK.updateList = () => { if (shownHead !== headline()) return false; results(); return true; };
   TK.views.pflege = view('pflege');
   TK.views.kodex = view('kodex');
 

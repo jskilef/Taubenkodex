@@ -6,6 +6,14 @@ Versionen folgen dem Schema `HAUPT.NEBEN.FEHLER`:
 - **NEBEN** (0.9.0 → 0.10.0): neue oder geänderte Funktionen
 - **HAUPT** (→ 1.0.0): erste Fassung, die im Pflegealltag auf echten Handys erprobt ist; danach nur bei großen Umbrüchen
 
+## 0.14.2 (30.12.2026)
+
+Behebt drei Befunde einer weiteren Prüfung, jeder mit Test. Der erste betraf auch alle früheren Versionen mit Tagebuch.
+
+- **Kein Datenverlust bei zwei offenen Tabs:** Wird derselbe Tagebucheintrag an zwei Stellen bearbeitet, bleiben beide Änderungen erhalten. Bisher überschrieb die zweite die erste ohne Hinweis. Betreffen beide dieselbe Angabe, fragt die App nach. Ein inzwischen gelöschter Eintrag kommt nur zurück, wenn du zustimmst, und vor dem Löschen eines geänderten fragt die App ebenfalls.
+- **Startseite aktuell:** Ändern sich Name, Nummer oder andere Angaben einer Taube in einem anderen Tab, stimmt danach auch ihre Karte auf der Startseite.
+- **Gelöschte Tauben:** Sie verschwinden auch dann von der Startseite, wenn du den Eintrag oder die Auswahl einfach abbrichst.
+
 ## 0.14.1 (30.12.2026)
 
 Behebt vier Befunde einer Prüfung des Schnelleintrags, jeder mit Test.
