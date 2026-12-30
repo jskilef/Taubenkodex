@@ -24,6 +24,7 @@
     return h`<li class="${canCheck && 'med-check-item'}"><div><b>${m.name}</b>${m.times > 1 && h`<span class="med-freq">${m.times}× täglich</span>`}${TK.medActive(m) && h`<span class="live">läuft</span>`}<p>${[m.dose, medSpan(m)].filter(Boolean).join(' · ')}</p>${m.notes && h`<p class="pre">${m.notes}</p>`}${canCheck && TK.medDoseButtons(bird, m)}</div>
       ${edit && h`<button type="button" class="round" data-act="${edit}" data-med="${m.id}" aria-label="${m.name} bearbeiten">${icon('edit')}</button>`}</li>`;
   };
+  const pastMeds = (b) => TK.medChecklist([b], TK.daysAgo(1)).items.some((x) => !x.complete);
   const home = (b) => [row('Haustaube seit', b.homeDate ? TK.fmt(b.homeDate) : 'Datum unbekannt'), row('Neues Zuhause', b.homePlace)];
   const end = (b) => (b.status === 'haustaube' ? home(b) : b.status === 'entlassen'
     ? [row('Entlassen am', b.releaseDate ? TK.fmt(b.releaseDate) : 'Datum unbekannt'), row('Auswilderung oder Abgabe', b.releasePlace)]
@@ -36,7 +37,7 @@
         ${row('Fundort', [b.area, b.exact].filter(Boolean).join(', '))}</dl>`)}
       ${(b.tags.length > 0 || b.findings || own) && section('Erkrankungen und Befunde', h`${b.tags.length > 0 && h`<div class="chips">${b.tags.map((t) => h`<span class="chip tag">${t}</span>`)}</div>`}
         ${b.findings ? h`<p class="pre">${b.findings}</p>` : !b.tags.length && h`<p class="hint">Noch nichts eingetragen.</p>`}`)}
-      ${(b.meds.length > 0 || own) && section('Medikation und Behandlung', b.meds.length ? h`<ul class="meds">${b.meds.map((m) => medItem(m, own && 'med-edit', own && b))}</ul>` : h`<p class="hint">Keine Behandlung eingetragen.</p>`,
+      ${(b.meds.length > 0 || own) && section('Medikation und Behandlung', b.meds.length ? h`<ul class="meds">${b.meds.map((m) => medItem(m, own && 'med-edit', own && b))}</ul>${own && pastMeds(b) && h`<a class="dash-link med-past" href="#medikamente-${TK.daysAgo(1)}">Gaben von gestern nachtragen${icon('next')}</a>`}` : h`<p class="hint">Keine Behandlung eingetragen.</p>`,
         own && h`<button class="btn small" data-act="med-add">${icon('plus')}Mittel</button>`)}
       ${misc.length > 0 && section('Sonstiges', h`<dl class="stack">${misc}</dl>`)}`;
   };

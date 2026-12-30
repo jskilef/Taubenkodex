@@ -19,7 +19,7 @@ Die Startseite „In Pflege“ zeigt nur die Tauben, die gerade da sind. Der „
 Oben auf der Startseite steht, was der Tag bringt. Suche, Filter und Karten folgen darunter unter „Meine Tauben“.
 
 - **Heute:** Medikamente, Wiegen, Impfungen und eigene Aufgaben, jeweils direkt zum Abhaken oder Eintragen. Der Fortschritt zählt jede Gabe einzeln. Überfälliges steht getrennt daneben. Ausgelassenes und Verschobenes zählt nie als erledigt.
-- **Braucht Aufmerksamkeit:** Gewichtsveränderungen, gestern nicht abgehakte Gaben, Überfälliges, endende Behandlungen und auf Wunsch fehlende Tagebucheinträge. Hinweise lassen sich ausblenden, bis morgen oder bis sich etwas ändert. An den Einträgen ändert das nichts.
+- **Braucht Aufmerksamkeit:** Gewichtsveränderungen, gestern nicht abgehakte Gaben, Überfälliges, endende Behandlungen und auf Wunsch fehlende Tagebucheinträge. Gestern vergessene Gaben lassen sich von dort direkt nachtragen, frühere über den Pfeil in „Medikamente“. Hinweise lassen sich ausblenden, bis morgen oder bis sich etwas ändert. An den Einträgen ändert das nichts.
 - **Demnächst:** Termine der nächsten 3, 7 oder 14 Tage.
 - **Zahnrad:** Abschnitte, Reihenfolge, Auf- und Zugeklapptes, Schwelle für Gewichtsveränderungen und Zeiträume.
 

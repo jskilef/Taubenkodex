@@ -2,7 +2,7 @@
 {
   const { h, icon, raw } = TK;
   const S = TK.state;
-  let viewDay = ''; // leer = immer heute (wechselt über Mitternacht automatisch mit)
+  let viewDay = ''; // leer = immer heute (wechselt über Mitternacht automatisch mit), sonst der frühere Tag aus der Adresse
 
   const dayLabel = (d, today) => (d === today ? 'Heute' : d === TK.daysAgo(1) ? 'Gestern'
     : new Date(`${d}T12:00`).toLocaleDateString('de-DE', { weekday: 'long' }));
@@ -14,9 +14,9 @@
     })}</div>`;
   };
 
-  TK.views.medikamente = (el) => {
+  TK.views.medikamente = (el, past) => {
     const today = TK.today();
-    if (viewDay && viewDay >= today) viewDay = '';
+    viewDay = TK.isDate(past) && past < today ? past : '';
     const day = viewDay || today;
     const check = TK.medChecklist(S.birds, day);
     const openBirds = check.items.filter((x) => !x.complete).length;
@@ -62,11 +62,8 @@
   Object.assign(TK.actions, {
     'med-day': (el) => {
       const dir = Number(el.dataset.dir);
-      if (!dir) { viewDay = ''; } else {
-        const next = TK.addDays(viewDay || TK.today(), dir);
-        viewDay = next >= TK.today() ? '' : next;
-      }
-      TK.render();
+      const next = dir ? TK.addDays(viewDay || TK.today(), dir) : TK.today();
+      TK.swap(next >= TK.today() ? 'medikamente' : `medikamente-${next}`);
     },
     'med-toggle': async (el) => {
       const { bird: bid, med: mid, day, slot, mark } = el.dataset;
