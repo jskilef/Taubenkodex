@@ -217,6 +217,7 @@
 
   TK.nr = (n) => (n ? `#${String(n).padStart(3, '0')}` : '#–');
   TK.birdName = (b) => b.name || `Taube ${TK.nr(b.nr)}`;
+  TK.birdFull = (b) => (b.name ? `${b.name} ${TK.nr(b.nr)}` : TK.birdName(b)); // eindeutig, auch wenn zwei gleich heißen
   TK.endDate = (b) => (b.status === 'entlassen' ? b.releaseDate : b.status === 'haustaube' ? b.homeDate : b.status === 'verstorben' ? b.deathDate : '');
   // Tage in Pflege; bei abgeschlossenen Fällen ohne Enddatum unbekannt (null).
   TK.careDays = (b) => {
