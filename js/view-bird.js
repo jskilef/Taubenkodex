@@ -77,12 +77,15 @@
   };
 
   // --- Medikament erfassen (Steckbrief und Formular) ---
-  const medSheet = async (m, onSave) => {
+  // onSave(Eingaben oder null = löschen, Eingaben beim Öffnen) → Fehlermeldung oder nichts
+  const medSheet = (m, onSave) => {
     const isNew = !m;
     const v = m || TK.cleanMed({ from: TK.today() });
     let remove = false;
+    let first = null;
+    const read = (fd) => TK.cleanMed({ ...Object.fromEntries(fd), id: v.id });
     const known = [...new Set(S.birds.flatMap((b) => b.meds.map((x) => x.name)))];
-    await TK.sheet({
+    return TK.sheet({
       title: isNew ? 'Mittel eintragen' : 'Mittel bearbeiten', submit: 'Speichern',
       body: h`<label class="field">Mittel oder Behandlung<input id="m-name" name="name" value="${v.name}" list="m-known" maxlength="120" autocomplete="off"></label><datalist id="m-known">${known.map((k) => h`<option value="${k}">`)}</datalist>
         <label class="field">Dosierung<input id="m-dose" name="dose" value="${v.dose}" maxlength="200" placeholder="Menge und Häufigkeit laut Tierarztpraxis"></label>
@@ -90,18 +93,27 @@
         <div class="pair"><label class="field">Von<input type="date" id="m-from" name="from" value="${v.from}"></label><label class="field">Bis (optional)<input type="date" id="m-to" name="to" value="${v.to}"></label></div>
         <label class="field">Notizen<textarea id="m-notes" name="notes" rows="2" maxlength="1000">${v.notes}</textarea></label>
         ${!isNew && h`<button type="button" class="btn quiet danger-text" id="m-del">${icon('trash')}Eintrag löschen</button>`}`,
-      onOpen: (d) => $('#m-del', d)?.addEventListener('click', () => { remove = true; $('form', d).requestSubmit(); }),
+      onOpen: (d) => { first = read(new FormData($('form', d))); $('#m-del', d)?.addEventListener('click', () => { remove = true; $('form', d).requestSubmit(); }); },
       onSubmit: async (fd) => {
-        if (remove) { remove = false; await onSave(null, v.id); return; }
-        const n = TK.cleanMed({ ...Object.fromEntries(fd), id: v.id });
+        if (remove) { remove = false; return onSave(null, first); }
+        const n = read(fd);
         if (!n.name) return 'Bitte ein Mittel oder eine Behandlung angeben.';
-        if (n.from && n.to && n.to < n.from) return 'Das Enddatum liegt vor dem Beginn.';
-        await onSave(n, v.id);
+        return MED.check(n) || onSave(n, first);
       },
     });
   };
   // Abgehakte Gaben kommen immer aus dem vorhandenen Eintrag, nie aus dem Fenster
   const mergeMed = (meds, m, id) => (!m ? meds.filter((x) => x.id !== id) : meds.some((x) => x.id === id) ? meds.map((x) => (x.id === id ? TK.medReplan(x, { ...m, given: x.given }) : x)) : [...meds, m]);
+  // Mittel, Dosierung und Gaben pro Tag gelten nur zusammen: Aus zwei Änderungen darf keine Kombination entstehen, die niemand eingetragen hat
+  const medPlan = (m) => [m.name, m.dose, `${m.times}× täglich`].filter(Boolean).join(', ');
+  const MED = {
+    key: 'meds', what: 'Das Mittel', pron: 'es', put: mergeMed,
+    label: { plan: (m) => `Mittel und Dosierung (dort jetzt: ${medPlan(m)})`, from: 'Beginn', to: 'Ende', notes: 'Notizen' },
+    pack: ({ name, dose, times, ...m }) => ({ ...m, plan: [name, dose, times] }),
+    unpack: ({ plan: [name, dose, times], ...m }) => ({ ...m, name, dose, times }),
+    check: (m) => m.from && m.to && m.to < m.from && 'Das Enddatum liegt vor dem Beginn.',
+    brief: (m) => [medPlan(m), medSpan(m), m.notes].filter(Boolean).join(', '),
+  };
 
   // Optionale Auswahl; „Keine Angabe“ macht eine Wahl wieder rückgängig
   const situationChips = (status, name, val) => h`<fieldset><legend>${{ pflege: 'Aktuelle Situation', entlassen: 'Wohin?', haustaube: 'Wo lebt sie?', verstorben: 'Wie?' }[status]} (optional)</legend><div class="chips">${[...Object.entries(TK.SITUATIONS[status]), ['', 'Keine Angabe']].map(([k, l]) => h`<label class="chip"><input type="radio" name="${name}" value="${k}" ${checked(val === k)}>${l}</label>`)}</div></fieldset>`;
@@ -121,14 +133,18 @@
   };
 
   const { fresh } = TK.store;
+  const editMed = async (bird, med) => {
+    const before = TK.screen();
+    const done = await medSheet(med, (n, first) => TK.saveEntry(MED, { bird, old: med, first, now: n, done: () => { TK.toast(!n ? 'Eintrag gelöscht' : med ? 'Mittel gespeichert' : 'Mittel eingetragen'); TK.render(); } }));
+    if (!done) await TK.catchUp(before);
+  };
   Object.assign(TK.actions, {
-    'med-add': () => { if (!current) return; const { id } = current; medSheet(null, async (m, mid) => { const b = await fresh(id); await TK.store.saveBird({ ...b, meds: mergeMed(b.meds, m, mid) }); TK.toast('Mittel eingetragen'); TK.render(); }); },
+    'med-add': () => current && editMed(current, null),
     'med-edit': (el) => {
       if (!current) return;
-      const { id } = current;
       const med = current.meds.find((m) => m.id === el.dataset.med);
       if (!med) { TK.render(); return; }
-      medSheet(med, async (m, mid) => { const b = await fresh(id); await TK.store.saveBird({ ...b, meds: mergeMed(b.meds, m, mid) }); TK.toast(m ? 'Mittel gespeichert' : 'Eintrag gelöscht'); TK.render(); });
+      return editMed(current, med);
     },
     finish: (el) => {
       const b0 = current; if (!b0) return; const id = b0.id; const to = el.dataset.to; const name = TK.birdName(b0);
@@ -201,7 +217,21 @@
     // Gespeichert wird aus einem Beispiel eine echte Taube. Sie folgt dann dem Profil-Standard, nicht der Freigabe des Beispiels.
     const b = old ? { ...old, ...(old.demo && { privacy: null }) } : TK.cleanBird({ nr: TK.store.nextNr(), ageClass: 'unbekannt' });
     let { meds } = b;
-    const medEdits = []; // werden beim Speichern auf den dann aktuellen Stand angewendet
+    const medIds = new Set(); // hier geänderte Mittel, werden beim Speichern auf den dann aktuellen Stand angewendet
+    // both: Mittel, die auch anderswo geändert wurden, dort aber anders
+    const withMeds = (cur) => {
+      const both = []; let out = cur.meds; let err = '';
+      for (const mid of medIds) {
+        const [base, mine, there] = [b.meds, meds, cur.meds].map((l) => l.find((x) => x.id === mid));
+        let next = mine;
+        if (base && mine && there) {
+          const m = TK.mergeEntry(MED, { first: base, now: mine, base, cur: there });
+          both.push(...m.both.map((x) => `„${there.name}“: ${x}`)); next = m.next; err ||= MED.check(next);
+        } else if (base && mine) { both.push(`„${base.name}“ (dort gelöscht)`); out = [...out, base]; } else if (there && !TK.sameEntry(MED, there, base)) both.push(`„${there.name}“ (dort jetzt: ${MED.brief(there)}, hier gelöscht)`);
+        if (next || there) out = mergeMed(out, next, mid);
+      }
+      return { meds: out, both, err };
+    };
     let photo; // siehe store.saveBird
     let photoURL = old && TK.store.photoURL(old, 'full');
     let tempURL = null;
@@ -258,7 +288,10 @@
       $('#photo-del').hidden = !photoURL && !(old?.photoId && photo === undefined); // auch ein Foto, dessen Inhalt fehlt, lässt sich entfernen
     };
     const showMeds = () => { $('#form-meds').innerHTML = meds.length ? h`${meds.map((m) => medItem(m, 'form-med'))}` : h`<li class="hint">Keine Behandlung eingetragen.</li>`; };
-    const editMed = (m) => medSheet(m, (n, mid) => { medEdits.push([n, mid]); meds = mergeMed(meds, n, mid); dirty(); showMeds(); });
+    const editMed = (m) => medSheet(m, (n, first) => {
+      const { id: mid } = m || n;
+      medIds.add(mid); meds = mergeMed(meds, m && n ? TK.mergeEntry(MED, { first, now: n, base: m, cur: m }).next : n, mid); dirty(); showMeds();
+    });
     TK.actions['form-med'] = (x) => { const m = meds.find((y) => y.id === x.dataset.med); if (m) editMed(m); };
     TK.onLeave = () => { alive = false; dropTempURL(); TK.actions['form-med'] = null; };
     const age = $('#f-age');
@@ -367,7 +400,9 @@
         const inDate = untouched.includes('intakeDate') ? cur.intakeDate : fd.get('intakeDate');
         if (!inDate || !TK.isDate(inDate)) return error('Bitte ein gültiges Aufnahmedatum angeben.', '#f-in');
         if (inDate > TK.today()) return error('Das Aufnahmedatum liegt in der Zukunft.', '#f-in');
-        const next = { ...cur, demo: false, ...Object.fromEntries([...fd].filter(([k]) => !/^[ps]_/.test(k) && k !== 'own_privacy' && k !== 'vHomeDate')), nr: Number(nr) || TK.store.nextNr(), situation: fd.get(`s_${fd.get('status')}`), tags: fd.getAll('tags'), meds: medEdits.reduce((l, [m, mid]) => mergeMed(l, m, mid), cur.meds), privacy: fd.has('own_privacy') ? TK.readPrivacy(fd, b.privacy) : null };
+        const medsNow = withMeds(cur);
+        if (medsNow.err) return error(medsNow.err);
+        const next = { ...cur, demo: false, ...Object.fromEntries([...fd].filter(([k]) => !/^[ps]_/.test(k) && k !== 'own_privacy' && k !== 'vHomeDate')), nr: Number(nr) || TK.store.nextNr(), situation: fd.get(`s_${fd.get('status')}`), tags: fd.getAll('tags'), meds: medsNow.meds, privacy: fd.has('own_privacy') ? TK.readPrivacy(fd, b.privacy) : null };
         if (next.status !== 'entlassen') next.releaseDate = next.releasePlace = '';
         // Beim Wechsel zu „Verstorben“ zählt eine schon gespeicherte Zeit als Haustaube (lässt sich im Formular anpassen oder leeren)
         if (next.status !== 'haustaube') {
@@ -391,6 +426,7 @@
           next = build(cur);
           if (!next) return;
           const both = touched.filter(([, , keys]) => inBird(cur, keys) !== inBird(b, keys) && inBird(cur, keys) !== inBird(next, keys)).map(([label]) => label);
+          both.push(...withMeds(cur).both);
           if (photo !== undefined && cur.photoId !== b.photoId) both.unshift('Foto');
           if (both.length && !await TK.confirm('In einem anderen Tab geändert', `Seit du dieses Formular geöffnet hast, wurde auch dort geändert: ${both.join(', ')}. Sollen deine Eingaben von hier gelten?`, 'Meine Eingaben speichern', false)) {
             error('Noch nicht gespeichert.');

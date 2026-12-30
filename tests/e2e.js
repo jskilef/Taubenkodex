@@ -1847,6 +1847,80 @@ if (PART) (async () => {
     // Wer mit offenem Fenster weitergeht, bleibt auf der neuen Seite
     await p.click('[data-act=diary-quick]'); await p.waitForSelector('dialog'); await q.evaluate(() => TK.store.deleteBird('b5')); await go(p, 'neu'); await p.fill('#f-name', 'Neue'); await p.waitForTimeout(300); assert.equal(await p.inputValue('#f-name'), 'Neue'); await p.evaluate(() => { TK.dirty = false; }); await p.context().close();
   });
+  // --- 0.14.3: Mittel, Impfungen und Dateien in zwei Tabs ---
+  const pair = async () => {
+    const p = await at('2026-05-06T09:00', async () => {
+      await TK.store.saveBird(TK.cleanBird({ id: 'z', nr: 1, name: 'Zwei', status: 'pflege', intakeDate: '2026-05-01', meds: [{ id: 'm', name: 'Mittel A', dose: 'Plan A', times: 2, from: '2026-05-01', given: ['2026-05-05:0'] }, { id: 'm2', name: 'Anderes' }], vaccines: [{ id: 'v', against: 'PMV', date: '2026-05-01', nextDate: '2026-05-22', nextKind: 'zweit', batch: 'C1' }] }));
+      await TK.store.addFile('z', { id: 'f', name: 'Labor', type: 'text/plain', size: 3, kind: 'befund', date: '2026-05-02', notes: 'alt' }, new Blob(['abc'], { type: 'text/plain' }));
+    });
+    const q = await tab(p); await go(p, 'taube-z');
+    // ändert oder löscht (null) einen Eintrag im zweiten Tab
+    const other = (key, id, o) => q.evaluate(async ([k, i, x]) => { if (!x && k === 'files') { await TK.store.deleteFile('z', i); return; } const b = await TK.store.fresh('z'); await TK.store.saveBird({ ...b, [k]: x ? b[k].map((e) => (e.id === i ? { ...e, ...x } : e)) : b[k].filter((e) => e.id !== i) }); }, [key, id, o]);
+    const get = (key, id, ...f) => q.evaluate(async ([k, i, l]) => { const e = (await TK.store.get('birds', 'z'))[k].find((x) => x.id === i); return e ? l.map((n) => e[n]) : null; }, [key, id, f]);
+    return { p, q, other, get };
+  };
+
+  await step('Mittel, Impfung, Datei: Zwei Tabs am selben Eintrag, beide Änderungen bleiben, Widersprüche fragen nach', async () => {
+    const { p, other, get } = await pair();
+    for (const [key, id, act, field, there, mine, label, del, brief] of [
+      ['meds', 'm', '[data-act=med-edit][data-med=m]', '#m-notes', { to: '2026-05-20' }, 'to', '#m-to', '#m-del', 'Mittel A, Plan A, 2× täglich, 01.05.2026 bis 20.05.2026, hier'],
+      ['vaccines', 'v', '[data-act=vac-edit]', '#v-notes', { batch: 'C2' }, 'batch', '#v-batch', '#v-del', 'PMV, geimpft am 01.05.2026, Zweitimpfung am 22.05.2026, Charge C2, hier'],
+      ['files', 'f', '[data-act=file-edit]', '#doc-notes', { name: 'Labor 2' }, 'name', '#doc-name', '#doc-del', '„Labor 2“, Laborbefund, 02.05.2026, hier'],
+    ]) {
+      const v = Object.values(there)[0]; const [next, own] = key === 'meds' ? ['2026-05-21', '2026-05-30'] : key === 'files' ? ['Labor 4', 'Labor 9'] : ['C4', 'C9']; const get2 = () => get(key, id, mine, 'notes');
+      // Verschiedene Angaben: beide bleiben
+      await p.click(act); await other(key, id, there); await p.fill(field, 'hier'); await sheet(p, 'Speichern'); await gone(p); assert.deepEqual(await get2(), [v, 'hier'], key);
+      // Dieselbe Angabe: nachfragen, Abbrechen behält beides
+      await p.click(act); await other(key, id, { [mine]: next }); await p.fill(label, own); await sheet(p, 'Speichern'); await p.waitForSelector('dialog:has-text("auch dort geändert")'); await top(p, 'Abbrechen'); await p.waitForSelector('.form-error:has-text("Noch nicht gespeichert")'); assert.equal(await p.inputValue(label), own); assert.deepEqual(await get2(), [next, 'hier'], key);
+      // Abbrechen zeigt danach den neuen Stand
+      await sheet(p, 'Abbrechen'); await gone(p); await p.waitForFunction((t) => document.querySelector('#view').textContent.includes(t), key === 'meds' ? '21.05.2026' : next);
+      // Löschen, was inzwischen anders aussieht
+      await p.click(act); await other(key, id, { [mine]: v }); await p.click(del); await p.waitForSelector(`dialog:has-text("Hier steht jetzt: ${brief}. Trotzdem löschen?")`); await top(p, 'Abbrechen'); await p.waitForSelector('.form-error:has-text("Noch nicht gelöscht")'); assert(await get2(), key); await sheet(p, 'Abbrechen'); await gone(p);
+      await p.click(act); await p.click(del); await gone(p); assert.equal(await get2(), null, key); // unverändert: keine Nachfrage
+    }
+    await p.context().close();
+  });
+
+  await step('Mittel, Impfung, Datei: anderswo Gelöschtes kommt nie ungefragt zurück', async () => {
+    const { p, q, other, get } = await pair();
+    await p.click('[data-act=med-edit][data-med=m]'); await other('meds', 'm', null); await p.fill('#m-notes', 'mehr'); await sheet(p, 'Speichern'); await p.waitForSelector('dialog:has-text("Das Mittel wurde inzwischen gelöscht")'); await top(p, 'Abbrechen'); await p.waitForSelector('.form-error:has-text("Noch nicht gespeichert")'); assert.equal(await get('meds', 'm'), null);
+    await sheet(p, 'Speichern'); await top(p, 'Wieder eintragen'); await gone(p); assert.deepEqual(await get('meds', 'm', 'name', 'dose', 'notes', 'given'), ['Mittel A', 'Plan A', 'mehr', ['2026-05-05:0']]); assert.deepEqual(await get('meds', 'm2', 'name'), ['Anderes']);
+    await p.click('[data-act=vac-edit]'); await other('vaccines', 'v', null); await sheet(p, 'Speichern'); await p.waitForSelector('dialog:has-text("Die Impfung wurde inzwischen gelöscht")'); await top(p, 'Abbrechen'); await p.waitForSelector('.form-error:has-text("Noch nicht")'); await sheet(p, 'Abbrechen'); await gone(p); assert.equal(await get('vaccines', 'v'), null); await p.waitForSelector('[data-act=vac-edit]', { state: 'detached' });
+    // Der Inhalt einer Datei ist mit gelöscht: Das sagt die App, statt „gespeichert“ zu melden
+    await p.click('[data-act=file-edit]'); await other('files', 'f', null); await p.fill('#doc-name', 'Neu'); await sheet(p, 'Speichern'); await p.waitForSelector('.form-error:has-text("Diese Datei gibt es nicht mehr")'); await sheet(p, 'Abbrechen'); await gone(p); await p.waitForSelector('[data-act=file-edit]', { state: 'detached' });
+    // Umbenannte Taube: wie im Tagebuch erst nachfragen
+    await p.click('[data-act=med-add]'); await p.fill('#m-name', 'Neues'); await q.evaluate(async () => { await TK.store.saveBird({ ...await TK.store.fresh('z'), name: 'Drei' }); }); await sheet(p, 'Speichern'); await p.waitForSelector('dialog:has-text("Aus Zwei #001 (In Pflege) ist geworden: Drei #001")'); await top(p, 'Fortfahren'); await gone(p); assert.equal(await q.evaluate(async () => (await TK.store.get('birds', 'z')).meds.length), 3);
+    await p.context().close();
+  });
+
+  await step('Was zusammengehört, wird nie gemischt: Mittel und Dosierung, Impftermin und Art, Beginn und Ende', async () => {
+    const { p, other, get } = await pair(); const med = () => get('meds', 'm', 'name', 'dose', 'times', 'given');
+    // Hier anderes Mittel, dort andere Dosierung: Die Mischung hätte niemand eingetragen
+    await p.click('[data-act=med-edit][data-med=m]'); await other('meds', 'm', { dose: 'Plan B', times: 3, given: ['2026-05-05:0', '2026-05-06:0'] }); await p.fill('#m-name', 'Mittel C'); await sheet(p, 'Speichern'); await p.waitForSelector('dialog:has-text("Mittel und Dosierung (dort jetzt: Mittel A, Plan B, 3× täglich)")'); await top(p, 'Abbrechen'); await p.waitForSelector('.form-error:has-text("Noch nicht")'); assert.deepEqual(await med(), ['Mittel A', 'Plan B', 3, ['2026-05-05:0', '2026-05-06:0']]);
+    await sheet(p, 'Speichern'); await top(p, 'Meine Eingaben speichern'); await gone(p); assert.deepEqual(await med(), ['Mittel C', 'Plan A', 2, ['2026-05-05:0', '2026-05-06:0']]); // abgehakte Gaben bleiben
+    // Nur anderswo abgehakt: keine Nachfrage
+    await p.click('[data-act=med-edit][data-med=m]'); await other('meds', 'm', { given: ['2026-05-06:2'] }); await p.fill('#m-dose', 'Plan D'); await sheet(p, 'Speichern'); await gone(p); assert.deepEqual(await med(), ['Mittel C', 'Plan D', 2, ['2026-05-06:2']]);
+    // Zusammen läge das Ende vor dem Beginn
+    await p.click('[data-act=med-edit][data-med=m]'); await other('meds', 'm', { from: '2026-05-10' }); await p.fill('#m-to', '2026-05-08'); await sheet(p, 'Speichern'); await p.waitForSelector('.form-error:has-text("Das Enddatum liegt vor dem Beginn")'); assert.deepEqual(await get('meds', 'm', 'from', 'to'), ['2026-05-10', '']); await sheet(p, 'Abbrechen'); await gone(p);
+    // Impfung: Termin dort gelöscht, hier verschoben. Die Art bleibt, was hier zu sehen war
+    const vac = () => get('vaccines', 'v', 'date', 'nextDate', 'nextKind');
+    await p.click('[data-act=vac-edit]'); await other('vaccines', 'v', { nextDate: '', nextKind: '' }); await p.fill('#v-next', '2026-05-29'); await sheet(p, 'Speichern'); await p.waitForSelector('dialog:has-text("auch dort geändert: Nächster Termin.")'); await top(p, 'Meine Eingaben speichern'); await gone(p); assert.deepEqual(await vac(), ['2026-05-01', '2026-05-29', 'zweit']);
+    await p.click('[data-act=vac-edit]'); await other('vaccines', 'v', { nextDate: '2026-05-03' }); await p.fill('#v-date', '2026-05-05'); await sheet(p, 'Speichern'); await p.waitForSelector('.form-error:has-text("liegt vor dem Impfdatum")'); assert.deepEqual(await vac(), ['2026-05-01', '2026-05-03', 'zweit']); await p.context().close();
+  });
+
+  await step('Formular „Taube bearbeiten“: geänderte Mittel überschreiben nicht, was ein anderer Tab geändert hat', async () => {
+    const { p, other, get } = await pair(); const save = () => p.click('.savebar .btn'); const med = () => get('meds', 'm', 'name', 'dose', 'notes');
+    const edit = async (sel, text) => { await go(p, 'bearbeiten-z'); await p.click('[data-act=form-med][data-med=m]'); if (sel) await p.fill(sel, text); else await p.click('#m-del'); if (sel) await sheet(p, 'Speichern'); await gone(p); };
+    await edit('#m-notes', 'hier'); await other('meds', 'm', { dose: 'Plan B' }); await save(); await p.waitForSelector('.portrait'); assert.deepEqual(await med(), ['Mittel A', 'Plan B', 'hier']);
+    await edit('#m-dose', 'Plan C'); await other('meds', 'm', { dose: 'Plan D' }); await save(); await p.waitForSelector('dialog:has-text("„Mittel A“: Mittel und Dosierung (dort jetzt: Mittel A, Plan D, 2× täglich)")'); await sheet(p, 'Abbrechen'); await gone(p); assert.deepEqual(await med(), ['Mittel A', 'Plan D', 'hier']);
+    await save(); await sheet(p, 'Meine Eingaben speichern'); await p.waitForSelector('.portrait'); assert.deepEqual(await med(), ['Mittel A', 'Plan C', 'hier']);
+    // Hier gelöscht, dort geändert, und umgekehrt
+    await edit(); await other('meds', 'm', { dose: 'Plan E' }); await save(); await p.waitForSelector('dialog:has-text("Plan E, 2× täglich")'); await sheet(p, 'Abbrechen'); await gone(p); assert.equal((await med())[1], 'Plan E'); await p.evaluate(() => { TK.dirty = false; });
+    await go(p, 'taube-z'); await edit('#m-dose', 'Plan F'); await other('meds', 'm', null); await save(); await p.waitForSelector('dialog:has-text("„Mittel A“ (dort gelöscht)")'); await sheet(p, 'Abbrechen'); await gone(p); assert.equal(await med(), null);
+    await save(); await sheet(p, 'Meine Eingaben speichern'); await p.waitForSelector('.portrait'); assert.deepEqual(await med(), ['Mittel A', 'Plan F', 'hier']); assert.deepEqual(await get('meds', 'm', 'given'), [['2026-05-05:0']]);
+    // Neu angelegt, geändert und wieder gelöscht, alles vor dem Speichern
+    await go(p, 'bearbeiten-z'); await p.click('#med-new'); await p.fill('#m-name', 'Kurz'); await sheet(p, 'Speichern'); await gone(p); await p.locator('[data-act=form-med]').last().click(); await p.fill('#m-dose', 'x'); await sheet(p, 'Speichern'); await gone(p); await p.locator('[data-act=form-med]').last().click(); await p.click('#m-del'); await gone(p); await save(); await p.waitForSelector('.portrait'); assert.equal(await p.evaluate(() => TK.store.bird('z').meds.length), 2); await p.context().close();
+  });
   } else if (PART === 'schutz') {
   // Zwei Tabs desselben Geräts
   const twoTabs = async (opts) => {

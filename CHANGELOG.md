@@ -6,6 +6,15 @@ Versionen folgen dem Schema `HAUPT.NEBEN.FEHLER`:
 - **NEBEN** (0.9.0 → 0.10.0): neue oder geänderte Funktionen
 - **HAUPT** (→ 1.0.0): erste Fassung, die im Pflegealltag auf echten Handys erprobt ist; danach nur bei großen Umbrüchen
 
+## 0.14.3 (30.12.2026)
+
+Behebt den Datenverlust bei zwei offenen Tabs auch für Mittel, Impfungen und Dateien, jeweils mit Test. Er betraf alle früheren Versionen.
+
+- **Mittel, Impfungen, Dateien:** Wird derselbe Eintrag an zwei Stellen bearbeitet, bleiben beide Änderungen erhalten. Bisher konnte eine ergänzte Notiz eine korrigierte Dosierung wieder überschreiben. Betreffen beide dieselbe Angabe, fragt die App nach. Das gilt auch für Mittel im Formular „Taube bearbeiten“.
+- **Nichts wird gemischt:** Mittel, Dosierung und Gaben pro Tag gelten immer zusammen, ebenso Termin und Art der nächsten Impfung.
+- **Gelöschtes bleibt gelöscht:** Ein anderswo gelöschter Eintrag kommt nur zurück, wenn du zustimmst. Bei einer gelöschten Datei meldet die App das, statt „gespeichert“ anzuzeigen.
+- Wurde die Taube inzwischen umbenannt, entlassen oder neu nummeriert, fragt die App jetzt auch bei Mitteln, Impfungen und Dateien nach.
+
 ## 0.14.2 (30.12.2026)
 
 Behebt drei Befunde einer weiteren Prüfung, jeder mit Test. Der erste betraf auch alle früheren Versionen mit Tagebuch.
