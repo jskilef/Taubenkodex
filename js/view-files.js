@@ -112,9 +112,18 @@
   };
 
   // --- Metadaten bearbeiten oder Datei löschen ---
-  const editSheet = (bird, f) => {
+  const FILE = {
+    key: 'files', what: 'Die Datei', pron: 'sie', label: { name: 'Bezeichnung', kind: 'Art', date: 'Datum', notes: 'Notizen' },
+    brief: (f) => [`„${f.name}“`, TK.DOC_KINDS[f.kind], TK.fmt(f.date), f.notes].filter(Boolean).join(', '),
+    drop: (birdId, id) => TK.store.deleteFile(birdId, id), lost: 'Diese Datei gibt es nicht mehr.', // der Inhalt ist mit gelöscht
+  };
+  const editSheet = async (bird, f) => {
     let remove = false;
-    return TK.sheet({
+    let first = null; // Eingaben beim Öffnen
+    const before = TK.screen();
+    const read = (fd) => ({ id: f.id, name: TK.cleanFileName(fd.get('name')), kind: fd.get('kind'), date: fd.get('date'), notes: fd.get('notes').trim() });
+    const save = (now, msg) => TK.saveEntry(FILE, { bird, old: f, first, now, done: () => { TK.toast(msg); TK.render(); } });
+    const done = await TK.sheet({
       title: 'Datei bearbeiten', submit: 'Speichern',
       body: h`<p class="hint">${TK.FILE_TYPES[f.type]?.label || 'Datei'} · ${TK.bytes(f.size)}</p>
         <label class="field">Bezeichnung<input id="doc-name" name="name" value="${f.name}" maxlength="160" autocomplete="off"></label>
@@ -122,27 +131,17 @@
         <label class="field">Datum<input type="date" id="doc-date" name="date" value="${f.date}" max="${TK.today()}"></label>
         <label class="field">Notizen (optional)<textarea id="doc-notes" name="notes" rows="2" maxlength="1000">${f.notes}</textarea></label>
         <button type="button" class="btn quiet danger-text" id="doc-del">${icon('trash')}Datei löschen</button>`,
-      onOpen: (d) => $('#doc-del', d)?.addEventListener('click', () => { remove = true; $('form', d).requestSubmit(); }),
+      onOpen: (d) => { first = read(new FormData($('form', d))); $('#doc-del', d).addEventListener('click', () => { remove = true; $('form', d).requestSubmit(); }); },
       onSubmit: async (fd) => {
-        if (remove) {
-          remove = false;
-          await TK.store.deleteFile(bird.id, f.id);
-          TK.toast('Datei gelöscht');
-          TK.render();
-          return;
-        }
-        const name = TK.cleanFileName(fd.get('name'));
-        if (!name) return 'Bitte eine Bezeichnung angeben.';
-        const d = fd.get('date');
-        if (!TK.isDate(d)) return 'Bitte ein gültiges Datum angeben.';
-        if (d > TK.today()) return 'Das Datum liegt in der Zukunft.';
-        const fresh = await TK.store.fresh(bird.id);
-        const files = (fresh.files || []).map((x) => (x.id === f.id ? { ...x, name, kind: fd.get('kind'), date: d, notes: fd.get('notes') } : x));
-        await TK.store.saveBird({ ...fresh, files });
-        TK.toast('Datei gespeichert');
-        TK.render();
+        if (remove) { remove = false; return save(null, 'Datei gelöscht'); }
+        const n = read(fd);
+        if (!n.name) return 'Bitte eine Bezeichnung angeben.';
+        if (!TK.isDate(n.date)) return 'Bitte ein gültiges Datum angeben.';
+        if (n.date > TK.today()) return 'Das Datum liegt in der Zukunft.';
+        return save(n, 'Datei gespeichert');
       },
     });
+    if (!done) await TK.catchUp(before);
   };
 
   // --- Datei ansehen / herunterladen ---

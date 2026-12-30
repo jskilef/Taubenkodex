@@ -101,6 +101,14 @@
   };
 
   // --- Bottom-Sheet zum Eintragen und Bearbeiten ---
+  const VACCINE = {
+    key: 'vaccines', what: 'Die Impfung', pron: 'sie',
+    label: { against: 'Impfung gegen', date: 'Impfdatum', termin: 'Nächster Termin', product: 'Impfstoff', batch: 'Charge', vet: 'Tierarztpraxis', notes: 'Notizen' },
+    pack: ({ nextDate, nextKind, ...v }) => ({ ...v, termin: [nextDate, nextKind] }), // Termin und Art gelten nur zusammen
+    unpack: ({ termin: [nextDate, nextKind], ...v }) => ({ ...v, nextDate, nextKind }),
+    check: (v) => v.nextDate && v.nextDate < v.date && 'Der nächste Termin liegt vor dem Impfdatum.',
+    brief: (v) => [v.against, `geimpft am ${TK.fmt(v.date)}`, v.nextDate && `${TK.VACCINE_NEXT[v.nextKind]} am ${TK.fmt(v.nextDate)}`, v.product, v.batch && `Charge ${v.batch}`, v.vet, v.notes].filter(Boolean).join(', '),
+  };
   const vaccineSheet = async (bird, old, preset) => {
     const v = old || {
       against: preset?.against || '',
@@ -117,14 +125,12 @@
     let remove = false;
     const title = old ? 'Impfung bearbeiten' : preset?.title || 'Impfung eintragen';
 
-    const save = async (update, msg) => {
-      const b = await TK.store.fresh(bird.id);
-      await TK.store.saveBird({ ...b, vaccines: update(b.vaccines || []) });
-      TK.toast(msg);
-      TK.refresh();
-    };
+    let first = null; // Eingaben beim Öffnen
+    const before = TK.screen();
+    const read = (fd) => TK.cleanVaccine({ ...Object.fromEntries(fd), id: old?.id });
+    const save = (n, msg) => TK.saveEntry(VACCINE, { bird, old, first, now: n, done: () => { TK.toast(msg); TK.refresh(); } });
 
-    await TK.sheet({
+    const done = await TK.sheet({
       title, submit: 'Speichern',
       body: h`<fieldset><legend>Schnellauswahl</legend><div class="chips">${TK.VACCINES.map((x) => h`<button type="button" class="chip ${v.against === x && 'on'}" data-vac-pick="${x}">${x}</button>`)}</div></fieldset>
         <label class="field">Impfung gegen<input id="v-against" name="against" value="${v.against}" maxlength="120" autocomplete="off" placeholder="z. B. PMV oder eigener Eintrag"></label>
@@ -145,6 +151,7 @@
         <label class="field">Notizen (optional)<textarea id="v-notes" name="notes" rows="2" maxlength="1000">${v.notes}</textarea></label>
         ${old && h`<button type="button" class="btn quiet danger-text" id="v-del">${icon('trash')}Eintrag löschen</button>`}`,
       onOpen: (d) => {
+        first = read(new FormData($('form', d)));
         const against = $('#v-against', d);
         const syncPick = () => TK.$$('[data-vac-pick]', d).forEach((x) => x.classList.toggle('on', x.dataset.vacPick === against.value.trim()));
         against.addEventListener('input', syncPick);
@@ -163,7 +170,7 @@
         $('#v-del', d)?.addEventListener('click', () => { remove = true; $('form', d).requestSubmit(); });
       },
       onSubmit: async (fd) => {
-        if (remove) { remove = false; await save((l) => l.filter((x) => x.id !== old.id), 'Impfung gelöscht'); return; }
+        if (remove) { remove = false; return save(null, 'Impfung gelöscht'); }
         const against = fd.get('against').trim();
         if (!against) return 'Bitte angeben, wogegen geimpft wurde.';
         const d = fd.get('date');
@@ -172,11 +179,12 @@
         const nextDate = fd.get('nextDate');
         if (nextDate && !TK.isDate(nextDate)) return 'Bitte ein gültiges Datum für den nächsten Termin angeben.';
         if (nextDate && nextDate < d) return 'Der nächste Termin liegt vor dem Impfdatum.';
-        const n = TK.cleanVaccine({ ...Object.fromEntries(fd), id: old?.id });
+        const n = read(fd);
         if (!n) return 'Bitte gültige Angaben machen.';
-        await save((l) => (l.some((x) => x.id === n.id) ? l.map((x) => (x.id === n.id ? n : x)) : [...l, n]), old ? 'Impfung gespeichert' : 'Impfung eingetragen');
+        return save(n, old ? 'Impfung gespeichert' : 'Impfung eingetragen');
       },
     });
+    if (!done) await TK.catchUp(before);
   };
 
   Object.assign(TK.actions, {
