@@ -1825,7 +1825,7 @@ if (PART) (async () => {
   });
 
   await step('Startseite: Karten zeigen den neuen Stand, wenn sich während der Eingabe etwas geändert hat', async () => {
-    const p = await at('2026-05-06T09:00'); await flock(p, [[2, 'Anna'], [3, 'Bert']]); const q = await tab(p); const change = (o) => q.evaluate(async (x) => { const b = await TK.store.fresh('b2'); await TK.store.saveBird({ ...b, ...x }); }, o); const card = async () => flat(await p.innerText('#results .card[href="#taube-b2"]'));
+    const p = await at('2026-05-06T09:00'); await flock(p, [[2, 'Anna'], [3, 'Bert']]); const q = await tab(p); const change = (o) => q.evaluate(async (x) => { const b = await TK.store.fresh('b2'); await TK.store.saveBird({ ...b, ...x }); }, o); const card = async () => flat(await p.textContent('#results .card[href="#taube-b2"]')); // innerText wäre bei content-visibility kurz leer
     const start = async () => { await p.click('[data-act=diary-quick]'); await p.click('[data-pick=b2]'); await p.fill('#d-note', 'x'); };
     await start(); await change({ name: 'Else', nr: 99 }); await sheet(p, 'Speichern'); await top(p, 'Fortfahren'); await gone(p); await p.waitForSelector('#results .card:has-text("Else")'); assert.match(await card(), /#099.*Else/);
     await start(); await change({ name: 'Frida', nr: 98 }); await sheet(p, 'Speichern'); await top(p, 'Abbrechen'); await p.waitForSelector('.form-error:has-text("Noch nicht")'); await sheet(p, 'Abbrechen'); await gone(p); await p.waitForSelector('#results .card:has-text("Frida")'); assert.match(await card(), /#098.*Frida/);
