@@ -1715,6 +1715,25 @@ if (PART) (async () => {
     const p = await at('2026-05-06T09:00'); await p.click('[data-act=task-add]'); await p.fill('#t-title', 'Käfig putzen'); await sheet(p, 'Speichern'); await gone(p); await p.waitForSelector('#dash:has-text("Käfig putzen")'); await p.evaluate(async () => { await TK.store.deleteTask(TK.state.tasks[0].id); await TK.store.saveBird(TK.cleanBird({ id: 'x', nr: 1, name: 'X', intakeDate: '2026-05-01' })); await TK.store.saveSettings({ dash: TK.cleanDash({ hidden: ['heute'] }) }); TK.render(); });
     const links = () => p.locator('a[href="#aufgaben"]').count(); assert.equal(await links(), 0); await p.click('#dash-extra [data-act=task-add]'); await p.fill('#t-title', 'Weit weg'); await p.fill('#t-date', '2032-05-22'); await sheet(p, 'Speichern'); await gone(p); await p.waitForSelector('a[href="#aufgaben"]'); assert.equal(await links(), 1); await p.context().close();
   });
+
+  await step('Gestern vergessene Gaben: Hinweis und Steckbrief führen direkt zum richtigen Tag, danach gilt wieder heute', async () => {
+    const p = await at('2026-05-06T09:00', async () => {
+      const med = (o) => ({ id: 'm', name: 'Tropfen', times: 2, from: '2026-05-01', ...o });
+      for (const b of [{ id: 'v', nr: 1, name: 'Vera', meds: [med({ given: ['2026-05-04:0', '2026-05-04:2', '2026-05-05:0'] })] }, { id: 'e', nr: 2, name: 'Ende', meds: [med({ id: 'n', name: 'Salbe', times: 1, to: '2026-05-05' })] }, { id: 'o', nr: 3, name: 'Neu', meds: [med({ id: 'k', from: '2026-05-06' })] }]) await TK.store.saveBird(TK.cleanBird({ status: 'pflege', intakeDate: '2026-05-01', ...b }));
+    });
+    const given = (id) => p.evaluate(async (x) => (await TK.store.get('birds', x)).meds[0].given.slice().sort().join(), id); const label = () => p.textContent('.med-day-label'); const link = (n) => p.locator('[data-dash=achtung] .dash-item', { hasText: n }).locator('.alert-do');
+    assert.equal(await p.locator('.alert-do').count(), 2); await link('Vera').click(); await p.waitForSelector('.med-day-label:has-text("Gestern")'); assert.match(await label(), /05\.05\.2026/); assert.equal(await p.locator('.med-group').count(), 2);
+    await p.click('.dose[data-bird=v][data-slot="2"]'); await p.waitForSelector('.dose[data-bird=v][data-slot="2"][aria-pressed=true]'); assert.equal(await p.locator('dialog').count(), 0); assert.equal(await given('v'), '2026-05-04:0,2026-05-04:2,2026-05-05:0,2026-05-05:2');
+    // Neu laden und Zurück vom Steckbrief behalten den Tag, „Medikamente heute“ zeigt immer heute
+    await p.reload(); await p.waitForSelector('.med-day-label'); assert.match(await label(), /Gestern/); await p.locator('.med-bird-link', { hasText: 'Vera' }).click(); await p.waitForSelector('.portrait'); await p.goBack(); await p.waitForSelector('.med-day-label'); assert.match(await label(), /Gestern/);
+    await p.click('.topbar a'); await p.waitForSelector('#dash'); assert.equal(await p.locator('.alert-do').count(), 1); await p.click('.todo-bar'); await p.waitForSelector('.med-day-label'); assert.match(await label(), /Heute\s*06\.05\.2026/);
+    // Schon beendete Behandlung über den Steckbrief, heute bleibt unberührt. Ohne Behandlung am Vortag gibt es den Link nicht
+    await go(p, 'taube-e'); await p.click('.med-past'); await p.waitForSelector('.med-day-label:has-text("Gestern")'); await p.click('.dose[data-bird=e]'); await p.waitForSelector('.dose[data-bird=e][aria-pressed=true]'); assert.equal(await given('e'), '2026-05-05:0');
+    await p.click('[data-act=med-day][data-dir="1"]'); assert.match(await label(), /Heute/); assert.equal(await p.evaluate(() => location.hash), '#medikamente'); await go(p, 'taube-o'); await p.waitForSelector('.dose'); assert.equal(await p.locator('.med-past').count(), 0);
+    // Künftiges oder Ungültiges in der Adresse zeigt heute
+    for (const x of ['2026-05-07', '2026-05-06', '2026-02-31']) { await go(p, `medikamente-${x}`); await p.waitForSelector('.med-day-label'); assert.match(await label(), /Heute\s*06\.05\.2026/); }
+    await go(p, 'pflege'); assert.equal(await p.locator('.alert-do').count(), 0); await p.context().close();
+  });
   } else if (PART === 'schutz') {
   // Zwei Tabs desselben Geräts
   const twoTabs = async (opts) => {

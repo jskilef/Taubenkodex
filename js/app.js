@@ -13,6 +13,7 @@
     const r = location.hash.slice(1);
     let m;
     if ((m = /^(taube|bearbeiten)-([\w-]+)$/.exec(r))) return [m[1], m[2]];
+    if ((m = /^medikamente-(\d{4}-\d{2}-\d{2})$/.exec(r))) return ['medikamente', m[1]]; // früherer Tag
     if ((m = /^beitritt-([\w-]+)$/.exec(r))) return ['beitritt', m[1]];
     if ((m = /^gast-([\w-]+)\.([\w-]+)$/.exec(r))) return ['gast', m[1], m[2]];
     return [NAV[r] ? r : 'pflege']; // Startseite
@@ -43,7 +44,7 @@
     if (name === 'gast') return TK.views.gast(el, a, b);
     if (name === 'beitritt') return TK.views.beitritt(el, a);
     if (name === 'taube') return TK.views.taube(el, a);
-    return TK.views[name](el, null, live);
+    return TK.views[name](el, a || null, live);
   };
 
   // Nach einer kleinen Änderung: Auf der Startseite erneuert sich nur, was sich geändert hat, sonst die Ansicht. Fokus und Stelle auf
@@ -93,6 +94,9 @@
     if (`#${r}` === location.hash) { arrive(); return; }
     if (replace) location.replace(`#${r}`); else location.hash = r;
   };
+
+  // Gleiche Ansicht, andere Adresse: sofort zeichnen, kein neuer Schritt im Verlauf
+  TK.swap = (r) => { history.replaceState(null, '', `#${r}`); route = location.hash; return TK.render(); };
 
   let asking = false;
   addEventListener('hashchange', async () => {

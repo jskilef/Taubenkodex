@@ -143,7 +143,7 @@
   const late = (n) => `seit ${TK.sinceDays(n)}`;
   TK.attentionAlerts = (birds, tasks, dash, day = TK.today(), now = TK.now()) => {
     const out = [];
-    const add = (prio, bird, key, icon, title, text) => out.push({ prio, bird, key: `${key}`, icon, title, text });
+    const add = (prio, bird, key, icon, title, text, day) => out.push({ prio, bird, key: `${key}`, icon, title, text, ...(day && { day }) }); // day: Gaben dieses Tages lassen sich nachtragen
     const watched = (b) => b.status === 'pflege' || dash.pets;
     const list = here(birds);
 
@@ -154,7 +154,7 @@
       if (done === total) continue;
       const open = meds.map((m) => [m.name, TK.medSlots(m, yesterday).filter((x) => !x.on).map((x) => x.label)]).filter(([, l]) => l.length);
       add(1, bird, `gabe:${bird.id}:${yesterday}:${done}`, 'pill', `Gestern ${total - done === 1 ? 'eine Gabe' : `${total - done} Gaben`} nicht abgehakt`,
-        open.map(([name, l]) => (l[0] === 'Gegeben' ? name : `${name} (${l.join(', ')})`)).join(' · '));
+        open.map(([name, l]) => (l[0] === 'Gegeben' ? name : `${name} (${l.join(', ')})`)).join(' · '), yesterday);
     }
     for (const b of list) {
       const trend = dash.weight && watched(b) && TK.weightTrend(b, dash, day);
