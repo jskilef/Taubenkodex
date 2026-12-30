@@ -74,20 +74,31 @@
   const when = (at) => `${day(at) === TK.today() ? 'heute, ' : ''}${TK.fmt(day(at))}, ${at.slice(11, 16)} Uhr`;
   // quick: von der Startseite aus nur das Gewicht, alles andere zum Ausklappen
   // named: Taube im Titel nennen, weil sie im Hintergrund nicht zu sehen ist
+  const who = (b) => `${TK.birdFull(b)} (${TK.STATUS[b.status].label})`;
   const entrySheet = async (bird, old, quick = false, named = false) => {
     const e = old || { at: now(), weight: null, feeding: '', food: '', droppings: [], condition: '', note: '' };
     const last = bird.diary.filter((x) => x.weight != null && x !== old).at(-1);
     const foods = [...new Set(S.birds.flatMap((b) => b.diary.map((x) => x.food)).filter(Boolean))].slice(-30);
     let remove = false;
     let chosen = !!old; // Zeitpunkt selbst gewählt? Dann gilt er, auch über Mitternacht
+    let seen = bird; // Stand der Taube, den man vor sich hat
+    let outdated = false; // nicht gespeichert, weil sich anderswo etwas geändert hat: Die Ansicht dahinter stimmt dann nicht mehr
+    // Rückgabe: Fehlermeldung oder nichts
     const save = async (list, text) => {
+      outdated = true;
       // Frisch lesen: Während das Fenster offen war, kann sich die Taube geändert haben
-      const b = await TK.store.fresh(bird.id);
+      let b = await TK.store.fresh(bird.id);
+      while (who(b) !== who(seen)) {
+        if (!await TK.confirm('Die Taube wurde inzwischen geändert', `Aus ${who(seen)} ist geworden: ${who(b)}. Soll das trotzdem für diese Taube gelten?`, 'Fortfahren', false)) return 'Noch nicht gespeichert.';
+        seen = b;
+        b = await TK.store.fresh(bird.id);
+      }
       await TK.store.saveBird({ ...b, diary: list(b.diary) });
-      TK.toast(text); TK.refresh();
+      outdated = false;
+      TK.toast(text(b)); TK.refresh();
     };
     await TK.sheet({
-      title: quick ? `${TK.birdName(bird)} wiegen` : old ? 'Eintrag bearbeiten' : named ? `${TK.birdName(bird)}: neuer Eintrag` : 'Tagebuch: neuer Eintrag', submit: 'Speichern',
+      title: quick ? `${TK.birdFull(bird)} wiegen` : old ? 'Eintrag bearbeiten' : named ? `${TK.birdFull(bird)}: neuer Eintrag` : 'Tagebuch: neuer Eintrag', submit: 'Speichern',
       body: h`<label class="field">Gewicht in Gramm<input id="d-weight" name="weight" inputmode="decimal" autocomplete="off" maxlength="10" value="${e.weight == null ? '' : TK.num(e.weight, 1).replace(/\./g, '')}" placeholder="${last ? `zuletzt ${TK.num(last.weight, 1)}` : 'z. B. 285'}"></label>
         ${quick && h`<p class="hint">${last ? `Zuletzt ${grams(last.weight)} am ${TK.fmt(day(last.at))}` : 'Noch kein Gewicht eingetragen'}. Gespeichert wird für <b id="d-when">${when(e.at)}</b>.</p>`}
         ${quick ? raw('<details><summary>Weitere Angaben</summary><div class="more">') : ''}
@@ -104,7 +115,7 @@
         $('#d-del', d)?.addEventListener('click', () => { remove = true; $('form', d).requestSubmit(); });
       },
       onSubmit: async (fd) => {
-        if (remove) { remove = false; await save((l) => l.filter((x) => x.id !== old.id), 'Eintrag gelöscht'); return; }
+        if (remove) { remove = false; return save((l) => l.filter((x) => x.id !== old.id), () => 'Eintrag gelöscht'); }
         const w = fd.get('weight').trim().replace(/\s*g$/i, '').replace(',', '.');
         if (w && !(/^\d{1,4}(\.\d+)?$/.test(w) && Math.round(Number(w) * 10) / 10 > 0 && Number(w) <= TK.MAX_WEIGHT)) return 'Bitte das Gewicht in Gramm angeben, zum Beispiel 285 oder 32,5.';
         if (quick && !w) return 'Bitte das Gewicht eintragen.';
@@ -119,9 +130,10 @@
           if (!pick) return 'Noch nicht gespeichert. Bitte den Tag wählen.';
           if (pick === 'new') n.at = at;
         }
-        await save((l) => [...l.filter((x) => x.id !== n.id), n], old ? 'Eintrag gespeichert' : named ? `Ins Tagebuch von ${TK.birdName(bird)} eingetragen` : 'Ins Tagebuch eingetragen');
+        return save((l) => [...l.filter((x) => x.id !== n.id), n], (b) => (old ? 'Eintrag gespeichert' : named || quick ? `Ins Tagebuch von ${TK.birdFull(b)} eingetragen` : 'Ins Tagebuch eingetragen'));
       },
     });
+    if (outdated) await TK.refresh();
   };
   // --- Wiege-Erinnerung je Taube ---
   const PLANS = [[0, 'Aus'], [1, 'Täglich'], [2, 'Alle 2 Tage'], [3, 'Alle 3 Tage'], [7, 'Wöchentlich']];
@@ -154,31 +166,42 @@
     const d = day(e.at);
     return d === TK.today() ? h`${icon('check')}Heute um ${e.at.slice(11)} Uhr` : `Zuletzt ${d === TK.daysAgo(1) ? 'gestern' : `am ${TK.fmt(d)}`}`;
   };
-  const birdText = (b) => `${TK.birdName(b)} ${TK.nr(b.nr)}`.toLowerCase();
+  // Suche nach Name, Nummer oder beidem: „pia“, „5“, „#005“, „pia #5“. 0: passt nicht, 1: passt, 2: eindeutig genug für die Eingabetaste.
+  // Eine Nummer zählt dafür nur, wenn sie genau stimmt: Mit „#5“ ist nie die 512 gemeint.
+  const matches = (b, text) => {
+    const q = text.trim().toLowerCase().replace(/\s*#$/, '');
+    const name = (b.name || 'Taube').toLowerCase();
+    const [, before, digits] = /^(.*?)\s*#\s*(\d+)$/.exec(q) || [];
+    const n = digits || (/^\d+$/.test(q) ? q : '');
+    if (!n) return name.includes(q) ? 2 : 0;
+    const exact = b.nr > 0 && b.nr === Number(n);
+    const part = exact || String(b.nr).includes(n) || TK.nr(b.nr).includes(n);
+    if (digits) return !name.includes(before) || !part ? 0 : exact ? 2 : 1;
+    return exact || name.includes(q) ? 2 : part ? 1 : 0;
+  };
   const pickBird = async () => {
     const birds = present();
     if (birds.length < 2) return birds[0]?.id;
     let id = '';
-    const left = (d) => TK.$$('[data-pick]:not([hidden])', d);
     await TK.sheet({
       title: 'Eintrag für welche Taube?',
       body: h`${birds.length > 8 && h`<label class="field">Suchen<input type="search" id="d-find" autocomplete="off" placeholder="Name oder Nummer"></label>`}
-        <div class="choices birds">${birds.map((b) => h`<button type="button" class="btn" data-pick="${b.id}" data-text="${birdText(b)}"><span class="med-thumb">${TK.portrait(b)}</span><span><b>${TK.birdName(b)}</b> <small>${TK.nr(b.nr)}</small><small class="last">${lastEntry(b)}</small></span></button>`)}</div>
+        <div class="choices birds">${birds.map((b) => h`<button type="button" class="btn" data-pick="${b.id}"><span class="med-thumb">${TK.portrait(b)}</span><span><b>${TK.birdName(b)}</b> <small>${TK.nr(b.nr)}</small><small class="last">${lastEntry(b)}</small></span></button>`)}</div>
         <p class="hint" id="d-none" role="status"></p>`,
       onOpen: (d) => {
         d.addEventListener('click', (e) => { const b = e.target.closest('[data-pick]'); if (b) { id = b.dataset.pick; d.close(); } });
         $('#d-find', d)?.addEventListener('input', (e) => {
-          const q = e.target.value.trim().toLowerCase();
-          TK.$$('[data-pick]', d).forEach((b) => { b.hidden = !b.dataset.text.includes(q); });
-          $('#d-none', d).textContent = left(d).length ? '' : 'Keine Taube passt zur Suche.';
+          const fit = new Set(birds.filter((b) => matches(b, e.target.value)).map((b) => b.id));
+          TK.$$('[data-pick]', d).forEach((b) => { b.hidden = !fit.has(b.dataset.pick); });
+          $('#d-none', d).textContent = fit.size ? '' : 'Keine Taube passt zur Suche.';
           $('.form-error', d).textContent = '';
         });
       },
-      // Eingabetaste in der Suche: Ist nur noch eine Taube übrig, ist sie gemeint
+      // Eingabetaste in der Suche: gilt nur, wenn genau eine Taube gemeint sein kann
       onSubmit: (_, d) => {
-        const l = left(d);
+        const l = birds.filter((b) => matches(b, $('#d-find', d)?.value || '') === 2);
         if (l.length !== 1) return 'Bitte eine Taube antippen.';
-        id = l[0].dataset.pick;
+        id = l[0].id;
         return null;
       },
     });

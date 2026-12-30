@@ -6,6 +6,15 @@ Versionen folgen dem Schema `HAUPT.NEBEN.FEHLER`:
 - **NEBEN** (0.9.0 → 0.10.0): neue oder geänderte Funktionen
 - **HAUPT** (→ 1.0.0): erste Fassung, die im Pflegealltag auf echten Handys erprobt ist; danach nur bei großen Umbrüchen
 
+## 0.14.1 (30.12.2026)
+
+Behebt vier Befunde einer Prüfung des Schnelleintrags, jeder mit Test.
+
+- **Richtige Taube:** Die Suche nach „#5“ und die Eingabetaste wählen nur noch die Taube mit genau dieser Nummer. Formular und Bestätigung zeigen Name und Nummer, auch beim Wiegen von der Startseite.
+- **Geändert während der Eingabe:** Wurde die Taube inzwischen in einem anderen Tab umbenannt, entlassen oder bekam sie eine andere Nummer, fragt die App vor dem Speichern nach. Das gilt für alle Tagebucheinträge.
+- **Gelöscht während der Eingabe:** Nach dem Abbrechen verschwindet die gelöschte Taube auch von der Startseite.
+- Lange Namen brechen in Fenstern und Meldungen um, statt abgeschnitten zu werden.
+
 ## 0.14.0 (30.12.2026)
 
 - **Schnelleintrag fürs Tagebuch:** Auf der Startseite steht jetzt ganz oben „Tagebucheintrag“. Taube antippen, eintragen, fertig, ohne erst den Steckbrief zu öffnen. Bei jeder Taube steht, wann zuletzt etwas eingetragen wurde. Ab neun Tauben gibt es eine Suche, bei nur einer öffnet sich gleich der Eintrag.

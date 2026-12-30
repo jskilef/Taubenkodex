@@ -1741,21 +1741,60 @@ if (PART) (async () => {
     const quick = async () => { await p.click('[data-act=diary-quick]'); await p.waitForSelector('dialog'); }; const pick = (n) => p.locator('dialog [data-pick]', { hasText: n }); const diary = (id) => p.evaluate(async (x) => (await TK.store.get('birds', x)).diary.map((e) => `${e.at} ${e.weight ?? ''} ${e.feeding} ${e.note}`), id);
     // Nur eine Taube da: gleich zum Eintrag. Entlassene stehen nicht zur Wahl
     await add([{ id: 'a', nr: 5, name: 'Anna', diary: [{ at: '2026-05-05T10:00', note: 'x' }] }, { id: 'weg', nr: 1, name: 'Weg', status: 'entlassen', releaseDate: '2026-05-02' }]);
-    await quick(); assert.match(await p.textContent('dialog h2'), /^Anna: neuer Eintrag$/); await sheet(p, 'Speichern'); await p.waitForSelector('.form-error:has-text("mindestens eine Angabe")'); await sheet(p, 'Abbrechen'); await gone(p); assert.equal((await diary('a')).length, 1);
+    await quick(); assert.match(await p.textContent('dialog h2'), /^Anna #005: neuer Eintrag$/); await sheet(p, 'Speichern'); await p.waitForSelector('.form-error:has-text("mindestens eine Angabe")'); await sheet(p, 'Abbrechen'); await gone(p); assert.equal((await diary('a')).length, 1);
     // Mehrere: Pflege vor Haustaube, mit letztem Eintrag
     await add([{ id: 'h', nr: 2, name: 'Heimo', status: 'haustaube', homeDate: '2026-05-02' }, { id: 'b', nr: 9, name: 'Bert', weigh: { every: 1, from: '2026-05-06' } }]);
     await quick(); assert.deepEqual((await p.locator('dialog [data-pick]').allInnerTexts()).map(flat), ['Anna #005 Zuletzt gestern', 'Bert #009 Noch kein Eintrag', 'Heimo #002 Noch kein Eintrag']); assert.equal(await p.locator('#d-find').count(), 0);
-    await p.keyboard.press('Escape'); await gone(p); await quick(); await pick('Bert').click(); await p.waitForSelector('dialog h2:has-text("Bert: neuer Eintrag")'); await p.fill('#d-weight', '285'); await p.locator('dialog .chip', { hasText: 'Handfütterung' }).click(); await p.fill('#d-note', 'munter'); await sheet(p, 'Speichern'); await gone(p);
-    await p.waitForSelector('#toast:has-text("Ins Tagebuch von Bert eingetragen")'); assert.deepEqual(await diary('b'), ['2026-05-06T09:00 285 hand munter']); assert.equal((await diary('a')).length, 1); assert.equal((await diary('h')).length, 0); assert.equal(await p.evaluate(() => document.body.dataset.route), 'pflege');
+    await p.keyboard.press('Escape'); await gone(p); await quick(); await pick('Bert').click(); await p.waitForSelector('dialog h2:has-text("Bert #009: neuer Eintrag")'); await p.fill('#d-weight', '285'); await p.locator('dialog .chip', { hasText: 'Handfütterung' }).click(); await p.fill('#d-note', 'munter'); await sheet(p, 'Speichern'); await gone(p);
+    await p.waitForSelector('#toast:has-text("Ins Tagebuch von Bert #009 eingetragen")'); assert.deepEqual(await diary('b'), ['2026-05-06T09:00 285 hand munter']); assert.equal((await diary('a')).length, 1); assert.equal((await diary('h')).length, 0); assert.equal(await p.evaluate(() => document.body.dataset.route), 'pflege');
     await p.waitForSelector('.dash-sum:has-text("1 von 1")'); await quick(); assert.match(flat(await pick('Bert').innerText()), /Heute um 09:00 Uhr/); await p.keyboard.press('Escape'); await gone(p); // das Gewicht erledigt auch das Wiegen
     // Während der Auswahl in einem anderen Tab gelöscht
     const q = await tab(p); await quick(); await q.evaluate(() => TK.store.deleteBird('h')); await pick('Heimo').click(); await p.fill('#d-note', 'zu spät'); await sheet(p, 'Speichern'); await p.waitForFunction(() => /\S/.test(document.querySelector('dialog .form-error').textContent)); await sheet(p, 'Abbrechen'); await gone(p);
     assert.equal(await p.evaluate(async () => !!(await TK.store.get('birds', 'h'))), false); await q.close();
     // Viele Tauben: suchen, Eingabetaste nimmt nur einen eindeutigen Treffer
     await add(Array.from({ length: 8 }, (_, i) => ({ id: `v${i}`, nr: 20 + i, name: i ? `Viele ${i}` : '<b>Null</b>' }))); await quick(); await p.fill('#d-find', 'viele'); assert.equal(await p.locator('dialog [data-pick]:visible').count(), 7); await p.press('#d-find', 'Enter'); await p.waitForSelector('.form-error:has-text("eine Taube antippen")');
-    await p.fill('#d-find', 'gibtsnicht'); await p.waitForSelector('#d-none:has-text("Keine Taube passt")'); await p.fill('#d-find', '#020'); await p.press('#d-find', 'Enter'); await p.waitForSelector('dialog h2:has-text("<b>Null</b>: neuer Eintrag")'); await p.fill('#d-note', 'per Suche'); await sheet(p, 'Speichern'); await gone(p); assert.deepEqual(await diary('v0'), ['2026-05-06T09:00   per Suche']);
+    await p.fill('#d-find', 'gibtsnicht'); await p.waitForSelector('#d-none:has-text("Keine Taube passt")'); await p.fill('#d-find', '#020'); await p.press('#d-find', 'Enter'); await p.waitForSelector('dialog h2:has-text("<b>Null</b> #020: neuer Eintrag")'); await p.fill('#d-note', 'per Suche'); await sheet(p, 'Speichern'); await gone(p); assert.deepEqual(await diary('v0'), ['2026-05-06T09:00   per Suche']);
     // Auch bei ausgeblendetem „Heute“, aber nicht im Kodex
     await p.evaluate(async () => { await TK.store.saveSettings({ dash: TK.cleanDash({ hidden: ['heute', 'achtung', 'demnaechst'] }) }); TK.render(); }); assert(await p.locator('[data-act=diary-quick]').isVisible()); await go(p, 'kodex'); assert.equal(await p.locator('[data-act=diary-quick]').count(), 0); await p.context().close();
+  });
+
+  // --- Befunde der Prüfung von 0.14.0 ---
+  const flock = (p, list) => p.evaluate(async (l) => { for (const [nr, name] of l) await TK.store.saveBird(TK.cleanBird({ id: `b${nr}`, nr, name, status: 'pflege', intakeDate: '2026-05-01' })); TK.render(); }, list);
+  const written = (p) => p.evaluate(async () => (await TK.store.all('birds')).filter((b) => b.diary.length).map((b) => `${b.nr}:${b.diary.map((e) => e.note || e.weight).join()}`).sort().join(' '));
+
+  await step('Schnelleintrag: Nummern treffen nur genau, gleiche Namen bleiben unterscheidbar', async () => {
+    const p = await at('2026-05-06T09:00'); await flock(p, [[5, 'Pia'], [512, 'Pia'], [40, 'Nummer 7'], ...[11, 12, 13, 14, 15, 16].map((n) => [n, `Vogel ${String.fromCharCode(54 + n)}`]), [333, '']]);
+    const find = async (q) => { await p.click('[data-act=diary-quick]'); await p.fill('#d-find', q); const seen = await p.locator('dialog [data-pick]:visible').count(); await p.press('#d-find', 'Enter'); await p.waitForFunction(() => document.querySelector('#d-note') || /\S/.test(document.querySelector('dialog .form-error')?.textContent || '')); const t = await p.locator('#d-note').count() ? (await p.innerText('dialog h2')).replace(': neuer Eintrag', '') : ''; await p.locator('dialog [data-close]').first().click(); await gone(p); return `${seen} ${t}`.trim(); };
+    const out = []; for (const q of ['#5', '5', '#005', '005', 'pia #5', 'PIA # 512', '#51', '51', '#7', '7', 'pia', 'vogel a', 'taube #333', '333', 'pia #333', '#', '']) out.push(await find(q));
+    assert.deepEqual(out, ['3 Pia #005', '3 Pia #005', '1 Pia #005', '1 Pia #005', '2 Pia #005', '1 Pia #512', '1', '1', '0', '1 Nummer 7 #040', '2', '1 Vogel A #011', '1 Taube #333', '1 Taube #333', '0', '10', '10']);
+    await p.click('[data-act=diary-quick]'); await p.fill('#d-find', '#5'); await p.press('#d-find', 'Enter'); await p.waitForSelector('dialog h2:has-text("Pia #005: neuer Eintrag")'); await p.fill('#d-note', 'fünf'); await sheet(p, 'Speichern'); await gone(p); await p.waitForSelector('#toast:has-text("Ins Tagebuch von Pia #005 eingetragen")'); assert.equal(await written(p), '5:fünf'); await p.context().close();
+  });
+
+  await step('Tagebuch: Wird die Taube während der Eingabe anderswo geändert, fragt die App nach', async () => {
+    const p = await at('2026-05-06T09:00'); await flock(p, [[2, 'Anna'], [3, 'Bert']]); const q = await tab(p); const change = (o) => q.evaluate(async (x) => { const b = await TK.store.fresh('b2'); await TK.store.saveBird({ ...b, ...x }); }, o);
+    const start = async (note) => { await p.click('[data-act=diary-quick]'); await p.click('[data-pick=b2]'); await p.fill('#d-note', note); };
+    await start('eins'); await change({ name: 'Else', nr: 99, status: 'entlassen', releaseDate: '2026-05-06' }); await sheet(p, 'Speichern'); await p.waitForSelector('dialog:has-text("Aus Anna #002 (In Pflege) ist geworden: Else #099 (Entlassen)")');
+    await p.locator('dialog').last().locator('footer').getByRole('button', { name: 'Abbrechen' }).click(); await p.waitForSelector('.form-error:has-text("Noch nicht gespeichert")'); assert.equal(await p.inputValue('#d-note'), 'eins'); assert.equal(await written(p), ''); await sheet(p, 'Abbrechen'); await gone(p);
+    await p.waitForFunction(() => !/Anna|Else/.test(document.querySelector('#view').textContent)); // die Startseite zeigt jetzt den neuen Stand
+    // Bestätigt: gespeichert mit neuem Namen. Unwichtige Änderungen fragen nicht und bleiben erhalten
+    await change({ status: 'pflege', releaseDate: '' }); await p.evaluate(async () => { await TK.store.reload(); TK.render(); }); await start('zwei'); await change({ name: 'Anna' }); await sheet(p, 'Speichern'); await sheet(p, 'Fortfahren'); await gone(p); await p.waitForSelector('#toast:has-text("Ins Tagebuch von Anna #099 eingetragen")'); assert.equal(await written(p), '99:zwei');
+    await start('drei'); await change({ notes: 'neu' }); await sheet(p, 'Speichern'); await gone(p); assert.equal(await written(p), '99:zwei,drei'); assert.equal(await p.evaluate(async () => (await TK.store.get('birds', 'b2')).notes), 'neu');
+    // Dasselbe beim Bearbeiten und Löschen im Steckbrief
+    await go(p, 'taube-b2'); await p.locator('[data-act=diary-edit]').first().click(); await change({ nr: 7 }); await p.click('#d-del'); await p.waitForSelector('dialog:has-text("Anna #007")'); await p.locator('dialog').last().locator('footer').getByRole('button', { name: 'Abbrechen' }).click(); await p.waitForSelector('.form-error:has-text("Noch nicht gespeichert")'); assert.equal(await written(p), '7:zwei,drei'); await sheet(p, 'Abbrechen'); await gone(p); await p.context().close();
+  });
+
+  await step('Schnelleintrag: anderswo gelöschte Taube verschwindet nach dem Abbrechen, auch beim Wiegen', async () => {
+    for (const act of ['diary-quick', 'weigh-now']) {
+      const p = await at('2026-05-06T09:00', async () => { await TK.store.saveBird(TK.cleanBird({ id: 'b3', nr: 3, name: 'Bert', status: 'pflege', intakeDate: '2026-05-01', weigh: { every: 1, from: '2026-05-06' } })); }); const q = await tab(p);
+      await p.click(`[data-act=${act}]`); await p.fill('#d-weight', '280'); await q.evaluate(() => TK.store.deleteBird('b3')); await sheet(p, 'Speichern'); await p.waitForSelector('.form-error:has-text("gibt es nicht mehr")'); await sheet(p, 'Abbrechen'); await gone(p);
+      await p.waitForSelector('[data-act=diary-quick]', { state: 'detached' }); assert.equal(await p.locator('#results .card').count(), 0); assert.equal(await p.evaluate(async () => (await TK.store.all('birds')).length), 0); await p.context().close();
+    }
+  });
+
+  await step('Lange Namen laufen bei 320 px weder in Fenstern noch in Meldungen über', async () => {
+    const p = await at('2026-05-06T09:00', async () => { await TK.store.saveBird(TK.cleanBird({ id: 'l', nr: 1, name: 'Donaudampfschifffahrtsgesellschaftskapitänstaube', status: 'pflege', intakeDate: '2026-05-01', weigh: { every: 1, from: '2026-05-06' } })); }); await p.setViewportSize({ width: 320, height: 800 }); const fits = async (s) => assert(await p.locator(s).evaluate((el) => el.scrollWidth <= el.clientWidth + 1), s);
+    await p.click('[data-act=weigh-menu]'); await fits('dialog h2'); await p.keyboard.press('Escape'); await gone(p); await p.click('[data-act=diary-quick]'); await fits('dialog h2'); await fits('dialog .sheet-body'); await p.fill('#d-note', 'x');
+    const q = await tab(p); await q.evaluate(async () => { const b = await TK.store.fresh('l'); await TK.store.saveBird({ ...b, nr: 2 }); }); await sheet(p, 'Speichern'); await p.waitForSelector('dialog:has-text("ist geworden")'); await fits('dialog:last-of-type .sheet-body'); await sheet(p, 'Fortfahren'); await gone(p); await p.waitForSelector('#toast:has-text("eingetragen")'); await fits('#toast'); await p.context().close();
   });
   } else if (PART === 'schutz') {
   // Zwei Tabs desselben Geräts
