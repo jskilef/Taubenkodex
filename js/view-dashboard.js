@@ -98,9 +98,11 @@
     return h`${head('achtung', h`<span class="dash-n">${groups.length}</span>`)}<div id="dash-in-achtung" class="dash-in" ${!isOpen('achtung') && raw('hidden')}><ul class="dash-list">${shown.map((l) => {
       const { bird } = l[0];
       const name = bird ? TK.birdName(bird) : 'Ohne Taube';
-      return h`<li class="dash-item"><a class="dash-main" href="#${bird ? `taube-${bird.id}` : 'aufgaben'}"><span class="dash-title"><b>${name}</b>${bird && h` <small>${TK.nr(bird.nr)}</small>`}</span>
+      const missed = l.find((a) => a.day);
+      return h`<li class="dash-item ${missed && 'has-do'}"><a class="dash-main" href="#${bird ? `taube-${bird.id}` : 'aufgaben'}"><span class="dash-title"><b>${name}</b>${bird && h` <small>${TK.nr(bird.nr)}</small>`}</span>
         ${l.map((a) => h`<span class="alert-line">${icon(a.icon)}<span>${a.title}${a.text && h`<small>${a.text}</small>`}</span></span>`)}</a>
-        <button type="button" class="round" data-act="alert-hide" data-bird="${bird?.id || ''}" aria-label="Hinweise zu ${name} ausblenden">${icon('x')}</button></li>`;
+        <button type="button" class="round" data-act="alert-hide" data-bird="${bird?.id || ''}" aria-label="Hinweise zu ${name} ausblenden">${icon('x')}</button>
+        ${missed && h`<a class="btn small alert-do" href="#medikamente-${missed.day}" aria-label="Gaben nachtragen: ${name}, gestern">${icon('check')}Gaben nachtragen</a>`}</li>`;
     })}</ul>${moreButton('achtung', groups.length - shown.length)}</div>`;
   };
 

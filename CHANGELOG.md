@@ -6,9 +6,14 @@ Versionen folgen dem Schema `HAUPT.NEBEN.FEHLER`:
 - **NEBEN** (0.9.0 → 0.10.0): neue oder geänderte Funktionen
 - **HAUPT** (→ 1.0.0): erste Fassung, die im Pflegealltag auf echten Handys erprobt ist; danach nur bei großen Umbrüchen
 
+## 0.13.2 (30.12.2026)
+
+- **Gaben von gestern nachtragen:** Der Hinweis „Gestern nicht abgehakt“ hat jetzt einen Knopf, der direkt die Liste von gestern öffnet. Auch der Steckbrief führt dorthin, solange noch etwas fehlt. Bisher ging das nur über den Pfeil in „Medikamente“, und der Hinweis führte zu den Gaben von heute.
+- „Medikamente heute“ zeigt immer den heutigen Tag, auch wenn vorher ein früherer offen war.
+
 ## 0.13.1 (28.12.2026)
 
-Testfassung (Beta). Behebt zwölf Befunde einer Prüfung von 0.13.0, jeder mit Test.
+Behebt zwölf Befunde einer Prüfung von 0.13.0, jeder mit Test. Vor dem Umstieg von 0.12 bitte ein Backup sichern, siehe 0.13.0.
 
 - **Gaben und Aufgaben abhaken:** Wurde das Mittel oder die Aufgabe inzwischen in einem anderen Tab geändert, zählt das Häkchen nicht mehr ungefragt für den neuen Eintrag. Die App zeigt, was jetzt dort steht, und fragt nach.
 - **Andere Taube für eine Aufgabe:** Erledigtes bleibt bei der bisherigen Taube, für die neue beginnt die Aufgabe neu. Auch Uhrzeit und Notizen von Erledigtem ändern sich nicht mehr nachträglich.
@@ -24,7 +29,7 @@ Testfassung (Beta). Behebt zwölf Befunde einer Prüfung von 0.13.0, jeder mit T
 
 ## 0.13.0 (28.12.2026)
 
-Testfassung (Beta). Vor dem Ausprobieren bitte ein Backup sichern: Sind die Daten einmal mit 0.13.0 geöffnet, lassen sie sich mit 0.12 nicht mehr öffnen.
+Vor dem Umstieg bitte ein Backup sichern: Sind die Daten einmal mit 0.13.0 geöffnet, lassen sie sich mit 0.12 nicht mehr öffnen.
 
 - **Tagesübersicht auf der Startseite:** „Heute“ zeigt Medikamente, Wiegen, Impfungen und eigene Aufgaben mit Fortschritt, „Braucht Aufmerksamkeit“ was auffällt, „Demnächst“ die nächsten 3, 7 oder 14 Tage. Gaben, Gewicht und Aufgaben lassen sich direkt dort erledigen. Suche, Filter und Karten stehen darunter.
 - **Eigene Aufgaben:** einmalig, täglich, wöchentlich, monatlich oder im eigenen Abstand, auf Wunsch mit Taube, Uhrzeit, Notiz und „Wichtig“. Erledigen, wieder öffnen, verschieben, auslassen, als Kalendertermin speichern. Bei Serien lässt sich ein einzelner Termin oder die ganze Serie ändern, der Verlauf bleibt. Aufgaben zu einer Taube ruhen, sobald sie entlassen oder verstorben ist, und werden mit ihr gelöscht.
