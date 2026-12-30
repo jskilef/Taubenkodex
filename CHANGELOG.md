@@ -6,6 +6,10 @@ Versionen folgen dem Schema `HAUPT.NEBEN.FEHLER`:
 - **NEBEN** (0.9.0 → 0.10.0): neue oder geänderte Funktionen
 - **HAUPT** (→ 1.0.0): erste Fassung, die im Pflegealltag auf echten Handys erprobt ist; danach nur bei großen Umbrüchen
 
+## 0.14.0 (30.12.2026)
+
+- **Schnelleintrag fürs Tagebuch:** Auf der Startseite steht jetzt ganz oben „Tagebucheintrag“. Taube antippen, eintragen, fertig, ohne erst den Steckbrief zu öffnen. Bei jeder Taube steht, wann zuletzt etwas eingetragen wurde. Ab neun Tauben gibt es eine Suche, bei nur einer öffnet sich gleich der Eintrag.
+
 ## 0.13.2 (30.12.2026)
 
 - **Gaben von gestern nachtragen:** Der Hinweis „Gestern nicht abgehakt“ hat jetzt einen Knopf, der direkt die Liste von gestern öffnet. Auch der Steckbrief führt dorthin, solange noch etwas fehlt. Bisher ging das nur über den Pfeil in „Medikamente“, und der Hinweis führte zu den Gaben von heute.

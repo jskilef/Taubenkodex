@@ -1575,7 +1575,7 @@ if (PART) (async () => {
         });
         assert.deepEqual(r, { wide: 0, out: [], small: [], mute: [], pale: [] }, `${width} ${colorScheme} ${where}`);
       };
-      await check('Startseite'); for (const x of ['dash-settings', 'task-add', 'task-menu', 'weigh-now', 'weigh-menu', 'alert-hide']) { await p.locator(`[data-act=${x}]`).first().click(); await p.waitForSelector('dialog'); await check(x); await p.keyboard.press('Escape'); await gone(p); }
+      await check('Startseite'); for (const x of ['diary-quick', 'dash-settings', 'task-add', 'task-menu', 'weigh-now', 'weigh-menu', 'alert-hide']) { await p.locator(`[data-act=${x}]`).first().click(); await p.waitForSelector('dialog'); await check(x); await p.keyboard.press('Escape'); await gone(p); }
       await go(p, 'aufgaben'); await check('Aufgaben'); await go(p, 'taube-l'); assert(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth)); await p.context().close();
     }));
   });
@@ -1733,6 +1733,29 @@ if (PART) (async () => {
     // Künftiges oder Ungültiges in der Adresse zeigt heute
     for (const x of ['2026-05-07', '2026-05-06', '2026-02-31']) { await go(p, `medikamente-${x}`); await p.waitForSelector('.med-day-label'); assert.match(await label(), /Heute\s*06\.05\.2026/); }
     await go(p, 'pflege'); assert.equal(await p.locator('.alert-do').count(), 0); await p.context().close();
+  });
+
+  await step('Schnelleintrag auf der Startseite: Taube antippen, eintragen, fertig, immer bei der richtigen Taube', async () => {
+    const p = await at('2026-05-06T09:00'); assert.equal(await p.locator('[data-act=diary-quick]').count(), 0); // ohne Tauben kein Knopf
+    const add = (list) => p.evaluate(async (l) => { for (const b of l) await TK.store.saveBird(TK.cleanBird({ status: 'pflege', intakeDate: '2026-05-01', ...b })); TK.render(); }, list);
+    const quick = async () => { await p.click('[data-act=diary-quick]'); await p.waitForSelector('dialog'); }; const pick = (n) => p.locator('dialog [data-pick]', { hasText: n }); const diary = (id) => p.evaluate(async (x) => (await TK.store.get('birds', x)).diary.map((e) => `${e.at} ${e.weight ?? ''} ${e.feeding} ${e.note}`), id);
+    // Nur eine Taube da: gleich zum Eintrag. Entlassene stehen nicht zur Wahl
+    await add([{ id: 'a', nr: 5, name: 'Anna', diary: [{ at: '2026-05-05T10:00', note: 'x' }] }, { id: 'weg', nr: 1, name: 'Weg', status: 'entlassen', releaseDate: '2026-05-02' }]);
+    await quick(); assert.match(await p.textContent('dialog h2'), /^Anna: neuer Eintrag$/); await sheet(p, 'Speichern'); await p.waitForSelector('.form-error:has-text("mindestens eine Angabe")'); await sheet(p, 'Abbrechen'); await gone(p); assert.equal((await diary('a')).length, 1);
+    // Mehrere: Pflege vor Haustaube, mit letztem Eintrag
+    await add([{ id: 'h', nr: 2, name: 'Heimo', status: 'haustaube', homeDate: '2026-05-02' }, { id: 'b', nr: 9, name: 'Bert', weigh: { every: 1, from: '2026-05-06' } }]);
+    await quick(); assert.deepEqual((await p.locator('dialog [data-pick]').allInnerTexts()).map(flat), ['Anna #005 Zuletzt gestern', 'Bert #009 Noch kein Eintrag', 'Heimo #002 Noch kein Eintrag']); assert.equal(await p.locator('#d-find').count(), 0);
+    await p.keyboard.press('Escape'); await gone(p); await quick(); await pick('Bert').click(); await p.waitForSelector('dialog h2:has-text("Bert: neuer Eintrag")'); await p.fill('#d-weight', '285'); await p.locator('dialog .chip', { hasText: 'Handfütterung' }).click(); await p.fill('#d-note', 'munter'); await sheet(p, 'Speichern'); await gone(p);
+    await p.waitForSelector('#toast:has-text("Ins Tagebuch von Bert eingetragen")'); assert.deepEqual(await diary('b'), ['2026-05-06T09:00 285 hand munter']); assert.equal((await diary('a')).length, 1); assert.equal((await diary('h')).length, 0); assert.equal(await p.evaluate(() => document.body.dataset.route), 'pflege');
+    await p.waitForSelector('.dash-sum:has-text("1 von 1")'); await quick(); assert.match(flat(await pick('Bert').innerText()), /Heute um 09:00 Uhr/); await p.keyboard.press('Escape'); await gone(p); // das Gewicht erledigt auch das Wiegen
+    // Während der Auswahl in einem anderen Tab gelöscht
+    const q = await tab(p); await quick(); await q.evaluate(() => TK.store.deleteBird('h')); await pick('Heimo').click(); await p.fill('#d-note', 'zu spät'); await sheet(p, 'Speichern'); await p.waitForFunction(() => /\S/.test(document.querySelector('dialog .form-error').textContent)); await sheet(p, 'Abbrechen'); await gone(p);
+    assert.equal(await p.evaluate(async () => !!(await TK.store.get('birds', 'h'))), false); await q.close();
+    // Viele Tauben: suchen, Eingabetaste nimmt nur einen eindeutigen Treffer
+    await add(Array.from({ length: 8 }, (_, i) => ({ id: `v${i}`, nr: 20 + i, name: i ? `Viele ${i}` : '<b>Null</b>' }))); await quick(); await p.fill('#d-find', 'viele'); assert.equal(await p.locator('dialog [data-pick]:visible').count(), 7); await p.press('#d-find', 'Enter'); await p.waitForSelector('.form-error:has-text("eine Taube antippen")');
+    await p.fill('#d-find', 'gibtsnicht'); await p.waitForSelector('#d-none:has-text("Keine Taube passt")'); await p.fill('#d-find', '#020'); await p.press('#d-find', 'Enter'); await p.waitForSelector('dialog h2:has-text("<b>Null</b>: neuer Eintrag")'); await p.fill('#d-note', 'per Suche'); await sheet(p, 'Speichern'); await gone(p); assert.deepEqual(await diary('v0'), ['2026-05-06T09:00   per Suche']);
+    // Auch bei ausgeblendetem „Heute“, aber nicht im Kodex
+    await p.evaluate(async () => { await TK.store.saveSettings({ dash: TK.cleanDash({ hidden: ['heute', 'achtung', 'demnaechst'] }) }); TK.render(); }); assert(await p.locator('[data-act=diary-quick]').isVisible()); await go(p, 'kodex'); assert.equal(await p.locator('[data-act=diary-quick]').count(), 0); await p.context().close();
   });
   } else if (PART === 'schutz') {
   // Zwei Tabs desselben Geräts
