@@ -1,6 +1,6 @@
 # Taubenkodex
 
-Digitales Pflegebuch für Taubenschützer:innen und Pflegestellen, im Stil eines Pokédex. Alles läuft im Browser: kein Konto, kein eigener Server, kein Tracking. Zwei kleine Bibliotheken liegen in `vendor/` bei, nachgeladen wird nichts.
+Digitales Pflegebuch für Taubenschützer:innen und Pflegestellen, mit einem Steckbrief für jede Taube. Alles läuft im Browser: kein Konto, kein eigener Server, kein Tracking. Zwei kleine Bibliotheken liegen in `vendor/` bei, nachgeladen wird nichts.
 
 ## Starten
 
