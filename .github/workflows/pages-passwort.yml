@@ -1,0 +1,32 @@
+# Nur auf dem Branch pages-passwort: Er muss main plus Passwortabfrage sein, sonst nichts.
+name: Passwort-Seite
+
+on:
+  push:
+    branches: [pages-passwort]
+
+permissions:
+  contents: read
+
+jobs:
+  pruefen:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Gleicher Stand wie main
+        run: |
+          git merge-base --is-ancestor origin/main HEAD || { echo "::error::main ist weiter. Bitte main in pages-passwort mergen (schloss/README.md)."; exit 1; }
+          mehr=$(git diff --name-only origin/main HEAD -- . ':!schloss' ':!index.html' ':!sw.js' ':!.github/workflows/pages-passwort.yml')
+          [ -z "$mehr" ] || { echo "::error::Weicht außerhalb der Sperre von main ab: $mehr"; exit 1; }
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: tests/package-lock.json
+      - run: npm ci --prefix tests
+      - run: npm exec --prefix tests -- playwright install --with-deps --only-shell chromium
+      - run: node schloss/test.mjs
