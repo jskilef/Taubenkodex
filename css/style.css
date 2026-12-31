@@ -462,6 +462,17 @@ form#privacy-form { display: grid; gap: 16px; }
 
 .about { margin-top: 8px; font-size: 14px; line-height: 1.9; color: var(--soft); text-align: center; }
 
+/* Impressum, Datenschutz und Nutzungshinweise */
+#legal { display: flex; flex-wrap: wrap; justify-content: center; gap: 0 20px; padding: 0 16px; font-size: 14px; }
+#legal a { display: grid; place-items: center; min-height: 44px; color: var(--soft); }
+#legal a[aria-current] { color: var(--ink); text-decoration: none; }
+:is([data-route=neu], [data-route=bearbeiten]) #legal { display: none; }
+.legal .topbar { margin: 0; }
+.legal .panel { gap: 10px; overflow-wrap: anywhere; }
+.legal .panel ul { display: grid; gap: 6px; padding-left: 20px; list-style: disc; }
+.legal .panel h3 { margin-top: 6px; }
+.legal .panel .note { margin: 0; }
+
 /* Ältere Browser: ohne :has() die Auswahl sichtbar ankreuzen, ohne color-mix() einfache Flächen */
 @supports not selector(:has(a)) {
   .chip input, .segment input, .level input { position: static; flex: none; width: 20px; height: 20px; opacity: 1; accent-color: var(--blue); }

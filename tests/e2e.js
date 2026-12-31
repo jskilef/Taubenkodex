@@ -395,6 +395,29 @@ if (PART) (async () => {
     await a.evaluate(() => navigator.serviceWorker.ready); assert.deepEqual(await a.evaluate(() => caches.keys()), [`taubenkodex-${v}`]);
   });
 
+  await step('Impressum, Datenschutz und Nutzungshinweise: überall verlinkt, Angaben aus js/config.js, auch ohne Datenbank', async () => {
+    const p = await device();
+    for (const r of ['pflege', 'medikamente', 'aufgaben', 'kodex', 'statistik', 'gruppen', 'privatsphaere', 'backup', 'impressum']) { await go(p, r); assert.equal(await p.locator('#legal a:visible').count(), 3, r); }
+    await go(p, 'neu'); assert.equal(await p.locator('#legal a:visible').count(), 0); await go(p, 'pflege');
+    // Fehlen Angaben, steht das dort, statt ein halbes Impressum zu zeigen
+    await p.evaluate(() => { TK.OPERATOR = { name: 'Nur Name' }; }); await p.click('#legal a:has-text("Impressum")'); await p.waitForSelector('h1:has-text("Impressum")');
+    assert.match(await p.textContent('#view'), /noch keine Angaben zum Anbieter/); assert.doesNotMatch(await p.textContent('#view'), /Nur Name/);
+    assert.equal(await p.title(), 'Impressum · Taubenkodex'); assert.equal(await p.locator('#nav [aria-current]').count(), 0); assert.equal(await p.textContent('#legal [aria-current]'), 'Impressum');
+    await p.evaluate(() => { TK.OPERATOR = { name: 'Verein <b>Test</b> e. V.', street: 'Musterweg 1', city: '12345 Musterstadt', email: 'post@example.org', represented: 'Erika Muster', register: 'Amtsgericht Musterstadt, VR 1' }; TK.render(); });
+    assert.match(await p.textContent('#view'), /Verein <b>Test<\/b> e\. V\.Musterweg 112345 Musterstadt[\s\S]*Vertreten durch: Erika Muster[\s\S]*Amtsgericht Musterstadt, VR 1/);
+    await go(p, 'datenschutz'); const text = await p.textContent('#view'); assert.match(text, /Musterweg 1/); assert.equal(await p.getAttribute('a[href^=mailto]', 'href'), 'mailto:post@example.org');
+    // Der Text nennt genau die voreingestellten Server und das Ablaufdatum, das die App wirklich setzt
+    for (const u of await p.evaluate(() => TK.RELAYS)) assert(text.includes(u.replace('wss://', '')), u);
+    assert.match(fs.readFileSync(path.join(ROOT, 'js/groups.js'), 'utf8'), /'expiration', String\(at \+ 90 \* DAY\)/); assert.match(text, /Ablaufdatum von 90 Tagen/);
+    // Zurück führt dorthin, wo man war, auch von Text zu Text
+    await go(p, 'statistik'); await p.click('#legal a:has-text("Datenschutz")'); await p.click('#legal a:has-text("Nutzung")'); await p.waitForSelector('h1:has-text("Nutzungshinweise")'); await p.click('.topbar a'); await p.waitForFunction(() => document.body.dataset.route === 'statistik');
+    // Lässt sich die Datenbank nicht öffnen, bleiben die Texte erreichbar
+    await p.evaluate(() => new Promise((r) => { const q = indexedDB.open('taubenkodex', 99); q.onsuccess = () => { q.result.close(); r(); }; }));
+    await p.reload(); await p.waitForSelector('h2:has-text("lassen sich gerade nicht laden")');
+    for (const [name, title] of [['Impressum', 'Impressum'], ['Datenschutz', 'Datenschutz'], ['Nutzung', 'Nutzungshinweise']]) { await p.click(`#legal a:has-text("${name}")`); await p.waitForSelector(`h1:has-text("${title}")`); }
+    await p.context().close();
+  });
+
   await step('Offline nutzbar über Service Worker', async () => {
     await a.evaluate(() => navigator.serviceWorker.ready); await a.waitForTimeout(500);
     await a.context().setOffline(true); await go(a, 'kodex'); await a.reload(); await a.waitForSelector('.card'); assert.equal(await a.locator('.card').count(), 4);
@@ -491,7 +514,7 @@ if (PART) (async () => {
 
   await step('Kein seitliches Scrollen bei 360 px', async () => {
     const s = await device({ viewport: { width: 360, height: 740 } });
-    for (const r of ['pflege', 'medikamente', 'kodex', 'neu', 'statistik', 'gruppen', 'privatsphaere', 'backup']) { await go(s, r); assert.equal(await s.evaluate(() => document.documentElement.scrollWidth), 360, r); }
+    for (const r of ['pflege', 'medikamente', 'kodex', 'neu', 'statistik', 'gruppen', 'privatsphaere', 'backup', 'impressum', 'datenschutz', 'nutzung']) { await go(s, r); assert.equal(await s.evaluate(() => document.documentElement.scrollWidth), 360, r); }
     await s.context().close();
   });
 
@@ -2282,10 +2305,15 @@ if (PART) (async () => {
     assert.equal(await a.locator('dialog [name=level]').count(), 2);
     await a.fill('#g-name', 'Nord'); await a.fill('#g-me', 'Station A'); await sheet(a, 'Gründen');
     const link = await a.inputValue('#invite'); await a.locator('dialog footer .btn').last().click(); await gone(a);
+    const clients = () => [...relays.values()].reduce((n, r) => n + r.clients.size, 0);
+    await wait(a, () => TK.sync.status().online === 4); const before = clients();
     const c = await device({ hash: link.slice(link.indexOf('#')) });
+    // Vor dem Beitritt lässt sich der Datenschutz lesen, ohne die Einladung zu verlieren. Bis dahin sieht kein Server die Person.
+    await c.click('#join-form a[href="#datenschutz"]'); await c.waitForSelector('h1:has-text("Datenschutz")'); await c.click('.topbar a'); await c.waitForSelector('#join-form'); await c.waitForTimeout(500);
+    assert.equal(clients(), before);
     await c.fill('#g-me', 'Station C'); await c.click('#join-form .btn');
     await a.waitForSelector('.ask'); await a.click('[data-act=accept]');
-    await wait(c, () => TK.state.packages[0]?.anon.length === 1);
+    await wait(c, () => TK.state.packages[0]?.anon.length === 1); assert.equal(clients(), before + 4);
     await c.evaluate(() => TK.store.saveBird(TK.cleanBird({ nr: 1, name: 'Lotte', area: 'Kai', status: 'verstorben', situation: 'eingeschlaefert', deathDate: TK.today(), tags: ['PMV', 'Geheimtag'] })));
     // Freigabe aus der Vorversion zählt nur anonym
     await c.evaluate(() => TK.store.saveBird({ ...TK.cleanBird({ nr: 2, name: 'Alt', area: 'Kai' }), privacy: { level: 'gruppe' } }));

@@ -1,6 +1,6 @@
 # Taubenkodex
 
-Digitales Pflegebuch für Taubenschützer:innen und Pflegestellen, im Stil eines Pokédex. Alles läuft im Browser: kein Konto, kein eigener Server, kein Tracking. Zwei kleine Bibliotheken liegen in `vendor/` bei, nachgeladen wird nichts.
+Digitales Pflegebuch für Taubenschützer:innen und Pflegestellen, mit einem Steckbrief für jede Taube. Alles läuft im Browser: kein Konto, kein eigener Server, kein Tracking. Zwei kleine Bibliotheken liegen in `vendor/` bei, nachgeladen wird nichts.
 
 ## Starten
 
@@ -39,7 +39,7 @@ Die Hinweise zeigen nur, was in den eigenen Einträgen steht. Die Schwelle für 
 | `js/relay.js` | Automatischer Abgleich über Nostr-Relays |
 | `js/version.js` | Versionsnummer |
 | `js/vault.js` | Backup-Dateien, Verschlüsselung, Gruppendateien, Ordner |
-| `js/config.js` | Kennungen für die Cloud-Anbieter |
+| `js/config.js` | Angaben für das Impressum, Kennungen für die Cloud-Anbieter |
 | `js/cloud.js` | Anmeldung und Dateizugriff bei Dropbox, Google Drive, OneDrive, Ordner |
 | `js/autobackup.js` | Automatisches Backup: wann, was, wie lange |
 | `js/view-diary.js` | Tagebuch einer Taube mit Gewichtskurve |
@@ -50,6 +50,7 @@ Die Hinweise zeigen nur, was in den eigenen Einträgen steht. Die Schwelle für 
 | `js/view-tasks.js` | Aufgabenliste, Formular, Aktionen je Termin |
 | `js/view-dashboard.js` | Tagesübersicht anzeigen und anpassen |
 | `js/view-files.js` | Hinterlegte Dateien pro Taube (PDFs, Bilder ohne Metadaten, Text) |
+| `js/view-legal.js` | Impressum, Datenschutz und Nutzungshinweise |
 | `js/images.js` | Fotos zuschneiden und verkleinern, gezeichnete Platzhalter |
 | `js/view-*.js`, `js/app.js` | Ansichten und Navigation |
 | `sw.js`, `manifest.webmanifest` | Installation und Offline-Modus |
@@ -104,6 +105,16 @@ Eine Gruppe sieht zusammengezählte Zahlen: Aufnahmen, Belegung, Befunde, Ausgä
 - „Alle Daten löschen“ fragt bei Gruppen nach: *Austreten* zieht die eigenen Zahlen auch bei den anderen zurück. *Mitglied bleiben* ist für den Umzug per Backup gedacht, weil altes und neues Gerät denselben Schlüssel haben.
 - Die Daten auf dem Gerät selbst sind nicht verschlüsselt. Schutz bietet die Gerätesperre.
 
+## Impressum und Datenschutz
+
+Jede Ansicht außer den Formularen verlinkt unten Impressum, Datenschutz und Nutzungshinweise. Sie haben feste Adressen: `#impressum`, `#datenschutz` und `#nutzung`, angehängt an die Adresse der App.
+
+- **Angaben zum Anbieter** stehen in `js/config.js` unter `TK.OPERATOR`. Nötig sind Name, Straße, Ort und E-Mail. Fehlt etwas davon, sagt das Impressum, dass die Angaben noch ausstehen. Wer eine eigene Fassung anbietet, trägt sich selbst ein.
+- **Hosting:** Der Text beschreibt GitHub Pages. Liegt die App woanders, den Abschnitt „Aufruf der App“ in `js/view-legal.js` anpassen.
+- **Bei Änderungen an der App prüfen**, ob der Text noch stimmt, und `STAND` anpassen: neue Server, neue Angaben für Gruppen, automatisches Backup oder Steckbriefe einschalten.
+
+Die Texte hat niemand anwaltlich geprüft.
+
 ## Backup
 
 Download oder Teilen-Menü, eine Datei mit allen Daten samt Fotos, auf Wunsch mit Passwort. Mit Passwort ist das Backup verschlüsselt (PBKDF2 mit 600.000 Runden, AES-256-GCM). Vor der Erfolgsmeldung öffnet die App die Datei zur Probe. Sie erinnert an fällige Backups.
@@ -114,7 +125,7 @@ Seit 0.13.0 gilt Format 3, mit Aufgaben, Wiege-Erinnerungen und Einstellungen de
 
 ### Zurückgestellt: automatisches Backup
 
-Der Code ist noch da und getestet, aber über `TK.FEATURES.autoBackup` in `js/model.js` abgeschaltet. Zum Einschalten zusätzlich die Adressen aus dem Kopf von `js/cloud.js` in der CSP der `index.html` ergänzen. Der Rest dieses Abschnitts gilt nur dann.
+Der Code ist noch da und getestet, aber über `TK.FEATURES.autoBackup` in `js/model.js` abgeschaltet. Zum Einschalten zusätzlich die Adressen aus dem Kopf von `js/cloud.js` in der CSP der `index.html` ergänzen und den Datenschutz in `js/view-legal.js` um die Anbieter erweitern. Der Rest dieses Abschnitts gilt nur dann.
 
 **Automatisch:** Unter „Backup“ einmal einen Speicherort verbinden. Danach sichert die App kurz nach jeder Änderung. Ist sie geschlossen, kann sie nichts tun und holt es beim nächsten Öffnen nach.
 

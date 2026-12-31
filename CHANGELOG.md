@@ -6,6 +6,12 @@ Versionen folgen dem Schema `HAUPT.NEBEN.FEHLER`:
 - **NEBEN** (0.9.0 → 0.10.0): neue oder geänderte Funktionen
 - **HAUPT** (→ 1.0.0): erste Fassung, die im Pflegealltag auf echten Handys erprobt ist; danach nur bei großen Umbrüchen
 
+## 0.15.0 (31.12.2026)
+
+- **Impressum, Datenschutz und Nutzungshinweise:** Unten auf jeder Seite verlinkt, außer in Formularen. Der Datenschutz beschreibt, was auf dem Gerät bleibt, was GitHub beim Laden der App sieht und was Gruppen und deren Server erfahren.
+- **Vor dem Gründen oder Beitreten einer Gruppe** steht jetzt dabei, dass die Server IP-Adresse und Zeitpunkt sehen, mit Link zum Datenschutz. Zurück führt wieder zur Einladung.
+- Wer die App bereitstellt, trägt Name, Anschrift und E-Mail in `js/config.js` ein. Bis dahin sagt das Impressum, dass die Angaben fehlen.
+
 ## 0.14.3 (30.12.2026)
 
 Behebt den Datenverlust bei zwei offenen Tabs auch für Mittel, Impfungen und Dateien, jeweils mit Test. Er betraf alle früheren Versionen.

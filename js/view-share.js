@@ -2,7 +2,7 @@
 {
   const { h, $, icon } = TK;
   const S = TK.state;
-  const REPO = 'https://github.com/jskilef/Taubenkodex';
+  const REPO = TK.REPO = 'https://github.com/jskilef/Taubenkodex';
   const TABS = { gruppen: 'Gruppen', privatsphaere: 'Privatsphäre', backup: 'Backup' };
   const frame = (tab, body) => h`<div class="wrap narrow"><nav class="tabs" aria-label="Gruppen, Privatsphäre und Backup">${Object.entries(TABS).map(([k, l]) => h`<a href="#${k}" ${k === tab && TK.raw('aria-current="page"')}>${l}</a>`)}</nav>${body}
     <footer class="about">Taubenkodex ${TK_VERSION} · <a href="${REPO}/blob/HEAD/CHANGELOG.md" target="_blank" rel="noopener">Neuerungen</a> · <a href="${REPO}" target="_blank" rel="noopener">Quellcode</a> · <a href="${REPO}/blob/HEAD/LICENSE" target="_blank" rel="noopener">Freie Software (AGPL)</a></footer></div>`;
@@ -81,7 +81,7 @@
   const suggested = () => (!S.groups.length && S.settings.privacy.level === 'privat' ? 'statistik' : S.settings.privacy.level);
   const setupFields = () => h`<label class="field">Name deiner Pflegestelle (sieht die Gruppe)<input id="g-me" name="me" maxlength="60" value="${S.settings.memberName}" placeholder="Ein Spitzname genügt"></label>
     <fieldset><legend>Was darf die Gruppe von deinen Tauben wissen?</legend><div class="levels">${[...(TK.FEATURES.steckbriefe ? [['gruppe', 'Steckbriefe', 'Mit Stadtteil, aber ohne genaue Fundstelle']] : []), ['statistik', 'Zahlen ohne Namen', 'Aufnahmen, Befunde und Ausgänge für die gemeinsame Statistik, ohne Namen, Fotos und Orte der Tauben. Angezeigt werden nur Summen, technisch bleibt erkennbar, was von dir kommt'], ['privat', 'Vorerst nichts', 'Du siehst nur die Zahlen der anderen']].map(([k, l, t]) => h`<label class="level"><input type="radio" name="level" value="${k}" ${k === suggested() && TK.raw('checked')}><span><b>${l}</b><small>${t}</small></span></label>`)}</div></fieldset>
-    <p class="hint">Lässt sich jederzeit ändern, auch für einzelne Tauben. Der Abgleich läuft Ende-zu-Ende-verschlüsselt über öffentliche Server, die nichts davon lesen können.</p>`;
+    <p class="hint">Lässt sich jederzeit ändern, auch für einzelne Tauben. Der Abgleich läuft Ende-zu-Ende-verschlüsselt über öffentliche Server, die nichts davon lesen können. Sie sehen aber deine IP-Adresse und den Zeitpunkt. <a href="#datenschutz">Mehr zum Datenschutz</a></p>`;
   const saveSetup = async (fd) => {
     const memberName = TK.str(fd.get('me'), 60);
     if (!memberName) return 'Bitte einen Namen für deine Pflegestelle angeben.';

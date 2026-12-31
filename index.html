@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <title>Taubenkodex</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="description" content="Pflegebuch für Taubenschützer:innen. Alle Daten bleiben im eigenen Browser.">
+<meta name="description" content="Pflegebuch für Taubenschützer:innen. Ohne Konto, die Daten liegen im eigenen Browser.">
 <!-- Alles nur von der eigenen Seite, keine Skripte im HTML. Einzige Ausnahme nach außen: Relays für Gruppen (wss, nur mit Gruppe). -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self' wss:; manifest-src 'self'; worker-src 'self'; form-action 'none'; base-uri 'none'">
 <meta name="theme-color" content="#3a5672">
@@ -15,6 +15,7 @@
 </head>
 <body>
 <main id="view" tabindex="-1"><noscript>Der Taubenkodex braucht JavaScript, weil alles direkt im Browser läuft.</noscript></main>
+<footer id="legal"><a href="#impressum">Impressum</a> <a href="#datenschutz">Datenschutz</a> <a href="#nutzung">Nutzungshinweise</a></footer>
 <nav id="nav" aria-label="Hauptnavigation">
   <a href="#pflege" data-nav="pflege"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m3.5 11 8.5-7 8.500 7M6 9.500V20h12V9.500M10 20v-5h4v5"/></svg>In Pflege</a>
   <a href="#kodex" data-nav="kodex"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="2"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2"/></svg>Kodex</a>
@@ -49,6 +50,7 @@
 <script src="js/view-bird.js"></script>
 <script src="js/view-stats.js"></script>
 <script src="js/view-share.js"></script>
+<script src="js/view-legal.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>
