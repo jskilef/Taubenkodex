@@ -2,8 +2,8 @@
 {
   const { $ } = TK;
   const S = TK.state;
-  const NAV = { pflege: 'pflege', medikamente: 'pflege', aufgaben: 'pflege', kodex: 'kodex', taube: '', bearbeiten: '', neu: 'neu', statistik: 'statistik', gruppen: 'gruppen', beitritt: 'gruppen', gast: 'gruppen', privatsphaere: 'gruppen', backup: 'gruppen' };
-  const TITLE = { kodex: 'Kodex', medikamente: 'Medikamente', aufgaben: 'Aufgaben', beitritt: 'Einladung', neu: 'Neue Taube', statistik: 'Statistik', gruppen: 'Gruppen', privatsphaere: 'Privatsphäre', backup: 'Backup' };
+  const NAV = { pflege: 'pflege', medikamente: 'pflege', aufgaben: 'pflege', kodex: 'kodex', taube: '', bearbeiten: '', neu: 'neu', statistik: 'statistik', gruppen: 'gruppen', beitritt: 'gruppen', gast: 'gruppen', privatsphaere: 'gruppen', backup: 'gruppen', impressum: 'legal', datenschutz: 'legal', nutzung: 'legal' };
+  const TITLE = { kodex: 'Kodex', medikamente: 'Medikamente', aufgaben: 'Aufgaben', beitritt: 'Einladung', neu: 'Neue Taube', statistik: 'Statistik', gruppen: 'Gruppen', privatsphaere: 'Privatsphäre', backup: 'Backup', impressum: 'Impressum', datenschutz: 'Datenschutz', nutzung: 'Nutzungshinweise' };
   let route = '';
   let drawn = 0;
   let drawnDay = ''; // Tag, an dem die Ansicht gezeichnet wurde
@@ -21,7 +21,7 @@
 
   let broken = null; // Die Datenbank ließ sich nicht öffnen: Jede Ansicht zeigt nur den Grund.
   TK.render = () => {
-    if (broken) {
+    if (broken && NAV[parse()[0]] !== 'legal') { // Impressum und Datenschutz brauchen keine Datenbank
       $('#view').innerHTML = TK.h`<div class="wrap empty"><h2>Deine Tauben lassen sich gerade nicht laden</h2><p>${broken.message}</p>${!broken.unusable && TK.h`<p>Bitte andere Tabs mit dem Taubenkodex schließen und neu laden.</p>`}<button class="btn primary" data-act="reload">Neu laden</button></div>`;
       return null;
     }
@@ -36,6 +36,8 @@
     const el = $('#view');
     document.title = TITLE[name] ? `${TITLE[name]} · Taubenkodex` : 'Taubenkodex';
     TK.$$('#nav a').forEach((x) => (x.dataset.nav === (NAV[name] || TK.home) ? x.setAttribute('aria-current', 'page') : x.removeAttribute('aria-current')));
+    TK.$$('#legal a').forEach((x) => (x.hash === `#${name}` ? x.setAttribute('aria-current', 'page') : x.removeAttribute('aria-current')));
+    if (NAV[name] !== 'legal') TK.before = location.hash; // Ziel des Zurück-Knopfs der Rechtstexte, etwa eine Einladung
     document.body.dataset.route = name;
     TK.stale = false;
     navDot();

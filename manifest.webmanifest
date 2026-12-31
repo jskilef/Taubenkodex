@@ -1,7 +1,7 @@
 {
   "name": "Taubenkodex",
   "short_name": "Taubenkodex",
-  "description": "Pflegebuch für Taubenschützer:innen. Alle Daten bleiben im eigenen Browser.",
+  "description": "Pflegebuch für Taubenschützer:innen. Ohne Konto, die Daten liegen im eigenen Browser.",
   "lang": "de",
   "start_url": "./index.html",
   "scope": "./",
