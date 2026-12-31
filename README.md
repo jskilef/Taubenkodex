@@ -5,6 +5,7 @@ Digitales Pflegebuch für Taubenschützer:innen und Pflegestellen, im Stil eines
 ## Starten
 
 - **Ausprobieren:** `index.html` doppelklicken. Kein Build nötig.
+- **Als einzelne Datei:** `taubenkodex.html` enthält die ganze App samt Schrift und Symbolen und läuft per Doppelklick, auch ohne Internet. Sie aktualisiert sich nicht selbst und lässt sich nicht als App installieren. Manche Browser binden die Daten an den Speicherort der Datei: vor dem Verschieben oder Umbenennen ein Backup machen.
 - **Als App auf dem Smartphone (mit Offline-Modus):** Der Ordner muss über `https` erreichbar sein, zum Beispiel über GitHub Pages (Settings → Pages → Branch wählen). Danach im Browser „Zum Startbildschirm hinzufügen“.
 - **Lokal mit Server:** `python3 -m http.server` im Ordner, dann `http://localhost:8000` öffnen.
 
@@ -53,6 +54,7 @@ Die Hinweise zeigen nur, was in den eigenen Einträgen steht. Die Schwelle für 
 | `js/images.js` | Fotos zuschneiden und verkleinern, gezeichnete Platzhalter |
 | `js/view-*.js`, `js/app.js` | Ansichten und Navigation |
 | `sw.js`, `manifest.webmanifest` | Installation und Offline-Modus |
+| `tools/standalone.js` | Baut `taubenkodex.html`. Nach jeder Änderung an der App aufrufen: `node tools/standalone.js` |
 
 Neue Dateien auch in `sw.js` in die Liste `FILES` eintragen.
 
