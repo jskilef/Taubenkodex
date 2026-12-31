@@ -74,69 +74,26 @@
   const when = (at) => `${day(at) === TK.today() ? 'heute, ' : ''}${TK.fmt(day(at))}, ${at.slice(11, 16)} Uhr`;
   // quick: von der Startseite aus nur das Gewicht, alles andere zum Ausklappen
   // named: Taube im Titel nennen, weil sie im Hintergrund nicht zu sehen ist
-  const who = (b) => `${TK.birdFull(b)} (${TK.STATUS[b.status].label})`;
   const LABEL = { at: 'Zeitpunkt', weight: 'Gewicht', feeding: 'Fütterung', food: 'Was und wie viel', droppings: 'Kot', condition: 'Allgemeinzustand', note: 'Notiz' };
   const empty = (e) => e.weight == null && !e.feeding && !e.food && !e.droppings.length && !e.condition && !e.note;
   const brief = (e) => [when(e.at), e.weight != null && grams(e.weight), TK.FEEDING[e.feeding], e.food, ...e.droppings.map((k) => TK.DROPPINGS[k]), TK.CONDITION[e.condition], e.note].filter(Boolean).join(', ');
-  // Nach einem Fenster ohne Speichern: Hat ein anderer Tab inzwischen etwas geändert, zeigt die Ansicht dahinter den neuen Stand
-  const screen = () => ({ hash: location.hash, mark: TK.mark([S.birds.map((b) => [b.id, b.updatedAt]), S.tasks, S.settings.dash]) });
-  const catchUp = async (before) => {
-    await TK.store.reload();
-    const now = screen();
-    if (now.hash === before.hash && now.mark !== before.mark) await TK.refresh();
-  };
+  const ENTRY = { key: 'diary', what: 'Der Eintrag', pron: 'er', label: LABEL, brief, check: (e) => empty(e) && 'Bitte mindestens eine Angabe machen.' };
   const entrySheet = async (bird, old, quick = false, named = false) => {
     const e = old || { at: now(), weight: null, feeding: '', food: '', droppings: [], condition: '', note: '' };
     const last = bird.diary.filter((x) => x.weight != null && x !== old).at(-1);
     const foods = [...new Set(S.birds.flatMap((b) => b.diary.map((x) => x.food)).filter(Boolean))].slice(-30);
     let remove = false;
     let chosen = !!old; // Zeitpunkt selbst gewählt? Dann gilt er, auch über Mitternacht
-    let seen = bird; // Stand der Taube, den man vor sich hat
     let first = null; // Eingaben beim Öffnen
-    const before = screen();
+    const before = TK.screen();
     const read = (fd) => {
       const w = fd.get('weight').trim().replace(/\s*g$/i, '').replace(',', '.');
       return { w, n: TK.cleanEntry({ ...Object.fromEntries(fd), id: old?.id, at: fd.get('at').slice(0, 16), weight: w ? Number(w) : null, droppings: fd.getAll('droppings') }) };
     };
-    // n: Eintrag aus dem Fenster, null = löschen. Rückgabe: Fehlermeldung oder nichts
-    const save = async (n) => {
-      const stop = 'Noch nicht gespeichert.';
-      let base = old; // Stand des Eintrags, den man vor sich hat
-      let revive = false;
-      // Frisch lesen: Während das Fenster offen war, können sich Taube und Eintrag geändert haben. Nach jeder Rückfrage noch einmal
-      for (;;) {
-        const b = await TK.store.fresh(bird.id);
-        if (who(b) !== who(seen)) {
-          if (!await TK.confirm('Die Taube wurde inzwischen geändert', `Aus ${who(seen)} ist geworden: ${who(b)}. Soll das trotzdem für diese Taube gelten?`, 'Fortfahren', false)) return stop;
-          seen = b;
-          continue;
-        }
-        const cur = old && b.diary.find((x) => x.id === old.id);
-        let next = n;
-        if (cur && n) { // Nur was hier geändert wurde, zählt
-          const m = TK.mergeForm({ first, now: n, base, cur });
-          if (m.both.length) {
-            if (!await TK.askBoth(m.both.map((k) => LABEL[k]))) return stop;
-            base = cur;
-            continue;
-          }
-          next = m.next;
-          if (empty(next)) return 'Bitte mindestens eine Angabe machen.';
-        } else if (cur && TK.mark(cur) !== TK.mark(base)) {
-          if (!await TK.confirm('Der Eintrag wurde inzwischen geändert', `Hier steht jetzt: ${brief(cur)}. Trotzdem löschen?`)) return 'Noch nicht gelöscht.';
-          base = cur;
-          continue;
-        } else if (old && !cur && n && !revive) {
-          if (!await TK.confirm('Der Eintrag wurde inzwischen gelöscht', 'Soll er mit deinen Angaben wieder ins Tagebuch?', 'Wieder eintragen', false)) return stop;
-          revive = true;
-          continue;
-        }
-        if (n || cur) await TK.store.saveBird({ ...b, diary: [...b.diary.filter((x) => x.id !== (n || old).id), ...(n ? [next] : [])] });
-        TK.toast(!n ? 'Eintrag gelöscht' : old ? 'Eintrag gespeichert' : named || quick ? `Ins Tagebuch von ${TK.birdFull(b)} eingetragen` : 'Ins Tagebuch eingetragen');
-        TK.refresh();
-        return null;
-      }
-    };
+    const save = (n) => TK.saveEntry(ENTRY, { bird, old, first, now: n, done: (b) => {
+      TK.toast(!n ? 'Eintrag gelöscht' : old ? 'Eintrag gespeichert' : named || quick ? `Ins Tagebuch von ${TK.birdFull(b)} eingetragen` : 'Ins Tagebuch eingetragen');
+      TK.refresh();
+    } });
     const done = await TK.sheet({
       title: quick ? `${TK.birdFull(bird)} wiegen` : old ? 'Eintrag bearbeiten' : named ? `${TK.birdFull(bird)}: neuer Eintrag` : 'Tagebuch: neuer Eintrag', submit: 'Speichern',
       body: h`<label class="field">Gewicht in Gramm<input id="d-weight" name="weight" inputmode="decimal" autocomplete="off" maxlength="10" value="${e.weight == null ? '' : TK.num(e.weight, 1).replace(/\./g, '')}" placeholder="${last ? `zuletzt ${TK.num(last.weight, 1)}` : 'z. B. 285'}"></label>
@@ -173,7 +130,7 @@
         return save(n);
       },
     });
-    if (!done) await catchUp(before);
+    if (!done) await TK.catchUp(before);
   };
   // --- Wiege-Erinnerung je Taube ---
   const PLANS = [[0, 'Aus'], [1, 'Täglich'], [2, 'Alle 2 Tage'], [3, 'Alle 3 Tage'], [7, 'Wöchentlich']];
@@ -279,10 +236,10 @@
       TK.refresh();
     },
     'diary-quick': async () => {
-      const before = screen();
+      const before = TK.screen();
       const asks = present().length > 1;
       const id = await pickBird();
-      if (asks) await catchUp(before); // die Auswahl kann lange offen gewesen sein
+      if (asks) await TK.catchUp(before); // die Auswahl kann lange offen gewesen sein
       if (!id || location.hash !== before.hash) return;
       const b = TK.store.bird(id);
       if (!b) { TK.toast('Diese Taube gibt es nicht mehr.', true); return; }

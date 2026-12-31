@@ -194,6 +194,72 @@ window.TK = {};
   TK.confirm = (title, text, submit = 'Löschen', danger = true) =>
     TK.sheet({ title, body: h`<p>${text}</p>`, submit, danger });
 
+  // --- Eintrag einer Taube (Tagebuch, Mittel, Impfung, Datei) aus einem Fenster speichern, das schon länger offen sein kann ---
+  // kind: key Liste in der Taube · what, pron „Das Mittel“, „es“ · label Feld → Bezeichnung oder Funktion(Stand dort) · brief Kurzfassung
+  // pack, unpack fassen Felder zusammen, die nur gemeinsam gelten · check prüft den zusammengeführten Eintrag · put, drop speichern anders als üblich
+  // lost: Meldung, falls sich anderswo Gelöschtes nicht wiederherstellen lässt
+  const asIs = (x) => x;
+  const fields = ({ label, pack = asIs }, e) => { const p = pack(e); return Object.fromEntries(Object.keys(label).filter((k) => k in p).map((k) => [k, p[k]])); };
+  TK.sameEntry = (kind, a, b) => JSON.stringify(fields(kind, a)) === JSON.stringify(fields(kind, b));
+  TK.mergeEntry = (kind, { first, now, base, cur }) => {
+    const { label, pack = asIs, unpack = asIs } = kind;
+    const m = TK.mergeForm({ first: fields(kind, first), now: fields(kind, now), base: fields(kind, base), cur: pack(cur) });
+    return { both: m.both.map((k) => (typeof label[k] === 'function' ? label[k](cur) : label[k])), next: unpack(m.next) };
+  };
+  TK.putEntry = (list, e, id) => (!e ? list.filter((x) => x.id !== id) : list.some((x) => x.id === id) ? list.map((x) => (x.id === id ? e : x)) : [...list, e]);
+  // bird, old: Taube und Eintrag, wie man sie vor sich hat, old null = neu · first, now: Eingaben beim Öffnen und jetzt, now null = löschen
+  // Rückgabe: Fehlermeldung oder nichts, dann wurde done(Taube) aufgerufen
+  TK.saveEntry = async (kind, { bird, old = null, first, now, done }) => {
+    const { key, what, pron, put = TK.putEntry } = kind;
+    const who = (b) => `${TK.birdFull(b)} (${TK.STATUS[b.status].label})`;
+    const stop = 'Noch nicht gespeichert.';
+    let seen = bird; let base = old; let revive = false;
+    // Frisch lesen: Während das Fenster offen war, können sich Taube und Eintrag geändert haben. Nach jeder Rückfrage noch einmal
+    for (;;) {
+      const b = await TK.store.fresh(bird.id);
+      if (who(b) !== who(seen)) {
+        if (!await TK.confirm('Die Taube wurde inzwischen geändert', `Aus ${who(seen)} ist geworden: ${who(b)}. Soll das trotzdem für diese Taube gelten?`, 'Fortfahren', false)) return stop;
+        seen = b;
+        continue;
+      }
+      const cur = old && b[key].find((x) => x.id === old.id);
+      let next = now;
+      if (old && now) {
+        if (!cur && kind.lost) return kind.lost;
+        if (!cur && !revive) {
+          if (!await TK.confirm(`${what} wurde inzwischen gelöscht`, `Soll ${pron} mit deinen Angaben wieder eingetragen werden?`, 'Wieder eintragen', false)) return stop;
+          revive = true;
+          continue;
+        }
+        // Nur was hier geändert wurde, zählt
+        const m = TK.mergeEntry(kind, cur ? { first, now, base, cur } : { first, now, base: old, cur: old });
+        if (m.both.length) {
+          if (!await TK.askBoth(m.both)) return stop;
+          base = cur;
+          continue;
+        }
+        next = m.next;
+      } else if (cur && !TK.sameEntry(kind, cur, base)) {
+        if (!await TK.confirm(`${what} wurde inzwischen geändert`, `Hier steht jetzt: ${kind.brief(cur)}. Trotzdem löschen?`)) return 'Noch nicht gelöscht.';
+        base = cur;
+        continue;
+      }
+      const err = next && kind.check?.(next);
+      if (err) return err;
+      if (!now && kind.drop) await kind.drop(bird.id, old.id);
+      else if (now || cur) await TK.store.saveBird({ ...b, [key]: put(cur || !old ? b[key] : [...b[key], old], next, (old || now).id) });
+      await done(b);
+      return null;
+    }
+  };
+  // Nach einem Fenster ohne Speichern: Hat ein anderer Tab inzwischen etwas geändert, zeigt die Ansicht dahinter den neuen Stand
+  TK.screen = () => ({ hash: location.hash, mark: TK.mark([TK.state.birds.map((b) => [b.id, b.updatedAt]), TK.state.tasks, TK.state.settings.dash]) });
+  TK.catchUp = async (before) => {
+    await TK.store.reload();
+    const now = TK.screen();
+    if (now.hash === before.hash && now.mark !== before.mark) await TK.refresh();
+  };
+
   // --- Base64 / Bilder ---
   // Stückweise (Vielfache von 3): btoa gibt bei sehr großen Texten ohne Fehlermeldung einen leeren Text zurück.
   TK.toB64 = (bytes) => {
