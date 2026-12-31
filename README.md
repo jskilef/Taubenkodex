@@ -5,7 +5,7 @@ Digitales Pflegebuch für Taubenschützer:innen und Pflegestellen, im Stil eines
 ## Starten
 
 - **Ausprobieren:** `index.html` doppelklicken. Kein Build nötig.
-- **Als App auf dem Smartphone (mit Offline-Modus):** Der Ordner muss über `https` erreichbar sein, zum Beispiel über GitHub Pages (Settings → Pages → Branch wählen). Danach im Browser „Zum Startbildschirm hinzufügen“.
+- **Als App auf dem Smartphone (mit Offline-Modus):** Der Ordner muss über `https` erreichbar sein, zum Beispiel über GitHub Pages (Settings → Pages → Branch wählen, mit eigenem Impressum siehe „Impressum“). Danach im Browser „Zum Startbildschirm hinzufügen“.
 - **Lokal mit Server:** `python3 -m http.server` im Ordner, dann `http://localhost:8000` öffnen.
 
 Daten gehören immer zu einem Browser und einer Adresse. Wer die App umzieht, nimmt sie per Backup mit.
@@ -53,6 +53,7 @@ Die Hinweise zeigen nur, was in den eigenen Einträgen steht. Die Schwelle für 
 | `js/images.js` | Fotos zuschneiden und verkleinern, gezeichnete Platzhalter |
 | `js/view-*.js`, `js/app.js` | Ansichten und Navigation |
 | `sw.js`, `manifest.webmanifest` | Installation und Offline-Modus |
+| `impressum.html`, `tools/impressum.js` | Impressum mit Platzhalter, echte Angaben erst beim Veröffentlichen |
 
 Neue Dateien auch in `sw.js` in die Liste `FILES` eintragen.
 
@@ -142,6 +143,18 @@ Einmalig durch die Person, die die App bereitstellt. Alle anderen tippen nur auf
 4. Kennungen in `js/config.js` eintragen. Sie sind öffentlich. Ein *App secret* gehört nie hinein.
 
 Die Anbindungen sind bisher nur gegen nachgebaute Schnittstellen getestet, noch nicht mit echten Konten.
+
+## Impressum
+
+`impressum.html` enthält nur einen Platzhalter. **Echte Angaben nie dort eintragen:** Was einmal im Repository steht, bleibt im Verlauf und in allen Kopien. Stattdessen setzt `.github/workflows/pages.yml` sie erst beim Veröffentlichen ein. Öffentlich sind sie trotzdem, nämlich auf der Webseite selbst. Einmalig einrichten:
+
+1. **Settings → Secrets and variables → Actions → New repository secret:** Name `IMPRESSUM`, als Inhalt in der ersten Zeile der volle Name, darunter die ladungsfähige Anschrift. Weitere Zeilen, etwa eine E-Mail-Adresse, sind möglich.
+2. **Settings → Pages → Source:** „GitHub Actions“ statt „Deploy from a branch“. Die Adresse der App bleibt gleich, die Daten der Nutzer:innen auch.
+3. **Actions → Veröffentlichen → Run workflow.** Danach geschieht das bei jedem Push auf `main` von selbst.
+
+Ändert sich die Anschrift, das Secret neu setzen und Schritt 3 wiederholen, eine neue Versionsnummer ist nicht nötig. Fehlt das Secret oder enthält es noch die Beispielangaben, bricht das Veröffentlichen ab und die bisherige Fassung bleibt online. Solange in Schritt 2 noch ein Branch eingestellt ist, zeigt die Webseite den Platzhalter.
+
+Wer eine eigene Kopie der App öffentlich anbietet, braucht ein eigenes Impressum. Secrets werden beim Forken nicht mitkopiert.
 
 ## Test
 

@@ -6,6 +6,11 @@ Versionen folgen dem Schema `HAUPT.NEBEN.FEHLER`:
 - **NEBEN** (0.9.0 → 0.10.0): neue oder geänderte Funktionen
 - **HAUPT** (→ 1.0.0): erste Fassung, die im Pflegealltag auf echten Handys erprobt ist; danach nur bei großen Umbrüchen
 
+## 0.15.0 (31.12.2026)
+
+- **Impressum:** Unter jeder Ansicht außer den Formularen führt jetzt ein Link zum Impressum. Es kommt bei jedem Aufruf frisch aus dem Netz, offline zeigt die App den letzten bekannten Stand.
+- **Für alle, die die App bereitstellen:** Im Repository steht nur ein Platzhalter. Name und Anschrift setzt GitHub erst beim Veröffentlichen aus einem Secret ein, sie landen also nie im Verlauf und nicht in Kopien anderer. Einrichtung: README, „Impressum“.
+
 ## 0.14.3 (30.12.2026)
 
 Behebt den Datenverlust bei zwei offenen Tabs auch für Mittel, Impfungen und Dateien, jeweils mit Test. Er betraf alle früheren Versionen.

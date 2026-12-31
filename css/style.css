@@ -462,6 +462,14 @@ form#privacy-form { display: grid; gap: 16px; }
 
 .about { margin-top: 8px; font-size: 14px; line-height: 1.9; color: var(--soft); text-align: center; }
 
+/* Impressum: Link unter jeder Ansicht außer den Formularen, dazu die eigene Seite ohne Navigation */
+.legal { padding: 0 16px; font-size: 14px; text-align: center; }
+.legal a { display: inline-block; padding: 12px; color: var(--soft); }
+:is([data-route=neu], [data-route=bearbeiten]) > .legal { display: none; }
+body.page { padding-left: 0; padding-bottom: 28px; }
+.page :is(.topbar, .note) { margin: 0; }
+.page address { font-style: normal; overflow-wrap: anywhere; }
+
 /* Ältere Browser: ohne :has() die Auswahl sichtbar ankreuzen, ohne color-mix() einfache Flächen */
 @supports not selector(:has(a)) {
   .chip input, .segment input, .level input { position: static; flex: none; width: 20px; height: 20px; opacity: 1; accent-color: var(--blue); }
