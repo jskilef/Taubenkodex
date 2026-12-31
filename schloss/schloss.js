@@ -1,10 +1,11 @@
-// Passwortabfrage vor dem Start. Erst nach dem richtigen Passwort werden die Skripte der App aus <template id="skripte"> geladen.
+// Passwortabfrage vor dem Start: eine weiße Seite mit einem Textfeld, sonst nichts. Eingabe mit der Eingabetaste.
+// Erst nach dem richtigen Passwort werden die Skripte der App aus <template id="skripte"> geladen.
 // Gemerkt wird nicht das Passwort, sondern der daraus abgeleitete Schlüssel. Ein neues Passwort macht ihn ungültig.
 {
   const { salz, pruefwert } = self.TK_SCHLOSS;
   const MERKER = 'taubenkodex-schloss';
-  const view = document.getElementById('view');
-  const nav = document.getElementById('nav');
+  const html = document.documentElement;
+  html.hidden = true; // nichts von der App zeigen, bevor die Freigabe geprüft ist
   const bytes = (s) => new TextEncoder().encode(s);
   const hex = (b) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, '0')).join('');
   // Gleiche Rechnung wie in setzen.mjs
@@ -13,9 +14,6 @@
     return hex(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: bytes(salz), iterations: 600000 }, roh, 256));
   };
   const passt = async (schluessel) => hex(await crypto.subtle.digest('SHA-256', bytes(schluessel))) === pruefwert;
-  // Ohne erlaubten Speicher gilt die Freigabe nur, bis die Seite geschlossen wird
-  const lesen = () => { try { return localStorage.getItem(MERKER); } catch { return null; } };
-  const merken = (schluessel) => { try { localStorage.setItem(MERKER, schluessel); } catch (e) { console.warn('Freigabe lässt sich nicht merken', e); } };
 
   const starten = () => {
     for (const vorlage of document.getElementById('skripte').content.querySelectorAll('script')) {
@@ -27,43 +25,36 @@
   };
 
   const fragen = () => {
-    nav.remove(); // ausblenden reicht nicht: am Computer erzwingt style.css die Anzeige
-    view.innerHTML = `<header class="hero"><div class="wrap"><div class="brand"><span class="lens" aria-hidden="true"></span><div><h1>Taubenkodex</h1></div></div></div></header>
-      <div class="wrap narrow"><form class="panel" id="schloss">
-        <h2>Nur mit Passwort</h2>
-        <p>Du gibst es einmal ein, danach merkt es sich dieser Browser. Deine Einträge auf diesem Gerät bleiben erhalten.</p>
-        <label class="field">Passwort<input type="password" autocomplete="current-password" autocapitalize="none" spellcheck="false" required aria-describedby="schloss-fehler"></label>
-        <p class="danger-text" id="schloss-fehler" role="alert"></p>
-        <button class="btn primary">Öffnen</button>
-      </form></div>`;
-    const form = document.getElementById('schloss');
-    const feld = form.querySelector('input');
-    const knopf = form.querySelector('button');
-    const fehler = document.getElementById('schloss-fehler');
-    form.addEventListener('submit', async (e) => {
+    // Auch Titel, Farben, Symbole und Stylesheet weg. Ohne viewport wäre das Feld auf dem Handy winzig.
+    document.head.replaceChildren(document.querySelector('meta[name=viewport]'));
+    document.body.innerHTML = '<form><input type="password" aria-label="Passwort" autocomplete="current-password" enterkeyhint="go"></form>';
+    const feld = document.querySelector('input');
+    document.querySelector('form').addEventListener('submit', async (e) => {
       e.preventDefault();
-      if (knopf.disabled) return;
-      knopf.disabled = true;
-      fehler.textContent = '';
+      if (feld.disabled) return;
+      feld.disabled = true;
       try {
         const schluessel = await ableiten(feld.value);
         if (await passt(schluessel)) {
-          merken(schluessel);
-          view.innerHTML = '';
-          view.after(nav);
-          starten();
+          localStorage.setItem(MERKER, schluessel);
+          location.reload(); // öffnet jetzt die App, auch bei Links mit Ziel
           return;
         }
-        fehler.textContent = 'Das Passwort stimmt nicht.';
-      } catch (x) {
-        console.error(x);
-        fehler.textContent = 'Das Passwort lässt sich in diesem Browser nicht prüfen.';
-      }
-      knopf.disabled = false;
-      feld.select();
+      } catch (x) { console.error(x); }
+      feld.value = ''; // falsch
+      feld.disabled = false;
+      feld.focus();
     });
+    html.hidden = false;
+    feld.focus();
   };
 
-  const gemerkt = lesen();
-  if (gemerkt) passt(gemerkt).then((ok) => (ok ? starten() : fragen()), fragen); else fragen();
+  const geladen = new Promise((r) => { document.addEventListener('DOMContentLoaded', r, { once: true }); });
+  (async () => {
+    let frei = false;
+    try { frei = await passt(localStorage.getItem(MERKER) || ''); } catch (x) { console.warn(x); }
+    if (frei) html.hidden = false;
+    await geladen;
+    if (frei) starten(); else fragen();
+  })();
 }

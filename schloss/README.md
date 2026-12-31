@@ -1,6 +1,6 @@
 # Seite nur mit Passwort
 
-Der Branch `pages-passwort` ist `main` plus eine Passwortabfrage. Er wird über GitHub Pages veröffentlicht und nie nach `main` gemergt. Gefragt wird beim ersten Öffnen, danach merkt es sich der Browser. Browser und „Zum Startbildschirm hinzugefügte“ App zählen auf dem iPhone getrennt.
+Der Branch `pages-passwort` ist `main` plus eine Passwortabfrage. Er wird über GitHub Pages veröffentlicht und nie nach `main` gemergt. Zu sehen ist nur eine weiße Seite mit einem Textfeld: Passwort eingeben, Eingabetaste. Bei einem falschen leert sich das Feld. Gefragt wird beim ersten Öffnen, danach merkt es sich der Browser. Browser und „Zum Startbildschirm hinzugefügte“ App zählen auf dem iPhone getrennt.
 
 ## Einschalten und ausschalten
 
@@ -26,7 +26,7 @@ node schloss/setzen.mjs                  # erzeugt eines und zeigt es an
 PASSWORT='…' node schloss/setzen.mjs     # eigenes, mindestens 12 Zeichen
 ```
 
-Danach `schloss/pruefwert.js` einchecken und pushen. Alle geben das neue Passwort einmal ein. Das Passwort selbst gehört nicht ins Repository.
+Danach `schloss/pruefwert.js` einchecken und pushen. Alle geben das neue Passwort einmal ein. Auch nach Änderungen an `schloss.js` nötig, dann mit dem bisherigen Passwort: Sonst behalten Geräte die alte Fassung aus dem Offline-Speicher. Das Passwort selbst gehört nicht ins Repository.
 
 ## Was die Sperre nicht leistet
 

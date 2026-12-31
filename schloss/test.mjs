@@ -38,13 +38,15 @@ const oeffnen = async (c, hash = '') => {
   return p;
 };
 const gesperrt = async (p) => {
-  await p.waitForSelector('#schloss');
+  await p.waitForSelector('input');
   await p.waitForTimeout(300);
   assert.equal(await p.evaluate(() => typeof TK), 'undefined', 'App darf nicht geladen sein');
-  assert.equal(await p.locator('#nav').count(), 0);
+  // Weiße Seite mit einem Textfeld, sonst nichts
+  assert.deepEqual(await p.evaluate(() => [document.title, document.body.innerText.trim(), document.styleSheets.length, getComputedStyle(document.body).backgroundColor, document.body.querySelectorAll('*').length]), ['', '', 0, 'rgba(0, 0, 0, 0)', 2]);
 };
-const eingeben = async (p, passwort) => { await p.fill('#schloss input', passwort); await p.press('#schloss input', 'Enter'); };
-const frei = async (p) => { await p.waitForFunction(() => document.body.dataset.route); assert.equal(await p.locator('#schloss').count(), 0); assert.equal(await p.locator('#nav').isVisible(), true); };
+const eingeben = async (p, passwort) => { await p.fill('input', passwort); await p.press('input', 'Enter'); };
+const abgelehnt = async (p) => { await p.waitForFunction(() => { const f = document.querySelector('input'); return !f.disabled && f.value === ''; }); await gesperrt(p); };
+const frei = async (p) => { await p.waitForFunction(() => document.body.dataset.route); assert.equal(await p.locator('#nav').isVisible(), true); assert.match(await p.title(), /Taubenkodex/); };
 const namen = (p) => p.evaluate(() => TK.state.birds.map((b) => b.name).sort());
 const step = async (name, fn) => { await fn(); console.log('ok  ', name); };
 // Die neue Fassung lädt im Hintergrund und gilt ab dem nächsten Öffnen. waitForFunction wartet nicht auf Promises, deshalb der Umweg über self.stand
@@ -66,7 +68,7 @@ try {
   });
   await step('Falsches Passwort öffnet nicht', async () => {
     const p = await oeffnen(c); await gesperrt(p);
-    await eingeben(p, 'ganz sicher falsch'); await p.waitForSelector('#schloss-fehler:has-text("stimmt nicht")'); await gesperrt(p);
+    await eingeben(p, 'ganz sicher falsch'); await abgelehnt(p);
     await p.close();
   });
   await step('Ein gesetzter Merker ohne Passwort öffnet nicht', async () => {
@@ -94,7 +96,7 @@ try {
   await step('Neues Passwort: einmal neu eingeben, Einträge bleiben', async () => {
     setzen(NEU);
     let p = await oeffnen(c); await frei(p); await uebernommen(p, stand); await p.close();
-    p = await oeffnen(c); await gesperrt(p); await eingeben(p, ALT); await p.waitForSelector('#schloss-fehler:has-text("stimmt nicht")');
+    p = await oeffnen(c); await gesperrt(p); await eingeben(p, ALT); await abgelehnt(p);
     await eingeben(p, NEU); await frei(p); assert.deepEqual(await namen(p), vorher);
     await p.reload(); await frei(p);
   });
