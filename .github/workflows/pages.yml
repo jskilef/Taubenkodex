@@ -1,0 +1,59 @@
+# Veröffentlicht die App mit echtem Impressum (README, „Impressum“). Name und Anschrift stehen nur im Secret IMPRESSUM.
+# Tut nichts, solange unter Settings → Pages als Quelle noch ein Branch eingestellt ist.
+name: Veröffentlichen
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  quelle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      pages: read
+    outputs:
+      typ: ${{ steps.pages.outputs.typ }}
+    steps:
+      - id: pages
+        name: Ist als Quelle „GitHub Actions“ eingestellt?
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          typ=$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq .build_type)
+          echo "typ=$typ" >> "$GITHUB_OUTPUT"
+          if [ "$typ" != workflow ]; then echo "::notice::Nichts veröffentlicht: Unter Settings → Pages ist als Quelle noch ein Branch eingestellt (README, „Impressum“)."; fi
+
+  veroeffentlichen:
+    needs: quelle
+    if: needs.quelle.outputs.typ == 'workflow'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Impressum einsetzen (ohne wird nichts veröffentlicht)
+        env:
+          IMPRESSUM: ${{ secrets.IMPRESSUM }}
+        run: node tools/impressum.js
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: .
+      - id: deploy
+        uses: actions/deploy-pages@v4

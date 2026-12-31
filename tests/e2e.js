@@ -3,6 +3,7 @@
 // stoerung (große Gruppen, ablehnende Server, alles löschen), gruppen (Admins, Abgleich und die zurückgestellten
 // Steckbriefe). Zurückgestelltes (Steckbriefe, automatisches Backup) schaltet der Testserver dafür ein. Ohne Angabe laufen alle gleichzeitig.
 const { chromium } = require('playwright');
+const { spawnSync } = require('child_process');
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -25,7 +26,9 @@ const ROOT = path.join(__dirname, '..');
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json' };
 const CLOUD_HOSTS = /^\/\/( https:\/\/.*)$/m.exec(fs.readFileSync(path.join(ROOT, 'js/cloud.js'), 'utf8'))[1];
 let release = ''; // simuliert eine neue Version: andere Nummer, Kennzeichen in der ersten und der letzten Datei, die letzte kommt sehr langsam
+let imprint = ''; // simuliert ein geändertes Impressum ohne neue Version: Pfad der ausgelieferten Datei
 const server = http.createServer((q, r) => {
+  if (imprint && q.url === '/impressum.html') { r.writeHead(200, { 'Content-Type': 'text/html' }).end(fs.readFileSync(imprint)); return; }
   if (release && /js\/(version|util|app)\.js$/.test(q.url)) {
     const js = fs.readFileSync(path.join(ROOT, q.url), 'utf8').replace(/TK_VERSION = '[^']+'/, `TK_VERSION = '${release}'`);
     setTimeout(() => r.writeHead(200, { 'Content-Type': 'text/javascript' }).end(`${js}\n(self.NEU ||= []).push('${release}');`), q.url.endsWith('app.js') ? 3500 : 0);
@@ -399,6 +402,29 @@ if (PART) (async () => {
     await a.evaluate(() => navigator.serviceWorker.ready); await a.waitForTimeout(500);
     await a.context().setOffline(true); await go(a, 'kodex'); await a.reload(); await a.waitForSelector('.card'); assert.equal(await a.locator('.card').count(), 4);
     await a.context().setOffline(false);
+  });
+
+  await step('Impressum: überall verlinkt, ohne neue Version aktuell, offline der letzte Stand', async () => {
+    const p = await device(); await p.evaluate(() => navigator.serviceWorker.ready);
+    const link = p.locator('.legal a');
+    for (const r of ['pflege', 'medikamente', 'aufgaben', 'kodex', 'statistik', 'gruppen', 'privatsphaere', 'backup']) { await go(p, r); assert(await link.isVisible(), r); }
+    await go(p, 'neu'); assert(!await link.isVisible()); await go(p, 'pflege');
+    // Der Link liegt ganz unten frei, nicht unter der Navigation
+    await p.evaluate(() => scrollTo(0, document.body.scrollHeight)); const box = await link.boundingBox(); assert(box.height >= 44 && box.y + box.height <= (await p.locator('#nav').boundingBox()).y);
+    await link.click(); await p.waitForSelector('address'); assert.match(await p.textContent('.note'), /noch kein gültiges Impressum/);
+    await p.setViewportSize({ width: 360, height: 740 }); assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), 360);
+    // Einsetzen beim Veröffentlichen: Sonderzeichen bleiben Text, die Angaben erscheinen in keinem Protokoll
+    const file = path.join(tmp, 'impressum.html');
+    const fill = (text) => { fs.copyFileSync(path.join(ROOT, 'impressum.html'), file); return spawnSync(process.execPath, [path.join(ROOT, 'tools/impressum.js'), file], { env: { ...process.env, IMPRESSUM: text }, encoding: 'utf8' }); };
+    for (const bad of ['', ' \n ', 'Ada Taube\n12345 Vogelheim', 'Vorname Nachname\nc/o Adressdienst\nMusterstraße 1\n12345 Musterstadt']) {
+      const r = fill(bad); assert.equal(r.status, 1, bad); assert(!/Ada|Vogelheim/.test(r.stdout + r.stderr)); assert.equal(fs.readFileSync(file, 'utf8'), fs.readFileSync(path.join(ROOT, 'impressum.html'), 'utf8'));
+    }
+    const ok = fill('Ada $& <b>Taube</b>\r\n\r\n  Weg 1 & 2 \r\n12345 Vogelheim\r\n'); assert.equal(ok.status, 0, ok.stderr); assert.equal(ok.stdout.trim(), 'Impressum eingesetzt.');
+    imprint = file; await p.reload(); assert.equal(await p.innerText('address'), 'Ada $& <b>Taube</b>\nWeg 1 & 2\n12345 Vogelheim'); assert.equal(await p.locator('.note').count(), 0);
+    await settled(p, async () => (await (await caches.match('impressum.html')).text()).includes('Ada'));
+    await p.context().setOffline(true); await p.reload(); assert.match(await p.innerText('address'), /^Ada/);
+    await p.click('.topbar a'); await p.waitForSelector('.hero'); await p.context().setOffline(false);
+    imprint = ''; await p.context().close();
   });
 
   await step('Update auf langsamer Leitung: nie alte und neue Dateien gemischt, gilt ab dem nächsten Öffnen', async () => {
